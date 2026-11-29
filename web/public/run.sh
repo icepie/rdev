@@ -25,6 +25,7 @@ RDEV_SHELL=""
 RDEV_SSH_PORT=""
 RDEV_VERSION=""
 RDEV_CLIENT="go"
+RDEV_SERVER_ONLY=0
 RDEV_REPO="icepie/rdev"
 
 # CN GitHub mirrors (tried first, fallback to direct)
@@ -45,6 +46,7 @@ while [ $# -gt 0 ]; do
         --go)          RDEV_CLIENT="go"; shift ;;
         --rs)          RDEV_CLIENT="rs"; shift ;;
         --no-mirror)   MIRRORS=""; shift ;;
+        --server-only) RDEV_SERVER_ONLY=1; shift ;;
         -h|--help)
             echo "Usage: sh run.sh [SERVER_URL] [options]"
             echo ""
@@ -63,6 +65,8 @@ while [ $# -gt 0 ]; do
             echo "  --client go|rs       Client flavor: compatible Go or performance Rust"
             echo "  --go, --rs           Shorthand for --client go|rs"
             echo "  --no-mirror          Skip CN mirrors (server proxy is still tried first)"
+            echo "  --server-only        Download only from the RDev server; never use mirrors or github.com"
+            echo "                       (for fully local assets the server needs --release-dir)"
             echo ""
             echo "Examples:"
             echo "  curl -sL http://SERVER/run.sh | sh -s -- ws://SERVER:8080"
@@ -253,7 +257,7 @@ resolve_latest_tag() {
         fi
         rm -f "$tmp_latest" 2>/dev/null
     fi
-    if [ -z "$RESOLVED_TAG" ]; then
+    if [ -z "$RESOLVED_TAG" ] && [ "$RDEV_SERVER_ONLY" != "1" ]; then
         tmp_hdr="${TMPBASE:-${TMPDIR:-/tmp}}/rdev-latest-$$.hdr"
         if command -v curl >/dev/null 2>&1; then
             curl -fsSLI --connect-timeout 5 --max-time 12 "https://github.com/${RDEV_REPO}/releases/latest" > "$tmp_hdr" 2>/dev/null || true
@@ -353,6 +357,13 @@ download_with_fallback() {
         echo "  Trying RDev server proxy..." >&2
         if download_ok "$proxy_url" "$out"; then ok=1; echo "  ok via RDev server proxy" >&2; fi
         [ "$ok" = "1" ] || rm -f "$out" 2>/dev/null
+    elif [ "$RDEV_SERVER_ONLY" = "1" ]; then
+        echo "  No RDev server HTTP endpoint is available for --server-only." >&2
+    fi
+    if [ "$RDEV_SERVER_ONLY" = "1" ]; then
+        if [ "$ok" = "1" ]; then return 0; fi
+        echo "  Download failed: --server-only skips mirrors and github.com." >&2
+        return 1
     fi
     for m in $MIRRORS; do
         [ "$ok" = "1" ] && break

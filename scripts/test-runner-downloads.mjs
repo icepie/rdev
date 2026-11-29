@@ -22,7 +22,7 @@ function fixture(client = 'go') {
     writeFileSync(join(runtime, 'lib/runtime.txt'), 'sidecar');
     execFileSync('tar', ['-czf', payload, '-C', root, 'runtime']);
   } else { writeFileSync(payload, program); }
-  const curl = `#!${process.execPath}\n` + `const fs=require('fs');const a=process.argv.slice(2);const url=new URL(a[a.indexOf('-o')-1]);const asset=url.searchParams.get('asset')||url.pathname.split('/').pop();const out=a[a.indexOf('-o')+1];fs.appendFileSync(process.env.RDEV_TEST_ROOT+'/requests',url.href+'\\n');if(asset.endsWith('.sig')||fs.existsSync(process.env.RDEV_TEST_ROOT+'/offline'))process.exit(22);try{fs.copyFileSync(process.env.RDEV_TEST_ROOT+'/payload',out)}catch{process.exit(22)}\n`;
+  const curl = `#!${process.execPath}\n` + `const fs=require('fs');const a=process.argv.slice(2);const url=new URL(a[a.indexOf('-o')-1]);const asset=url.searchParams.get('asset')||url.pathname.split('/').pop();const out=a[a.indexOf('-o')+1];fs.appendFileSync(process.env.RDEV_TEST_ROOT+'/requests',url.href+'\\n');if(asset.endsWith('.sig')||fs.existsSync(process.env.RDEV_TEST_ROOT+'/offline')||(process.env.RDEV_TEST_FAIL_PROXY&&url.pathname.endsWith('/download-release-proxy')))process.exit(22);try{fs.copyFileSync(process.env.RDEV_TEST_ROOT+'/payload',out)}catch{process.exit(22)}\n`;
   writeFileSync(join(bin, 'curl'), curl, { mode: 0o755 });
   writeFileSync(join(bin, 'uname'), '#!/bin/sh\ncase "$1" in -s) echo Linux;; -m) echo x86_64;; -o) echo GNU/Linux;; *) echo fixture;; esac\n', { mode: 0o755 });
   writeFileSync(join(bin, 'id'), '#!/bin/sh\necho 0\n', { mode: 0o755 });
@@ -32,9 +32,9 @@ function fixture(client = 'go') {
     symlinkSync(path, join(bin, tool));
   }
   const output = join(root, 'args');
-  const run = (env = {}) => {
+  const run = (env = {}, extra = []) => {
     rmSync(output, { force: true });
-    return spawnSync('sh', [runner, '--server', 'ws://fixture.test:8080', '--version', '1.2.3', '--client', client, '--no-mirror', '--id', 'device with spaces', '--password', 'semi;quote"', '--shell', '/a shell', '--ssh-port', '2200'], {
+    return spawnSync('sh', [runner, '--server', 'ws://fixture.test:8080', '--version', '1.2.3', '--client', client, '--no-mirror', '--id', 'device with spaces', '--password', 'semi;quote"', '--shell', '/a shell', '--ssh-port', '2200', ...extra], {
       env: { ...process.env, ANDROID_ROOT: '', PATH: bin, HOME: home, TMPDIR: temp, RDEV_TEST_ROOT: root, RDEV_TEST_OUTPUT: output, ...env }, encoding: 'utf8', timeout: 30000,
     });
   };
@@ -62,6 +62,24 @@ for (const client of ['go', 'rs']) {
     } finally { f.close(); }
   });
 }
+
+test('server-only skips mirrors and github when the server proxy fails', () => {
+  const f = fixture('go');
+  try {
+    const env = { RDEV_TEST_FAIL_PROXY: '1' };
+    let result = f.run(env, ['--server-only']);
+    assert.notEqual(result.status, 0, result.stderr);
+    let requests = readFileSync(join(f.root, 'requests'), 'utf8');
+    assert.match(requests, /\/download-release-proxy\?/);
+    assert.doesNotMatch(requests, /github\.com|ghproxy|gh\./);
+
+    // Default behavior still falls back to github.com.
+    result = f.run(env);
+    assert.equal(result.status, 0, result.stderr);
+    requests = readFileSync(join(f.root, 'requests'), 'utf8');
+    assert.match(requests, /github\.com\/icepie\/rdev\/releases\/download\/v1\.2\.3\//);
+  } finally { f.close(); }
+});
 
 for (const client of ['go', 'rs']) {
   for (const invalid of ['empty', 'html', 'legacy-cache']) {
