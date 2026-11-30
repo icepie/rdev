@@ -1,3 +1,4 @@
+use std::collections::HashSet;
 use std::os::raw::{c_uint, c_ulong};
 use std::ptr;
 
@@ -22,6 +23,8 @@ use x11::xtest::{
 pub struct XTestDevice {
     display: *mut Display,
     capturable: Box<dyn Capturable>,
+    pressed_keys: HashSet<u32>,
+    pressed_buttons: HashSet<c_uint>,
 }
 
 impl XTestDevice {
@@ -60,6 +63,8 @@ impl XTestDevice {
             Ok(Self {
                 display,
                 capturable,
+                pressed_keys: HashSet::new(),
+                pressed_buttons: HashSet::new(),
             })
         }
     }
@@ -76,11 +81,17 @@ impl XTestDevice {
                 warn!("Cannot convert keysym 0x{:x} to keycode", keysym);
                 return;
             }
+            let keycode = keycode as u32;
+            if is_press {
+                self.pressed_keys.insert(keycode);
+            } else {
+                self.pressed_keys.remove(&keycode);
+            }
 
             // Send the key event using XTest
             XTestFakeKeyEvent(
                 self.display,
-                keycode as u32,
+                keycode,
                 if is_press { True } else { False },
                 0, // CurrentTime
             );
@@ -133,6 +144,11 @@ impl XTestDevice {
     }
 
     fn send_button(&mut self, button: c_uint, is_press: bool) {
+        if is_press {
+            self.pressed_buttons.insert(button);
+        } else {
+            self.pressed_buttons.remove(&button);
+        }
         unsafe {
             XTestFakeButtonEvent(self.display, button, if is_press { True } else { False }, 0);
             XFlush(self.display);
@@ -140,23 +156,51 @@ impl XTestDevice {
     }
 
     fn release_all_mouse_buttons(&mut self) {
-        for button in [1, 2, 3, 8, 9] {
-            self.send_button(button, false);
+        let held: Vec<c_uint> = self.pressed_buttons.drain().collect();
+        for button in held {
+            unsafe {
+                XTestFakeButtonEvent(self.display, button, False, 0);
+            }
+        }
+        unsafe {
+            XFlush(self.display);
+        }
+    }
+
+    fn release_stale_mouse_buttons(&mut self, buttons: Button) {
+        for (flag, num) in [
+            (Button::PRIMARY, 1),
+            (Button::AUXILARY, 2),
+            (Button::SECONDARY, 3),
+            (Button::FOURTH, 8),
+            (Button::FIFTH, 9),
+        ] {
+            if self.pressed_buttons.contains(&num) && !buttons.contains(flag) {
+                self.send_button(num, false);
+            }
         }
     }
 
     fn click_button(&mut self, button: c_uint, repeat: u32) {
         for _ in 0..repeat {
-            self.send_button(button, true);
-            self.send_button(button, false);
+            unsafe {
+                XTestFakeButtonEvent(self.display, button, True, 0);
+                XTestFakeButtonEvent(self.display, button, False, 0);
+            }
+        }
+        unsafe {
+            XFlush(self.display);
         }
     }
 }
 
 impl Drop for XTestDevice {
     fn drop(&mut self) {
-        unsafe {
-            if !self.display.is_null() {
+        if !self.display.is_null() {
+            self.release_keyboard();
+            self.release_all_mouse_buttons();
+            unsafe {
+                XSync(self.display, False);
                 XCloseDisplay(self.display);
             }
         }
@@ -262,8 +306,8 @@ impl InputDevice for XTestDevice {
                 ("ControlRight", _) => XK_CONTROL_R,
                 ("AltLeft", _) => XK_ALT_L,
                 ("AltRight", _) => XK_ALT_R,
-                ("MetaLeft", _) => XK_SUPER_L,
-                ("MetaRight", _) => XK_SUPER_R,
+                ("MetaLeft", _) | ("OSLeft", _) => XK_SUPER_L,
+                ("MetaRight", _) | ("OSRight", _) => XK_SUPER_R,
 
                 // Arrow keys
                 ("ArrowLeft", _) => XK_LEFT,
@@ -287,6 +331,17 @@ impl InputDevice for XTestDevice {
                 ("Slash", _) => XK_SLASH,
 
                 // Numpad
+                ("Numpad0", _) => XK_KP_0,
+                ("Numpad1", _) => XK_KP_1,
+                ("Numpad2", _) => XK_KP_2,
+                ("Numpad3", _) => XK_KP_3,
+                ("Numpad4", _) => XK_KP_4,
+                ("Numpad5", _) => XK_KP_5,
+                ("Numpad6", _) => XK_KP_6,
+                ("Numpad7", _) => XK_KP_7,
+                ("Numpad8", _) => XK_KP_8,
+                ("Numpad9", _) => XK_KP_9,
+                ("NumpadEnter", _) => XK_KP_ENTER,
                 ("NumpadMultiply", _) => XK_KP_MULTIPLY,
                 ("NumpadAdd", _) => XK_KP_ADD,
                 ("NumpadSubtract", _) => XK_KP_SUBTRACT,
@@ -317,6 +372,19 @@ impl InputDevice for XTestDevice {
         }
     }
 
+    fn release_keyboard(&mut self) {
+        let keys: Vec<u32> = self.pressed_keys.drain().collect();
+        if keys.is_empty() {
+            return;
+        }
+        unsafe {
+            for keycode in keys {
+                XTestFakeKeyEvent(self.display, keycode, False, 0);
+            }
+            XSync(self.display, False);
+        }
+    }
+
     fn send_pointer_event(&mut self, event: &PointerEvent) {
         if !event.is_primary && !matches!(event.pointer_type, PointerType::Mouse) {
             return;
@@ -328,8 +396,20 @@ impl InputDevice for XTestDevice {
         }
 
         match event.event_type {
-            PointerEventType::MOVE | PointerEventType::OVER | PointerEventType::ENTER => {
+            PointerEventType::OVER | PointerEventType::ENTER => {}
+            PointerEventType::MOVE => {
                 self.move_pointer(event.x, event.y);
+                if let Some(button) = Self::button_number(event.button) {
+                    let down = event.buttons.contains(event.button);
+                    if down && !self.pressed_buttons.contains(&button) {
+                        self.send_button(button, true);
+                    } else if !down && self.pressed_buttons.contains(&button) {
+                        self.send_button(button, false);
+                    }
+                }
+                if matches!(event.pointer_type, PointerType::Mouse) {
+                    self.release_stale_mouse_buttons(event.buttons);
+                }
             }
             PointerEventType::DOWN => {
                 self.move_pointer(event.x, event.y);
@@ -343,7 +423,12 @@ impl InputDevice for XTestDevice {
                     self.send_button(button, false);
                 }
             }
-            PointerEventType::CANCEL | PointerEventType::LEAVE | PointerEventType::OUT => {
+            PointerEventType::LEAVE | PointerEventType::OUT => {
+                if matches!(event.pointer_type, PointerType::Mouse) {
+                    self.release_stale_mouse_buttons(event.buttons);
+                }
+            }
+            PointerEventType::CANCEL => {
                 self.release_all_mouse_buttons();
             }
         }

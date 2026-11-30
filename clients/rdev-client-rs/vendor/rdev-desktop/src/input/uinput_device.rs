@@ -1,4 +1,5 @@
 use std::cmp::Ordering;
+use std::collections::HashSet;
 use std::ffi::CString;
 use std::os::raw::{c_char, c_int};
 use std::time::{Duration, Instant};
@@ -45,6 +46,8 @@ pub struct UInputDevice {
     num_mouse_mapping_tries: usize,
     num_stylus_mapping_tries: usize,
     num_touch_mapping_tries: usize,
+    pressed_keys: HashSet<c_int>,
+    pressed_mouse_buttons: Button,
     x11ctx: Option<X11Context>,
 }
 
@@ -110,6 +113,8 @@ impl UInputDevice {
             num_mouse_mapping_tries: 0,
             num_stylus_mapping_tries: 0,
             num_touch_mapping_tries: 0,
+            pressed_keys: HashSet::new(),
+            pressed_mouse_buttons: Button::NONE,
             x11ctx: X11Context::new(),
         })
     }
@@ -157,10 +162,32 @@ impl UInputDevice {
             warn!("{}", err);
         }
     }
+    fn release_mouse_buttons(&mut self, buttons: Button) {
+        let mut released = false;
+        for (flag, code) in [
+            (Button::PRIMARY, EC_KEY_MOUSE_LEFT),
+            (Button::SECONDARY, EC_KEY_MOUSE_RIGHT),
+            (Button::AUXILARY, EC_KEY_MOUSE_MIDDLE),
+        ] {
+            if buttons.contains(flag) {
+                self.pressed_mouse_buttons -= flag;
+                self.send(self.mouse_fd, ET_KEY, code, 0);
+                released = true;
+            }
+        }
+        if released {
+            self.send(self.mouse_fd, ET_SYNC, EC_SYNC_REPORT, 0);
+        }
+    }
 }
 
 impl Drop for UInputDevice {
     fn drop(&mut self) {
+        self.release_keyboard();
+        let held_buttons = self.pressed_mouse_buttons;
+        if !held_buttons.is_empty() {
+            self.release_mouse_buttons(held_buttons);
+        }
         unsafe {
             destroy_uinput_device(self.keyboard_fd);
             destroy_uinput_device(self.stylus_fd);
@@ -280,8 +307,12 @@ impl InputDevice for UInputDevice {
             warn!("Failed to activate window, sending no input ({})", err);
             return;
         }
-        let (x, y, width, height) = match self.capturable.geometry().unwrap() {
-            Geometry::Relative(x, y, width, height) => (x, y, width, height),
+        let (x, y, width, height) = match self.capturable.geometry() {
+            Ok(Geometry::Relative(x, y, width, height)) => (x, y, width, height),
+            Err(err) => {
+                warn!("Failed to query capturable geometry: {}", err);
+                return;
+            }
         };
         self.geometry.x = x;
         self.geometry.y = y;
@@ -305,7 +336,7 @@ impl InputDevice for UInputDevice {
                                 .map_input_device_to_entire_screen(&self.name_touch_device, false);
                         }
                     }
-                    self.num_stylus_mapping_tries += 1;
+                    self.num_touch_mapping_tries += 1;
                 }
 
                 // This is a workaround for browsers that send events when the pen is hovering but
@@ -488,7 +519,7 @@ impl InputDevice for UInputDevice {
                                 .map_input_device_to_entire_screen(&self.name_stylus_device, true);
                         }
                     }
-                    self.num_mouse_mapping_tries += 1;
+                    self.num_stylus_mapping_tries += 1;
                 }
                 match event.event_type {
                     PointerEventType::DOWN
@@ -581,27 +612,33 @@ impl InputDevice for UInputDevice {
                                 .map_input_device_to_entire_screen(&self.name_mouse_device, false);
                         }
                     }
-                    self.num_touch_mapping_tries += 1;
+                    self.num_mouse_mapping_tries += 1;
                 }
+                let mouse_code = |button: Button| match button {
+                    Button::PRIMARY => Some(EC_KEY_MOUSE_LEFT),
+                    Button::SECONDARY => Some(EC_KEY_MOUSE_RIGHT),
+                    Button::AUXILARY => Some(EC_KEY_MOUSE_MIDDLE),
+                    _ => None,
+                };
                 match event.event_type {
-                    PointerEventType::DOWN
-                    | PointerEventType::MOVE
-                    | PointerEventType::OVER
-                    | PointerEventType::ENTER => {
-                        if let PointerEventType::DOWN = event.event_type {
-                            match event.button {
-                                Button::PRIMARY => {
-                                    self.send(self.mouse_fd, ET_KEY, EC_KEY_MOUSE_LEFT, 1)
-                                }
-                                Button::SECONDARY => {
-                                    self.send(self.mouse_fd, ET_KEY, EC_KEY_MOUSE_RIGHT, 1)
-                                }
-                                Button::AUXILARY => {
-                                    self.send(self.mouse_fd, ET_KEY, EC_KEY_MOUSE_MIDDLE, 1)
-                                }
-                                _ => (),
+                    PointerEventType::OVER | PointerEventType::ENTER => return,
+                    PointerEventType::LEAVE | PointerEventType::OUT => {
+                        if matches!(event.pointer_type, PointerType::Mouse) {
+                            let stale = self.pressed_mouse_buttons - event.buttons;
+                            if !stale.is_empty() {
+                                self.release_mouse_buttons(stale);
                             }
                         }
+                        return;
+                    }
+                    PointerEventType::CANCEL => {
+                        let held = self.pressed_mouse_buttons;
+                        if !held.is_empty() {
+                            self.release_mouse_buttons(held);
+                        }
+                        return;
+                    }
+                    PointerEventType::DOWN => {
                         self.send(
                             self.mouse_fd,
                             ET_ABSOLUTE,
@@ -614,20 +651,66 @@ impl InputDevice for UInputDevice {
                             EC_ABSOLUTE_Y,
                             self.transform_y(event.y),
                         );
+                        if let Some(code) = mouse_code(event.button) {
+                            self.pressed_mouse_buttons |= event.button;
+                            self.send(self.mouse_fd, ET_KEY, code, 1);
+                        }
                     }
-                    PointerEventType::UP
-                    | PointerEventType::CANCEL
-                    | PointerEventType::LEAVE
-                    | PointerEventType::OUT => match event.button {
-                        Button::PRIMARY => self.send(self.mouse_fd, ET_KEY, EC_KEY_MOUSE_LEFT, 0),
-                        Button::SECONDARY => {
-                            self.send(self.mouse_fd, ET_KEY, EC_KEY_MOUSE_RIGHT, 0)
+                    PointerEventType::MOVE => {
+                        self.send(
+                            self.mouse_fd,
+                            ET_ABSOLUTE,
+                            EC_ABSOLUTE_X,
+                            self.transform_x(event.x),
+                        );
+                        self.send(
+                            self.mouse_fd,
+                            ET_ABSOLUTE,
+                            EC_ABSOLUTE_Y,
+                            self.transform_y(event.y),
+                        );
+                        if let Some(code) = mouse_code(event.button) {
+                            let down = event.buttons.contains(event.button);
+                            if down && !self.pressed_mouse_buttons.contains(event.button) {
+                                self.pressed_mouse_buttons |= event.button;
+                                self.send(self.mouse_fd, ET_KEY, code, 1);
+                            } else if !down && self.pressed_mouse_buttons.contains(event.button) {
+                                self.pressed_mouse_buttons -= event.button;
+                                self.send(self.mouse_fd, ET_KEY, code, 0);
+                            }
                         }
-                        Button::AUXILARY => {
-                            self.send(self.mouse_fd, ET_KEY, EC_KEY_MOUSE_MIDDLE, 0)
+                        if matches!(event.pointer_type, PointerType::Mouse) {
+                            let stale = self.pressed_mouse_buttons - event.buttons;
+                            for (flag, code) in [
+                                (Button::PRIMARY, EC_KEY_MOUSE_LEFT),
+                                (Button::SECONDARY, EC_KEY_MOUSE_RIGHT),
+                                (Button::AUXILARY, EC_KEY_MOUSE_MIDDLE),
+                            ] {
+                                if stale.contains(flag) {
+                                    self.pressed_mouse_buttons -= flag;
+                                    self.send(self.mouse_fd, ET_KEY, code, 0);
+                                }
+                            }
                         }
-                        _ => (),
-                    },
+                    }
+                    PointerEventType::UP => {
+                        self.send(
+                            self.mouse_fd,
+                            ET_ABSOLUTE,
+                            EC_ABSOLUTE_X,
+                            self.transform_x(event.x),
+                        );
+                        self.send(
+                            self.mouse_fd,
+                            ET_ABSOLUTE,
+                            EC_ABSOLUTE_Y,
+                            self.transform_y(event.y),
+                        );
+                        if let Some(code) = mouse_code(event.button) {
+                            self.pressed_mouse_buttons -= event.button;
+                            self.send(self.mouse_fd, ET_KEY, code, 0);
+                        }
+                    }
                 }
                 self.send(
                     self.mouse_fd,
@@ -753,7 +836,7 @@ impl InputDevice for UInputDevice {
                 ("Numpad9", _) => KEY_KP9,
                 ("NumpadSubtract", _) => KEY_KPMINUS,
                 ("NumpadAdd", _) => KEY_KPPLUS,
-                // ("NumpadDecimal", _) => ?,
+                ("NumpadDecimal", _) => KEY_KPDOT,
                 ("IntlBackslash", _) => KEY_102ND,
                 ("IntlRo", _) => KEY_RO,
                 ("NumpadEnter", _) => KEY_KPENTER,
@@ -885,25 +968,43 @@ impl InputDevice for UInputDevice {
             return;
         }
 
-        if event.ctrl {
-            self.send(self.keyboard_fd, ET_KEY, KEY_LEFTCTRL, state);
-            self.send(self.keyboard_fd, ET_SYNC, EC_SYNC_REPORT, 0);
+        if state == 0 {
+            self.pressed_keys.remove(&key_code);
+        } else {
+            self.pressed_keys.insert(key_code);
         }
-        if event.alt {
-            self.send(self.keyboard_fd, ET_KEY, KEY_LEFTALT, state);
-            self.send(self.keyboard_fd, ET_SYNC, EC_SYNC_REPORT, 0);
-        }
-        if event.meta {
-            self.send(self.keyboard_fd, ET_KEY, KEY_LEFTMETA, state);
-            self.send(self.keyboard_fd, ET_SYNC, EC_SYNC_REPORT, 0);
-        }
-        if event.shift {
-            self.send(self.keyboard_fd, ET_KEY, KEY_LEFTSHIFT, state);
-            self.send(self.keyboard_fd, ET_SYNC, EC_SYNC_REPORT, 0);
-        }
-
         self.send(self.keyboard_fd, ET_KEY, key_code, state);
         self.send(self.keyboard_fd, ET_SYNC, EC_SYNC_REPORT, 0);
+    }
+
+    fn release_keyboard(&mut self) {
+        use crate::input::uinput_keys::*;
+        let keys: Vec<c_int> = self.pressed_keys.drain().collect();
+        if keys.is_empty() {
+            return;
+        }
+        let is_modifier = |code: c_int| {
+            matches!(
+                code,
+                KEY_LEFTCTRL
+                    | KEY_RIGHTCTRL
+                    | KEY_LEFTALT
+                    | KEY_RIGHTALT
+                    | KEY_LEFTSHIFT
+                    | KEY_RIGHTSHIFT
+                    | KEY_LEFTMETA
+                    | KEY_RIGHTMETA
+            )
+        };
+        for &release_modifiers in &[false, true] {
+            for &key_code in &keys {
+                if is_modifier(key_code) != release_modifiers {
+                    continue;
+                }
+                self.send(self.keyboard_fd, ET_KEY, key_code, 0);
+                self.send(self.keyboard_fd, ET_SYNC, EC_SYNC_REPORT, 0);
+            }
+        }
     }
 
     fn set_capturable(&mut self, capturable: Box<dyn Capturable>) {

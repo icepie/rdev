@@ -441,9 +441,9 @@ func darwinKeycode(event desktopInputEvent) uint16 {
 		return 0x33
 	case "Escape":
 		return 0x35
-	case "MetaLeft":
+	case "MetaLeft", "OSLeft":
 		return 0x37
-	case "MetaRight":
+	case "MetaRight", "OSRight":
 		return 0x36
 	case "ShiftLeft":
 		return 0x38

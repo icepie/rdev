@@ -242,3 +242,80 @@ it("tracks the pointer across the whole page in global mode", () => {
   expect(move.x).toBe(199);
   expect(move.y).toBe(99);
 });
+
+it("releases non-modifier keys pressed during a Meta chord when Meta goes up (macOS Cmd+key)", () => {
+  const { dispatch, messages } = viewer();
+  dispatch("keydown", { code: "MetaLeft", key: "Meta", metaKey: true });
+  dispatch("keydown", { code: "KeyC", key: "c", metaKey: true });
+  // macOS swallows keyup for KeyC; only MetaLeft keyup fires.
+  dispatch("keyup", { code: "MetaLeft", key: "Meta", metaKey: false });
+  expect(messages.map(m => [m.inputType, m.code])).toEqual([
+    ["key_down", "MetaLeft"],
+    ["key_down", "KeyC"],
+    ["key_up", "MetaLeft"],
+    ["key_up", "KeyC"],
+  ]);
+});
+
+it("reconciles stale held modifiers when subsequent input reports them released", () => {
+  const { dispatch, messages } = viewer();
+  dispatch("keydown", { code: "ControlLeft", key: "Control", ctrlKey: true });
+  dispatch("keydown", { code: "ShiftLeft", key: "Shift", ctrlKey: true, shiftKey: true });
+  // Simulate missed keyup for ControlLeft while ShiftLeft stays held.
+  dispatch("keydown", { code: "KeyA", key: "A", ctrlKey: false, shiftKey: true });
+  // Simulate missed keyup for ShiftLeft noticed on next pointer move.
+  dispatch("pointermove", { clientX: 20, clientY: 25, ctrlKey: false, shiftKey: false });
+  expect(messages.map(m => [m.inputType, m.code])).toEqual([
+    ["key_down", "ControlLeft"],
+    ["key_down", "ShiftLeft"],
+    ["key_up", "ControlLeft"],
+    ["key_down", "KeyA"],
+    ["key_up", "ShiftLeft"],
+  ]);
+});
+
+it("ignores IME composing keydowns and releases held keys on compositionstart", () => {
+  const { dispatch, messages } = viewer();
+  dispatch("keydown", { code: "ShiftLeft", key: "Shift", shiftKey: true });
+  document.dispatchEvent(new Event("compositionstart", { bubbles: true }));
+  const imeDown = new KeyboardEvent("keydown", { code: "KeyA", key: "Process", cancelable: true, bubbles: true });
+  document.body.dispatchEvent(imeDown);
+  expect(imeDown.defaultPrevented).toBe(false);
+  expect(messages.map(m => [m.inputType, m.code])).toEqual([
+    ["key_down", "ShiftLeft"],
+    ["key_up", "ShiftLeft"],
+  ]);
+});
+
+it("releases held keys when focus moves to a local control or mode stops controlling", () => {
+  const { dispatch, messages, state } = viewer();
+  dispatch("keydown", { code: "KeyW", key: "w" });
+  const field = document.createElement("input");
+  document.body.append(field);
+  field.focus();
+  expect(messages.map(m => [m.inputType, m.code])).toEqual([
+    ["key_down", "KeyW"],
+    ["key_up", "KeyW"],
+  ]);
+  field.remove();
+
+  // Even without focusin, a keyup arriving after mode turns off still releases the held key.
+  dispatch("keydown", { code: "KeyD", key: "d" });
+  state.mode = "cursor";
+  const up = dispatch("keyup", { code: "KeyD", key: "d" });
+  expect(up.defaultPrevented).toBe(false);
+  expect(messages.slice(2).map(m => [m.inputType, m.code])).toEqual([
+    ["key_down", "KeyD"],
+    ["key_up", "KeyD"],
+  ]);
+});
+
+it("matches held fallback keys without a physical code across Shift case changes", () => {
+  const { dispatch, messages } = viewer();
+  dispatch("keydown", { code: "", key: "A", shiftKey: true });
+  dispatch("keyup", { code: "", key: "a", shiftKey: false });
+  expect(messages.map(m => [m.inputType, m.key])).toEqual([
+    ["key_down", "A"],
+    ["key_up", "a"],
+  ]);
+});

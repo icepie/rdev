@@ -1,22 +1,131 @@
-use autopilot::geometry::Size;
-use autopilot::mouse;
-use autopilot::mouse::ScrollDirection;
-use autopilot::screen::size as screen_size;
+use std::collections::HashSet;
+use std::time::Instant;
 
 use tracing::warn;
 
-use crate::input::device::{InputDevice, InputDeviceType};
-use crate::protocol::{Button, KeyboardEvent, KeyboardEventType, PointerEvent, WheelEvent};
-
 use crate::capturable::{Capturable, Geometry};
+use crate::input::device::{InputDevice, InputDeviceType};
+use crate::input::mac_pointer::{
+    is_mac_modifier_keycode, mac_keycode, map_global_point, MacMouseAction, MacMouseButton,
+    MacMouseEventKind, MacPointerState,
+};
+use crate::protocol::{
+    KeyboardEvent, KeyboardEventType, PointerEvent, TextInputEvent, WheelEvent,
+};
 
-/// Posts a key event directly through CoreGraphics. autopilot's macOS toggle
-/// skips keycode `0` (`if code != 0`), which is the physical keycode of `A`,
-/// so the letter could never be typed. `0` is a valid CGKeyCode and
-/// `CGEventCreateKeyboardEvent` accepts it.
+/// Posts a mouse event directly through CoreGraphics so dragging emits
+/// `LeftMouseDragged` / `RightMouseDragged` / `OtherMouseDragged` with click
+/// state and deltas, instead of `autopilot::mouse::move_to`'s `MouseMoved`.
 #[cfg(target_os = "macos")]
-fn post_mac_key(keycode: u16, down: bool, flags: &[autopilot::key::Flag]) {
-    use core_graphics::event::{CGEvent, CGEventFlags, CGEventTapLocation};
+fn post_mac_mouse_action(action: &MacMouseAction) {
+    use core_graphics::event::{
+        CGEvent, CGEventTapLocation, CGEventType, CGMouseButton, EventField,
+    };
+    use core_graphics::event_source::{CGEventSource, CGEventSourceStateID};
+    use core_graphics::geometry::CGPoint;
+
+    let Ok(source) = CGEventSource::new(CGEventSourceStateID::HIDSystemState) else {
+        warn!("Could not create CGEventSource for mouse input");
+        return;
+    };
+    let (event_type, cg_button, other_button_number) = match (action.kind, action.button) {
+        (MacMouseEventKind::Moved, _) => (CGEventType::MouseMoved, CGMouseButton::Left, None),
+        (MacMouseEventKind::Down, MacMouseButton::Left) => {
+            (CGEventType::LeftMouseDown, CGMouseButton::Left, None)
+        }
+        (MacMouseEventKind::Up, MacMouseButton::Left) => {
+            (CGEventType::LeftMouseUp, CGMouseButton::Left, None)
+        }
+        (MacMouseEventKind::Dragged, MacMouseButton::Left) => {
+            (CGEventType::LeftMouseDragged, CGMouseButton::Left, None)
+        }
+        (MacMouseEventKind::Down, MacMouseButton::Right) => {
+            (CGEventType::RightMouseDown, CGMouseButton::Right, None)
+        }
+        (MacMouseEventKind::Up, MacMouseButton::Right) => {
+            (CGEventType::RightMouseUp, CGMouseButton::Right, None)
+        }
+        (MacMouseEventKind::Dragged, MacMouseButton::Right) => {
+            (CGEventType::RightMouseDragged, CGMouseButton::Right, None)
+        }
+        (MacMouseEventKind::Down, MacMouseButton::Center) => {
+            (CGEventType::OtherMouseDown, CGMouseButton::Center, Some(2))
+        }
+        (MacMouseEventKind::Up, MacMouseButton::Center) => {
+            (CGEventType::OtherMouseUp, CGMouseButton::Center, Some(2))
+        }
+        (MacMouseEventKind::Dragged, MacMouseButton::Center) => (
+            CGEventType::OtherMouseDragged,
+            CGMouseButton::Center,
+            Some(2),
+        ),
+        (MacMouseEventKind::Down, MacMouseButton::Other(n)) => {
+            (CGEventType::OtherMouseDown, CGMouseButton::Center, Some(n))
+        }
+        (MacMouseEventKind::Up, MacMouseButton::Other(n)) => {
+            (CGEventType::OtherMouseUp, CGMouseButton::Center, Some(n))
+        }
+        (MacMouseEventKind::Dragged, MacMouseButton::Other(n)) => (
+            CGEventType::OtherMouseDragged,
+            CGMouseButton::Center,
+            Some(n),
+        ),
+    };
+    let point = CGPoint::new(action.x, action.y);
+    let Ok(event) = CGEvent::new_mouse_event(source, event_type, point, cg_button) else {
+        warn!("Could not create mouse event {:?}", action.kind);
+        return;
+    };
+    if let Some(button_number) = other_button_number {
+        event.set_integer_value_field(EventField::MOUSE_EVENT_BUTTON_NUMBER, button_number);
+    }
+    if action.click_state > 0 {
+        event.set_integer_value_field(EventField::MOUSE_EVENT_CLICK_STATE, action.click_state);
+    }
+    if matches!(
+        action.kind,
+        MacMouseEventKind::Moved | MacMouseEventKind::Dragged
+    ) {
+        event.set_integer_value_field(EventField::MOUSE_EVENT_DELTA_X, action.dx);
+        event.set_integer_value_field(EventField::MOUSE_EVENT_DELTA_Y, action.dy);
+    }
+    event.post(CGEventTapLocation::HID);
+}
+
+#[cfg(target_os = "macos")]
+fn post_mac_wheel(dx: i32, dy: i32) {
+    use core_graphics::event::{CGEvent, CGEventTapLocation, ScrollEventUnit};
+    use core_graphics::event_source::{CGEventSource, CGEventSourceStateID};
+
+    if dx == 0 && dy == 0 {
+        return;
+    }
+    let Ok(source) = CGEventSource::new(CGEventSourceStateID::HIDSystemState) else {
+        warn!("Could not create CGEventSource for wheel input");
+        return;
+    };
+    // Protocol dy is already positive-up; dx is DOM positive-right while Quartz is positive-left.
+    let Ok(event) = CGEvent::new_scroll_event(source, ScrollEventUnit::PIXEL, 2, dy, -dx, 0) else {
+        warn!("Could not create scroll wheel event");
+        return;
+    };
+    event.post(CGEventTapLocation::HID);
+}
+
+/// Posts a key event directly through CoreGraphics so keycode `0` (`KeyA`),
+/// forward `Delete` (`0x75`), left/right modifiers, and key auto-repeat all
+/// work reliably without autopilot's macOS bugs.
+#[cfg(target_os = "macos")]
+fn post_mac_key(
+    keycode: u16,
+    down: bool,
+    repeat: bool,
+    ctrl: bool,
+    alt: bool,
+    shift: bool,
+    meta: bool,
+) {
+    use core_graphics::event::{CGEvent, CGEventFlags, CGEventTapLocation, EventField};
     use core_graphics::event_source::{CGEventSource, CGEventSourceStateID};
 
     let Ok(source) = CGEventSource::new(CGEventSourceStateID::HIDSystemState) else {
@@ -28,92 +137,91 @@ fn post_mac_key(keycode: u16, down: bool, flags: &[autopilot::key::Flag]) {
         return;
     };
     let mut event_flags = CGEventFlags::empty();
-    for flag in flags {
-        event_flags |= match flag {
-            autopilot::key::Flag::Shift => CGEventFlags::CGEventFlagShift,
-            autopilot::key::Flag::Control => CGEventFlags::CGEventFlagControl,
-            autopilot::key::Flag::Alt => CGEventFlags::CGEventFlagAlternate,
-            autopilot::key::Flag::Meta => CGEventFlags::CGEventFlagCommand,
-            autopilot::key::Flag::Help => continue,
-        };
+    if shift {
+        event_flags |= CGEventFlags::CGEventFlagShift;
+    }
+    if ctrl {
+        event_flags |= CGEventFlags::CGEventFlagControl;
+    }
+    if alt {
+        event_flags |= CGEventFlags::CGEventFlagAlternate;
+    }
+    if meta {
+        event_flags |= CGEventFlags::CGEventFlagCommand;
+    }
+    if down {
+        match keycode {
+            0x38 | 0x3c => event_flags |= CGEventFlags::CGEventFlagShift,
+            0x3b | 0x3e => event_flags |= CGEventFlags::CGEventFlagControl,
+            0x3a | 0x3d => event_flags |= CGEventFlags::CGEventFlagAlternate,
+            0x37 | 0x36 => event_flags |= CGEventFlags::CGEventFlagCommand,
+            _ => {}
+        }
     }
     event.set_flags(event_flags);
+    if repeat {
+        event.set_integer_value_field(EventField::KEYBOARD_EVENT_AUTOREPEAT, 1);
+    }
     // HID tap so macOS applies the modifier flags before dispatching the key.
     event.post(CGEventTapLocation::HID);
 }
 
-#[cfg(any(target_os = "macos", test))]
-fn mac_keycode(code: &str) -> Option<u16> {
-    let keycode = match code {
-        "KeyA" => 0x00,
-        "KeyS" => 0x01,
-        "KeyD" => 0x02,
-        "KeyF" => 0x03,
-        "KeyH" => 0x04,
-        "KeyG" => 0x05,
-        "KeyZ" => 0x06,
-        "KeyX" => 0x07,
-        "KeyC" => 0x08,
-        "KeyV" => 0x09,
-        "KeyB" => 0x0b,
-        "KeyQ" => 0x0c,
-        "KeyW" => 0x0d,
-        "KeyE" => 0x0e,
-        "KeyR" => 0x0f,
-        "KeyY" => 0x10,
-        "KeyT" => 0x11,
-        "KeyO" => 0x1f,
-        "KeyU" => 0x20,
-        "KeyI" => 0x22,
-        "KeyP" => 0x23,
-        "KeyL" => 0x25,
-        "KeyJ" => 0x26,
-        "KeyK" => 0x28,
-        "KeyN" => 0x2d,
-        "KeyM" => 0x2e,
-        "Digit1" => 0x12,
-        "Digit2" => 0x13,
-        "Digit3" => 0x14,
-        "Digit4" => 0x15,
-        "Digit6" => 0x16,
-        "Digit5" => 0x17,
-        "Digit9" => 0x19,
-        "Digit7" => 0x1a,
-        "Digit8" => 0x1c,
-        "Digit0" => 0x1d,
-        "Equal" => 0x18,
-        "Minus" => 0x1b,
-        "BracketRight" => 0x1e,
-        "BracketLeft" => 0x21,
-        "Quote" => 0x27,
-        "Semicolon" => 0x29,
-        "Backslash" => 0x2a,
-        "Comma" => 0x2b,
-        "Slash" => 0x2c,
-        "Period" => 0x2f,
-        "Backquote" => 0x32,
-        _ => return None,
+#[cfg(target_os = "macos")]
+fn post_mac_unicode_text(text: &str) {
+    use core_graphics::event::{CGEvent, CGEventTapLocation};
+    use core_graphics::event_source::{CGEventSource, CGEventSourceStateID};
+
+    let units: Vec<u16> = text.encode_utf16().collect();
+    if units.is_empty() {
+        return;
+    }
+    let Ok(source) = CGEventSource::new(CGEventSourceStateID::HIDSystemState) else {
+        warn!("Could not create CGEventSource for text input");
+        return;
     };
-    Some(keycode)
+    // CGEventKeyboardSetUnicodeString supports up to 20 UTF-16 code units per event.
+    for chunk in units.chunks(16) {
+        if let Ok(down) = CGEvent::new_keyboard_event(source.clone(), 0, true) {
+            down.set_string_from_utf16_unchecked(chunk);
+            down.post(CGEventTapLocation::HID);
+        }
+        if let Ok(up) = CGEvent::new_keyboard_event(source.clone(), 0, false) {
+            up.set_string_from_utf16_unchecked(chunk);
+            up.post(CGEventTapLocation::HID);
+        }
+    }
 }
 
 pub struct AutoPilotDevice {
     capturable: Box<dyn Capturable>,
+    pointer: MacPointerState,
+    pressed_keys: HashSet<u16>,
 }
 
 impl AutoPilotDevice {
     pub fn new(capturable: Box<dyn Capturable>) -> Self {
-        Self { capturable }
+        Self {
+            capturable,
+            pointer: MacPointerState::new(),
+            pressed_keys: HashSet::new(),
+        }
+    }
+}
+
+impl Drop for AutoPilotDevice {
+    fn drop(&mut self) {
+        self.release_keyboard();
+        #[cfg(target_os = "macos")]
+        for action in self.pointer.release_all() {
+            post_mac_mouse_action(&action);
+        }
     }
 }
 
 impl InputDevice for AutoPilotDevice {
     fn send_wheel_event(&mut self, event: &WheelEvent) {
-        match event.dy {
-            1..=i32::MAX => mouse::scroll(ScrollDirection::Up, 1),
-            i32::MIN..=-1 => mouse::scroll(ScrollDirection::Down, 1),
-            0 => {}
-        }
+        #[cfg(target_os = "macos")]
+        post_mac_wheel(event.dx, event.dy);
     }
 
     fn send_pointer_event(&mut self, event: &PointerEvent) {
@@ -124,128 +232,89 @@ impl InputDevice for AutoPilotDevice {
             warn!("Failed to activate window, sending no input ({})", err);
             return;
         }
-        let (x_rel, y_rel, width_rel, height_rel) = match self.capturable.geometry().unwrap() {
-            Geometry::Relative(x, y, width, height) => (x, y, width, height),
+        let geometry = match self.capturable.geometry() {
+            Ok(Geometry::Relative(x, y, width, height)) => (x, y, width, height),
             #[cfg(target_os = "windows")]
-            _ => {
+            Ok(_) => {
                 warn!("Failed to get window geometry, sending no input");
                 return;
             }
-        };
-        #[cfg(not(target_os = "macos"))]
-        let Size { width, height } = screen_size();
-        #[cfg(target_os = "macos")]
-        let (_, _, width, height) = match crate::capturable::core_graphics::screen_coordsys() {
-            Ok(bounds) => bounds,
             Err(err) => {
-                warn!("Could not determine global coordinate system: {}", err);
+                warn!("Failed to query capturable geometry: {}", err);
                 return;
             }
         };
-        if let Err(err) = mouse::move_to(autopilot::geometry::Point::new(
-            (event.x * width_rel + x_rel) * width,
-            (event.y * height_rel + y_rel) * height,
-        )) {
-            warn!("Could not move mouse: {}", err);
-        }
-        match event.button {
-            Button::PRIMARY => {
-                mouse::toggle(mouse::Button::Left, event.buttons.contains(event.button))
+        #[cfg(target_os = "macos")]
+        {
+            let screen_bounds = match crate::capturable::core_graphics::screen_coordsys() {
+                Ok(bounds) => bounds,
+                Err(err) => {
+                    warn!("Could not determine global coordinate system: {}", err);
+                    return;
+                }
+            };
+            let (x, y) = map_global_point(event.x, event.y, geometry, screen_bounds);
+            for action in self.pointer.handle_event(event, x, y, Instant::now()) {
+                post_mac_mouse_action(&action);
             }
-            Button::AUXILARY => {
-                mouse::toggle(mouse::Button::Middle, event.buttons.contains(event.button))
-            }
-            Button::SECONDARY => {
-                mouse::toggle(mouse::Button::Right, event.buttons.contains(event.button))
-            }
-            _ => (),
         }
     }
 
     fn send_keyboard_event(&mut self, event: &KeyboardEvent) {
-        use autopilot::key::{Character, Code, KeyCode};
-
-        let state = match event.event_type {
-            KeyboardEventType::UP => false,
-            KeyboardEventType::DOWN => true,
-            // autopilot doesn't handle this, so just do nothing
-            KeyboardEventType::REPEAT => return,
+        let (down, repeat) = match event.event_type {
+            KeyboardEventType::UP => (false, false),
+            KeyboardEventType::DOWN => (true, false),
+            KeyboardEventType::REPEAT => (true, true),
         };
 
-        fn map_key(code: &str) -> Option<KeyCode> {
-            match code {
-                "Escape" => Some(KeyCode::Escape),
-                "Enter" => Some(KeyCode::Return),
-                "Backspace" => Some(KeyCode::Backspace),
-                "Tab" => Some(KeyCode::Tab),
-                "Space" => Some(KeyCode::Space),
-                "CapsLock" => Some(KeyCode::CapsLock),
-                "F1" => Some(KeyCode::F1),
-                "F2" => Some(KeyCode::F2),
-                "F3" => Some(KeyCode::F3),
-                "F4" => Some(KeyCode::F4),
-                "F5" => Some(KeyCode::F5),
-                "F6" => Some(KeyCode::F6),
-                "F7" => Some(KeyCode::F7),
-                "F8" => Some(KeyCode::F8),
-                "F9" => Some(KeyCode::F9),
-                "F10" => Some(KeyCode::F10),
-                "F11" => Some(KeyCode::F11),
-                "F12" => Some(KeyCode::F12),
-                "F13" => Some(KeyCode::F13),
-                "F14" => Some(KeyCode::F14),
-                "F15" => Some(KeyCode::F15),
-                "F16" => Some(KeyCode::F16),
-                "F17" => Some(KeyCode::F17),
-                "F18" => Some(KeyCode::F18),
-                "F19" => Some(KeyCode::F19),
-                "F20" => Some(KeyCode::F20),
-                "F21" => Some(KeyCode::F21),
-                "F22" => Some(KeyCode::F22),
-                "F23" => Some(KeyCode::F23),
-                "F24" => Some(KeyCode::F24),
-                "Home" => Some(KeyCode::Home),
-                "ArrowUp" => Some(KeyCode::UpArrow),
-                "PageUp" => Some(KeyCode::PageUp),
-                "ArrowLeft" => Some(KeyCode::LeftArrow),
-                "ArrowRight" => Some(KeyCode::RightArrow),
-                "End" => Some(KeyCode::End),
-                "ArrowDown" => Some(KeyCode::DownArrow),
-                "PageDown" => Some(KeyCode::PageDown),
-                "Delete" => Some(KeyCode::Delete),
-                "ControlLeft" | "ControlRight" => Some(KeyCode::Control),
-                "AltLeft" | "AltRight" => Some(KeyCode::Alt),
-                "MetaLeft" | "MetaRight" => Some(KeyCode::Meta),
-                "ShiftLeft" | "ShiftRight" => Some(KeyCode::Shift),
-                _ => None,
-            }
-        }
-
-        let key = map_key(&event.code);
-        let mut flags = Vec::new();
-        if event.ctrl {
-            flags.push(autopilot::key::Flag::Control);
-        }
-        if event.alt {
-            flags.push(autopilot::key::Flag::Alt);
-        }
-        if event.meta {
-            flags.push(autopilot::key::Flag::Meta);
-        }
-        if event.shift {
-            flags.push(autopilot::key::Flag::Shift);
-        }
-        #[cfg(target_os = "macos")]
         if let Some(keycode) = mac_keycode(&event.code) {
-            post_mac_key(keycode, state, &flags);
+            if down {
+                self.pressed_keys.insert(keycode);
+            } else {
+                self.pressed_keys.remove(&keycode);
+            }
+            #[cfg(target_os = "macos")]
+            post_mac_key(
+                keycode,
+                down,
+                repeat,
+                event.ctrl,
+                event.alt,
+                event.shift,
+                event.meta,
+            );
             return;
         }
-        match key {
-            Some(key) => autopilot::key::toggle(&Code(key), state, &flags, 0),
-            None => {
-                for c in event.key.chars() {
-                    autopilot::key::toggle(&Character(c), state, &flags, 0);
+
+        // Unmapped printable character fallback (e.g. non-US layout keys without physical code).
+        if down && !event.ctrl && !event.alt && !event.meta {
+            let mut chars = event.key.chars();
+            if let (Some(ch), None) = (chars.next(), chars.next()) {
+                if !ch.is_control() {
+                    #[cfg(target_os = "macos")]
+                    post_mac_unicode_text(&event.key);
                 }
+            }
+        }
+    }
+
+    fn send_text_input_event(&mut self, event: &TextInputEvent) {
+        if event.text.is_empty() {
+            return;
+        }
+        #[cfg(target_os = "macos")]
+        post_mac_unicode_text(&event.text);
+    }
+
+    fn release_keyboard(&mut self) {
+        let keys: Vec<u16> = self.pressed_keys.drain().collect();
+        for &release_modifiers in &[false, true] {
+            for &keycode in &keys {
+                if is_mac_modifier_keycode(keycode) != release_modifiers {
+                    continue;
+                }
+                #[cfg(target_os = "macos")]
+                post_mac_key(keycode, false, false, false, false, false, false);
             }
         }
     }

@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { attachDesktopStageInput } from "../ui/lib/desktop-stage-input";
-import { gpuPointerMessage } from "../ui/lib/desktop-gpu-input";
+import { gpuKeyMessage, gpuPointerMessage } from "../ui/lib/desktop-gpu-input";
 
 afterEach(() => {
   document.body.replaceChildren();
@@ -118,5 +118,63 @@ it("releases pressed buttons when the lock drops", () => {
   document.dispatchEvent(new Event("pointerlockchange"));
   expect(sent.at(-1).type).toBe("pointerup");
   expect(sent.at(-1).point).toEqual({ x: 0.5, y: 0.5 });
+  detach();
+});
+
+it("falls back to the parent pointermove event when getCoalescedEvents is empty", () => {
+  const { overlay, sent, detach } = stage({ lock: false });
+  const move = pointerEvent("pointermove", { clientX: 250, clientY: 125, buttons: 1 });
+  move.getCoalescedEvents = () => [];
+  overlay.dispatchEvent(move);
+  expect(sent).toHaveLength(1);
+  expect(sent[0].type).toBe("pointermove");
+  detach();
+});
+
+it("releases macOS Meta-chord keys and stale modifiers in GPU overlay mode", () => {
+  const overlay = document.createElement("div");
+  overlay.tabIndex = 0;
+  overlay.getBoundingClientRect = () => ({ left: 0, top: 0, width: 1000, height: 500 });
+  document.body.append(overlay);
+  const sent = [];
+  const detach = attachDesktopStageInput({
+    canvas: null,
+    overlay,
+    input: { attach: vi.fn(() => () => {}) },
+    api: () => ({
+      gpuInputAllowed: () => true,
+      gpuPointerTypes: () => ["mouse"],
+      gpuSend: (message) => sent.push(message),
+      gpuPointerMessage: (event, type, point) => ({ type, point, event }),
+      gpuKeyMessage,
+      gpuTextInput: () => {},
+      gpuReleaseKeyboard: () => {},
+      desktopReleaseKeyboard: () => {},
+      pollClipboardSync: () => {},
+    }),
+    composing: { current: false },
+    ignoreNextTextInput: { current: false },
+    heldKeys: { current: new Map() },
+    socket: () => null,
+    mode: () => "control",
+    pointerLock: () => false,
+    mouseEnabled: () => true,
+    socketOpen: () => true,
+    fail: () => {},
+  });
+  overlay.dispatchEvent(new KeyboardEvent("keydown", { code: "MetaLeft", key: "Meta", metaKey: true, bubbles: true, cancelable: true }));
+  overlay.dispatchEvent(new KeyboardEvent("keydown", { code: "KeyV", key: "v", metaKey: true, bubbles: true, cancelable: true }));
+  overlay.dispatchEvent(new KeyboardEvent("keyup", { code: "MetaLeft", key: "Meta", metaKey: false, bubbles: true, cancelable: true }));
+  expect(sent.map((m) => [m.KeyboardEvent.event_type, m.KeyboardEvent.code])).toEqual([
+    ["down", "MetaLeft"],
+    ["down", "KeyV"],
+    ["up", "MetaLeft"],
+    ["up", "KeyV"],
+  ]);
+
+  sent.length = 0;
+  overlay.dispatchEvent(new KeyboardEvent("keydown", { code: "ShiftLeft", key: "Shift", shiftKey: true, bubbles: true, cancelable: true }));
+  overlay.dispatchEvent(pointerEvent("pointermove", { clientX: 50, clientY: 60, shiftKey: false }));
+  expect(sent[1]).toMatchObject({ KeyboardEvent: { event_type: "up", code: "ShiftLeft" } });
   detach();
 });

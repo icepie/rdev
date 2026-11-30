@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::os::raw::c_int;
 use std::time::Duration;
 
@@ -45,6 +45,8 @@ pub struct WaylandPortalDevice {
     session: PortalRemoteDesktopSession,
     stream: StreamInfo,
     touches: [Option<MultiTouch>; 5],
+    pressed_keys: HashSet<c_int>,
+    pressed_buttons: HashSet<i32>,
     warned_missing_size: bool,
 }
 
@@ -64,6 +66,8 @@ impl WaylandPortalDevice {
             session,
             stream,
             touches: Default::default(),
+            pressed_keys: HashSet::new(),
+            pressed_buttons: HashSet::new(),
             warned_missing_size: false,
         })
     }
@@ -329,17 +333,6 @@ impl WaylandPortalDevice {
         }
     }
 
-    fn pointer_button_state(event_type: &PointerEventType) -> Option<u32> {
-        match event_type {
-            PointerEventType::DOWN => Some(1),
-            PointerEventType::UP
-            | PointerEventType::CANCEL
-            | PointerEventType::LEAVE
-            | PointerEventType::OUT => Some(0),
-            _ => None,
-        }
-    }
-
     fn find_slot(&self, id: i64) -> Option<usize> {
         self.touches
             .iter()
@@ -394,15 +387,52 @@ impl WaylandPortalDevice {
         }
     }
 
-    fn send_pointer_button(&self, button: i32, state: u32) {
+    fn send_pointer_button(&mut self, button: i32, state: u32) {
         if !self.has_pointer() {
             return;
+        }
+        if state != 0 {
+            self.pressed_buttons.insert(button);
+        } else {
+            self.pressed_buttons.remove(&button);
         }
         if let Err(err) = self.with_portal(|portal, session| {
             portal.notify_pointer_button(session, Self::portal_options(), button, state)
         }) {
             warn!("Wayland portal pointer button failed: {}", err);
         }
+    }
+
+    fn release_all_pointer_buttons(&mut self) {
+        let held: Vec<i32> = self.pressed_buttons.drain().collect();
+        for button in held {
+            if let Err(err) = self.with_portal(|portal, session| {
+                portal.notify_pointer_button(session, Self::portal_options(), button, 0)
+            }) {
+                warn!("Wayland portal pointer button release failed: {}", err);
+            }
+        }
+    }
+
+    fn release_stale_pointer_buttons(&mut self, buttons: Button) {
+        for (flag, code) in [
+            (Button::PRIMARY, BTN_LEFT),
+            (Button::SECONDARY, BTN_RIGHT),
+            (Button::AUXILARY, BTN_MIDDLE),
+            (Button::FOURTH, BTN_SIDE),
+            (Button::FIFTH, BTN_EXTRA),
+        ] {
+            if self.pressed_buttons.contains(&code) && !buttons.contains(flag) {
+                self.send_pointer_button(code, 0);
+            }
+        }
+    }
+}
+
+impl Drop for WaylandPortalDevice {
+    fn drop(&mut self) {
+        self.release_keyboard();
+        self.release_all_pointer_buttons();
     }
 }
 
@@ -516,10 +546,41 @@ impl InputDevice for WaylandPortalDevice {
                 }
             }
             PointerType::Mouse | PointerType::Pen | PointerType::Unknown => {
-                self.send_pointer_absolute(event.x, event.y);
-                if let Some(state) = Self::pointer_button_state(&event.event_type) {
-                    if let Some(button) = Self::button_code(event.button) {
-                        self.send_pointer_button(button, state);
+                match event.event_type {
+                    PointerEventType::OVER | PointerEventType::ENTER => {}
+                    PointerEventType::LEAVE | PointerEventType::OUT => {
+                        if matches!(event.pointer_type, PointerType::Mouse) {
+                            self.release_stale_pointer_buttons(event.buttons);
+                        }
+                    }
+                    PointerEventType::CANCEL => {
+                        self.release_all_pointer_buttons();
+                    }
+                    PointerEventType::MOVE => {
+                        self.send_pointer_absolute(event.x, event.y);
+                        if let Some(button) = Self::button_code(event.button) {
+                            let down = event.buttons.contains(event.button);
+                            if down && !self.pressed_buttons.contains(&button) {
+                                self.send_pointer_button(button, 1);
+                            } else if !down && self.pressed_buttons.contains(&button) {
+                                self.send_pointer_button(button, 0);
+                            }
+                        }
+                        if matches!(event.pointer_type, PointerType::Mouse) {
+                            self.release_stale_pointer_buttons(event.buttons);
+                        }
+                    }
+                    PointerEventType::DOWN => {
+                        self.send_pointer_absolute(event.x, event.y);
+                        if let Some(button) = Self::button_code(event.button) {
+                            self.send_pointer_button(button, 1);
+                        }
+                    }
+                    PointerEventType::UP => {
+                        self.send_pointer_absolute(event.x, event.y);
+                        if let Some(button) = Self::button_code(event.button) {
+                            self.send_pointer_button(button, 0);
+                        }
                     }
                 }
             }
@@ -546,13 +607,52 @@ impl InputDevice for WaylandPortalDevice {
             return;
         }
         let state = match event.event_type {
-            KeyboardEventType::UP => 0,
-            KeyboardEventType::DOWN | KeyboardEventType::REPEAT => 1,
+            KeyboardEventType::UP => {
+                self.pressed_keys.remove(&keycode);
+                0
+            }
+            KeyboardEventType::DOWN | KeyboardEventType::REPEAT => {
+                self.pressed_keys.insert(keycode);
+                1
+            }
         };
         if let Err(err) = self.with_portal(|portal, session| {
             portal.notify_keyboard_keycode(session, Self::portal_options(), keycode, state)
         }) {
             warn!("Wayland portal keyboard event failed: {}", err);
+        }
+    }
+
+    fn release_keyboard(&mut self) {
+        if !self.has_keyboard() {
+            self.pressed_keys.clear();
+            return;
+        }
+        let keys: Vec<c_int> = self.pressed_keys.drain().collect();
+        let is_modifier = |code: c_int| {
+            matches!(
+                code,
+                KEY_LEFTCTRL
+                    | KEY_RIGHTCTRL
+                    | KEY_LEFTALT
+                    | KEY_RIGHTALT
+                    | KEY_LEFTSHIFT
+                    | KEY_RIGHTSHIFT
+                    | KEY_LEFTMETA
+                    | KEY_RIGHTMETA
+            )
+        };
+        for &release_modifiers in &[false, true] {
+            for &keycode in &keys {
+                if is_modifier(keycode) != release_modifiers {
+                    continue;
+                }
+                if let Err(err) = self.with_portal(|portal, session| {
+                    portal.notify_keyboard_keycode(session, Self::portal_options(), keycode, 0)
+                }) {
+                    warn!("Wayland portal keyboard release failed: {}", err);
+                }
+            }
         }
     }
 

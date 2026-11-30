@@ -104,6 +104,16 @@ func x11Button(button int) byte {
 
 func x11Keycode(event desktopInputEvent) byte {
 	code := event.Code
+	if (code == "" || code == "Unidentified") && len(event.Key) == 1 {
+		ch := event.Key[0]
+		if ch >= 'a' && ch <= 'z' {
+			code = "Key" + string(ch-('a'-'A'))
+		} else if ch >= 'A' && ch <= 'Z' {
+			code = "Key" + string(ch)
+		} else if ch >= '0' && ch <= '9' {
+			code = "Digit" + string(ch)
+		}
+	}
 	if strings.HasPrefix(code, "Key") && len(code) == 4 {
 		return map[byte]byte{
 			'A': 38, 'B': 56, 'C': 54, 'D': 40, 'E': 26, 'F': 41, 'G': 42, 'H': 43, 'I': 31, 'J': 44, 'K': 45, 'L': 46, 'M': 58,
@@ -180,10 +190,22 @@ func x11Keycode(event desktopInputEvent) byte {
 		return 118
 	case "Delete":
 		return 119
-	case "MetaLeft":
+	case "MetaLeft", "OSLeft":
 		return 133
-	case "MetaRight":
+	case "MetaRight", "OSRight":
 		return 134
+	case "ContextMenu":
+		return 135
+	case "NumLock":
+		return 77
+	case "ScrollLock":
+		return 78
+	case "IntlBackslash":
+		return 94
+	case "PrintScreen":
+		return 107
+	case "Pause":
+		return 127
 	case "ControlRight":
 		return 105
 	case "AltRight":

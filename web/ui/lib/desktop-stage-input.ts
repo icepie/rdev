@@ -107,6 +107,18 @@ export function attachDesktopStageInput({
     let virtualY = 0.5;
     const lockedPoint = { x: 0.5, y: 0.5 };
     const pressedAt = new Map<number, PointerEvent>();
+    const releasePressedButtons = (point?: { x: number; y: number }) => {
+      if (!pressedAt.size) return;
+      const current = api();
+      for (const [, event] of pressedAt) {
+        const msg = current.gpuPointerMessage(event, "pointerup", point) as {
+          PointerEvent?: { buttons?: number };
+        };
+        if (msg?.PointerEvent) msg.PointerEvent.buttons = 0;
+        current.gpuSend(msg);
+      }
+      pressedAt.clear();
+    };
     const onLockChange = () => {
       const next = doc.pointerLockElement === overlay;
       if (next === locked) return;
@@ -120,13 +132,7 @@ export function attachDesktopStageInput({
       }
       // Esc unlocks with buttons still down; release them so the remote does
       // not stay stuck in a drag.
-      const current = api();
-      for (const [button, event] of pressedAt) {
-        current.gpuSend(
-          current.gpuPointerMessage(event, "pointerup", { x: virtualX, y: virtualY }),
-        );
-      }
-      pressedAt.clear();
+      releasePressedButtons({ x: virtualX, y: virtualY });
     };
     doc.addEventListener("pointerlockchange", onLockChange);
     cleanups.push(() => doc.removeEventListener("pointerlockchange", onLockChange));
@@ -137,6 +143,60 @@ export function attachDesktopStageInput({
       lockedPoint.x = virtualX;
       lockedPoint.y = virtualY;
       return lockedPoint;
+    };
+    const gpuModCodes: Record<"ctrlKey" | "altKey" | "shiftKey" | "metaKey", ReadonlySet<string>> = {
+      ctrlKey: new Set(["ControlLeft", "ControlRight", "Control"]),
+      altKey: new Set(["AltLeft", "AltRight", "Alt", "AltGraph"]),
+      shiftKey: new Set(["ShiftLeft", "ShiftRight", "Shift"]),
+      metaKey: new Set(["MetaLeft", "MetaRight", "Meta", "OSLeft", "OSRight"]),
+    };
+    const gpuModFlags = ["ctrlKey", "altKey", "shiftKey", "metaKey"] as const;
+    const isGpuModifier = (held: Record<string, unknown>) => {
+      const code = String(held.code || held.key || "");
+      return gpuModFlags.some((flag) => gpuModCodes[flag].has(code));
+    };
+    const releaseGpuMetaChords = (current: DesktopGpuInputApi) => {
+      for (const [id, held] of Array.from(heldKeys.current.entries())) {
+        if (isGpuModifier(held) || held.meta !== true) continue;
+        current.gpuSend({
+          KeyboardEvent: { ...held, event_type: "up", ctrl: false, alt: false, shift: false, meta: false },
+        });
+        heldKeys.current.delete(id);
+      }
+    };
+    const reconcileGpuModifiers = (
+      current: DesktopGpuInputApi,
+      e: KeyboardEvent | MouseEvent,
+      ignoreIdentity?: string,
+    ) => {
+      if (!heldKeys.current.size) return;
+      let metaReleased = false;
+      for (const flag of gpuModFlags) {
+        if (e[flag]) continue;
+        for (const [id, held] of Array.from(heldKeys.current.entries())) {
+          if (id === ignoreIdentity) continue;
+          const code = String(held.code || held.key || "");
+          if (!gpuModCodes[flag].has(code)) continue;
+          current.gpuSend({
+            KeyboardEvent: {
+              ...held,
+              event_type: "up",
+              ctrl: e.ctrlKey,
+              alt: e.altKey,
+              shift: e.shiftKey,
+              meta: e.metaKey,
+            },
+          });
+          heldKeys.current.delete(id);
+          if (flag === "metaKey") metaReleased = true;
+        }
+      }
+      if (metaReleased) {
+        const stillMeta = Array.from(heldKeys.current.values()).some((held) =>
+          gpuModCodes.metaKey.has(String(held.code || held.key || "")),
+        );
+        if (!stillMeta) releaseGpuMetaChords(current);
+      }
     };
     for (const type of [
       "pointerdown",
@@ -153,15 +213,20 @@ export function attachDesktopStageInput({
         if (!current.gpuInputAllowed()) return;
         if (!current.gpuPointerTypes().includes(e.pointerType || "mouse")) return;
         if (type === "pointerdown") overlay.focus({ preventScroll: true });
-        const events =
+        if (type === "pointerdown" || type === "pointermove" || type === "pointerup") {
+          reconcileGpuModifiers(current, e);
+        }
+        const coalesced =
           type === "pointermove" && typeof e.getCoalescedEvents === "function"
             ? e.getCoalescedEvents()
-            : [e];
+            : null;
+        const events = coalesced && coalesced.length > 0 ? coalesced : [e];
         for (const ev of events) {
           const point = locked && type === "pointermove" ? trackLockedMove(ev) : undefined;
           current.gpuSend(current.gpuPointerMessage(ev, type, locked ? point ?? lockedPoint : undefined));
           if (type === "pointerdown") pressedAt.set(ev.button, ev);
           else if (type === "pointerup") pressedAt.delete(ev.button);
+          else if (type === "pointercancel") pressedAt.clear();
         }
         // Request the lock after forwarding the press so this click still
         // reaches the remote at its absolute position.
@@ -175,19 +240,37 @@ export function attachDesktopStageInput({
               /* pointer lock is optional */
             }
           } else if (overlay.setPointerCapture) {
-            overlay.setPointerCapture(e.pointerId);
+            try {
+              overlay.setPointerCapture(e.pointerId);
+            } catch {
+              /* pointer capture is optional */
+            }
+          }
+        } else if (
+          (type === "pointerup" || type === "pointercancel") &&
+          !locked &&
+          overlay.hasPointerCapture?.(e.pointerId)
+        ) {
+          try {
+            overlay.releasePointerCapture(e.pointerId);
+          } catch {
+            /* ignore if capture already ended */
           }
         }
         e.preventDefault();
         e.stopPropagation();
       });
     }
+    on(overlay, "lostpointercapture", () => {
+      if (!locked) releasePressedButtons();
+    });
     on(
       overlay,
       "wheel",
       (e: WheelEvent) => {
         const current = api();
         if (!current.gpuInputAllowed() || !mouseEnabled()) return;
+        reconcileGpuModifiers(current, e);
         let scale = 1;
         if (e.deltaMode === 1) scale = 10;
         else if (e.deltaMode === 2) scale = 1000;
@@ -217,6 +300,7 @@ export function attachDesktopStageInput({
         return;
       }
       const identity = `${e.code || e.key}:${e.location}`;
+      reconcileGpuModifiers(current, e, identity);
       const eventType = e.repeat && heldKeys.current.has(identity) ? "repeat" : "down";
       const msg = current.gpuKeyMessage(e, eventType);
       current.gpuSend(msg);
@@ -228,9 +312,16 @@ export function attachDesktopStageInput({
       const identity = `${e.code || e.key}:${e.location}`;
       if (!heldKeys.current.has(identity)) return;
       const current = api();
+      reconcileGpuModifiers(current, e, identity);
       const msg = current.gpuKeyMessage(e, "up");
       current.gpuSend(msg);
       heldKeys.current.delete(identity);
+      if (gpuModCodes.metaKey.has(e.code || e.key)) {
+        const stillMeta = Array.from(heldKeys.current.values()).some((held) =>
+          gpuModCodes.metaKey.has(String(held.code || held.key || "")),
+        );
+        if (!stillMeta) releaseGpuMetaChords(current);
+      }
       e.preventDefault();
       e.stopPropagation();
     });

@@ -536,7 +536,7 @@ func uinputButton(button int) int {
 
 func uinputKeyboardKeys() []int {
 	keys := []int{}
-	for _, key := range []int{1, 14, 15, 28, 29, 42, 54, 55, 56, 57, 58, 87, 88, 96, 97, 98, 100, 102, 103, 104, 105, 106, 107, 108, 109, 110, 111, 125, 126} {
+	for _, key := range []int{1, 14, 15, 28, 29, 42, 54, 55, 56, 57, 58, 69, 70, 87, 88, 96, 97, 98, 99, 100, 102, 103, 104, 105, 106, 107, 108, 109, 110, 111, 119, 125, 126, 127} {
 		keys = append(keys, key)
 	}
 	for key := 2; key <= 13; key++ {
@@ -559,6 +559,16 @@ func uinputKeyboardKeys() []int {
 
 func uinputKeycode(event desktopInputEvent) int {
 	code := event.Code
+	if (code == "" || code == "Unidentified") && len(event.Key) == 1 {
+		ch := event.Key[0]
+		if ch >= 'a' && ch <= 'z' {
+			code = "Key" + string(ch-('a'-'A'))
+		} else if ch >= 'A' && ch <= 'Z' {
+			code = "Key" + string(ch)
+		} else if ch >= '0' && ch <= '9' {
+			code = "Digit" + string(ch)
+		}
+	}
 	if strings.HasPrefix(code, "Key") && len(code) == 4 {
 		return map[byte]int{
 			'A': 30, 'B': 48, 'C': 46, 'D': 32, 'E': 18, 'F': 33, 'G': 34, 'H': 35, 'I': 23, 'J': 36, 'K': 37, 'L': 38, 'M': 50,
@@ -635,10 +645,22 @@ func uinputKeycode(event desktopInputEvent) int {
 		return 110
 	case "Delete":
 		return 111
-	case "MetaLeft":
+	case "MetaLeft", "OSLeft":
 		return 125
-	case "MetaRight":
+	case "MetaRight", "OSRight":
 		return 126
+	case "ContextMenu":
+		return 127
+	case "NumLock":
+		return 69
+	case "ScrollLock":
+		return 70
+	case "IntlBackslash":
+		return 86
+	case "PrintScreen":
+		return 99
+	case "Pause":
+		return 119
 	case "ControlRight":
 		return 97
 	case "AltRight":

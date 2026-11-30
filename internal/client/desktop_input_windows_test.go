@@ -35,6 +35,7 @@ func TestWindowsPhysicalKeys(t *testing.T) {
 		{"ControlLeft", 0x1d, false}, {"ControlRight", 0x1d, true},
 		{"AltLeft", 0x38, false}, {"AltRight", 0x38, true},
 		{"MetaLeft", 0x5b, true}, {"MetaRight", 0x5c, true},
+		{"OSLeft", 0x5b, true}, {"OSRight", 0x5c, true},
 		{"Enter", 0x1c, false}, {"NumpadEnter", 0x1c, true},
 		{"Numpad4", 0x4b, false}, {"ArrowLeft", 0x4b, true},
 	} {

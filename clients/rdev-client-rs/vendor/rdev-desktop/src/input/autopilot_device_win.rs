@@ -37,6 +37,7 @@ pub struct WindowsInput {
     capturable: Box<dyn Capturable>,
     synthetic_pointer: Option<SyntheticPointerRuntime>,
     multitouch_map: std::collections::HashMap<i64, POINTER_TYPE_INFO>,
+    pressed_mouse_buttons: Button,
     keyboard: KeyboardInputWorker,
     pending_keyboard_status: Vec<String>,
 }
@@ -58,8 +59,19 @@ impl WindowsInput {
             capturable: capturable.clone(),
             synthetic_pointer,
             multitouch_map: std::collections::HashMap::new(),
+            pressed_mouse_buttons: Button::NONE,
             keyboard: KeyboardInputWorker::new(),
             pending_keyboard_status,
+        }
+    }
+}
+
+impl Drop for WindowsInput {
+    fn drop(&mut self) {
+        if !self.pressed_mouse_buttons.is_empty() {
+            let buttons = self.pressed_mouse_buttons;
+            self.pressed_mouse_buttons = Button::NONE;
+            release_mouse_buttons(buttons);
         }
     }
 }
@@ -232,17 +244,24 @@ impl KeyboardInputWorker {
     }
 
     fn sync_modifier(&mut self, vk: WORD, down: bool) {
-        if down && !self.pressed_keys.contains(&vk) {
-            self.send_key(vk, true, false);
-        } else if !down && self.pressed_keys.contains(&vk) {
-            self.send_key(vk, false, false);
+        let family = modifier_family_vks(vk);
+        if down {
+            if !family.iter().any(|candidate| self.pressed_keys.contains(candidate)) {
+                self.send_key(family[0], true, false);
+            }
+        } else {
+            for &candidate in family {
+                if self.pressed_keys.contains(&candidate) {
+                    self.send_key(candidate, false, false);
+                }
+            }
         }
     }
 
     fn sync_event_modifiers(&mut self, event: &KeyboardEvent, exclude_vk: Option<WORD>) {
-        self.sync_modifier_unless(VK_CONTROL as WORD, event.ctrl, exclude_vk);
-        self.sync_modifier_unless(VK_MENU as WORD, event.alt, exclude_vk);
-        self.sync_modifier_unless(VK_SHIFT as WORD, event.shift, exclude_vk);
+        self.sync_modifier_unless(VK_LCONTROL as WORD, event.ctrl, exclude_vk);
+        self.sync_modifier_unless(VK_LMENU as WORD, event.alt, exclude_vk);
+        self.sync_modifier_unless(VK_LSHIFT as WORD, event.shift, exclude_vk);
         self.sync_modifier_unless(VK_LWIN as WORD, event.meta, exclude_vk);
     }
 
@@ -272,8 +291,13 @@ impl KeyboardInputWorker {
 
     fn release_all(&mut self) -> usize {
         let keys: Vec<WORD> = self.pressed_keys.drain().collect();
-        for vk in &keys {
-            send_vk(*vk, false);
+        for &release_modifiers in &[false, true] {
+            for &vk in &keys {
+                if is_modifier_vk(vk) != release_modifiers {
+                    continue;
+                }
+                send_scancode(vk, false);
+            }
         }
         keys.len()
     }
@@ -362,8 +386,12 @@ impl InputDevice for WindowsInput {
                     );
                     let screen_x = (event.x * width as f64) as i32 + left;
                     let screen_y = (event.y * height as f64) as i32 + top;
-                    self.pending_keyboard_status
-                        .extend(send_mouse_pointer_event(event, screen_x, screen_y));
+                    self.pending_keyboard_status.extend(send_mouse_pointer_event(
+                        event,
+                        screen_x,
+                        screen_y,
+                        &mut self.pressed_mouse_buttons,
+                    ));
                     return;
                 };
                 unsafe {
@@ -415,8 +443,12 @@ impl InputDevice for WindowsInput {
                     );
                     let screen_x = (event.x * width as f64) as i32 + left;
                     let screen_y = (event.y * height as f64) as i32 + top;
-                    self.pending_keyboard_status
-                        .extend(send_mouse_pointer_event(event, screen_x, screen_y));
+                    self.pending_keyboard_status.extend(send_mouse_pointer_event(
+                        event,
+                        screen_x,
+                        screen_y,
+                        &mut self.pressed_mouse_buttons,
+                    ));
                     return;
                 };
                 unsafe {
@@ -470,13 +502,16 @@ impl InputDevice for WindowsInput {
                     }
                 }
             }
-            PointerType::Mouse => {
+            PointerType::Mouse | PointerType::Unknown => {
                 let screen_x = (event.x * width as f64) as i32 + left;
                 let screen_y = (event.y * height as f64) as i32 + top;
-                self.pending_keyboard_status
-                    .extend(send_mouse_pointer_event(event, screen_x, screen_y));
+                self.pending_keyboard_status.extend(send_mouse_pointer_event(
+                    event,
+                    screen_x,
+                    screen_y,
+                    &mut self.pressed_mouse_buttons,
+                ));
             }
-            PointerType::Unknown => todo!(),
         }
     }
 
@@ -689,73 +724,138 @@ fn mouse_dispatch_status(
     format!("{prefix} {backend} flags=0x{flags:x} data={data} ok={ok} fallback={fallback}")
 }
 
-fn send_mouse_pointer_event(event: &PointerEvent, screen_x: i32, screen_y: i32) -> Vec<String> {
-    let mut dw_flags = 0;
-    let mut mouse_data = 0;
-    match event.event_type {
-        PointerEventType::DOWN => match event.button {
-            Button::PRIMARY => dw_flags |= MOUSEEVENTF_LEFTDOWN,
-            Button::SECONDARY => dw_flags |= MOUSEEVENTF_RIGHTDOWN,
-            Button::AUXILARY => dw_flags |= MOUSEEVENTF_MIDDLEDOWN,
-            Button::FOURTH => {
-                dw_flags |= MOUSEEVENTF_XDOWN;
-                mouse_data = XBUTTON1 as DWORD;
-            }
-            Button::FIFTH => {
-                dw_flags |= MOUSEEVENTF_XDOWN;
-                mouse_data = XBUTTON2 as DWORD;
-            }
-            _ => {}
-        },
-        PointerEventType::MOVE | PointerEventType::OVER | PointerEventType::ENTER => {}
-        PointerEventType::UP => match event.button {
-            Button::PRIMARY => dw_flags |= MOUSEEVENTF_LEFTUP,
-            Button::SECONDARY => dw_flags |= MOUSEEVENTF_RIGHTUP,
-            Button::AUXILARY => dw_flags |= MOUSEEVENTF_MIDDLEUP,
-            Button::FOURTH => {
-                dw_flags |= MOUSEEVENTF_XUP;
-                mouse_data = XBUTTON1 as DWORD;
-            }
-            Button::FIFTH => {
-                dw_flags |= MOUSEEVENTF_XUP;
-                mouse_data = XBUTTON2 as DWORD;
-            }
-            _ => {}
-        },
-        PointerEventType::CANCEL | PointerEventType::LEAVE | PointerEventType::OUT => {
-            if event.buttons.contains(Button::PRIMARY) || event.button == Button::PRIMARY {
-                dw_flags |= MOUSEEVENTF_LEFTUP;
-            }
-            if event.buttons.contains(Button::SECONDARY) || event.button == Button::SECONDARY {
-                dw_flags |= MOUSEEVENTF_RIGHTUP;
-            }
-            if event.buttons.contains(Button::AUXILARY) || event.button == Button::AUXILARY {
-                dw_flags |= MOUSEEVENTF_MIDDLEUP;
-            }
-            if event.buttons.contains(Button::FOURTH) || event.button == Button::FOURTH {
-                dw_flags |= MOUSEEVENTF_XUP;
-                mouse_data |= XBUTTON1 as DWORD;
-            }
-            if event.buttons.contains(Button::FIFTH) || event.button == Button::FIFTH {
-                dw_flags |= MOUSEEVENTF_XUP;
-                mouse_data |= XBUTTON2 as DWORD;
+fn mouse_button_flags(button: Button, down: bool) -> Option<(DWORD, DWORD)> {
+    match (button, down) {
+        (Button::PRIMARY, true) => Some((MOUSEEVENTF_LEFTDOWN, 0)),
+        (Button::PRIMARY, false) => Some((MOUSEEVENTF_LEFTUP, 0)),
+        (Button::SECONDARY, true) => Some((MOUSEEVENTF_RIGHTDOWN, 0)),
+        (Button::SECONDARY, false) => Some((MOUSEEVENTF_RIGHTUP, 0)),
+        (Button::AUXILARY, true) => Some((MOUSEEVENTF_MIDDLEDOWN, 0)),
+        (Button::AUXILARY, false) => Some((MOUSEEVENTF_MIDDLEUP, 0)),
+        (Button::FOURTH, true) => Some((MOUSEEVENTF_XDOWN, XBUTTON1 as DWORD)),
+        (Button::FOURTH, false) => Some((MOUSEEVENTF_XUP, XBUTTON1 as DWORD)),
+        (Button::FIFTH, true) => Some((MOUSEEVENTF_XDOWN, XBUTTON2 as DWORD)),
+        (Button::FIFTH, false) => Some((MOUSEEVENTF_XUP, XBUTTON2 as DWORD)),
+        _ => None,
+    }
+}
+
+fn release_mouse_buttons(buttons: Button) -> Vec<String> {
+    let mut lines = Vec::new();
+    for button in [
+        Button::PRIMARY,
+        Button::SECONDARY,
+        Button::AUXILARY,
+        Button::FOURTH,
+        Button::FIFTH,
+    ] {
+        if buttons.contains(button) {
+            if let Some((dw_flags, mouse_data)) = mouse_button_flags(button, false) {
+                let (ok, fallback) = dispatch_mouse_input(dw_flags, mouse_data);
+                lines.push(mouse_dispatch_status(
+                    "pointer", dw_flags, mouse_data, ok, fallback,
+                ));
             }
         }
     }
+    lines
+}
+
+fn send_mouse_pointer_event(
+    event: &PointerEvent,
+    screen_x: i32,
+    screen_y: i32,
+    pressed_buttons: &mut Button,
+) -> Vec<String> {
+    let mut lines = Vec::new();
+    match event.event_type {
+        PointerEventType::OVER | PointerEventType::ENTER => {
+            return lines;
+        }
+        PointerEventType::LEAVE | PointerEventType::OUT => {
+            // Do not break an active drag on boundary leave/out; only release
+            // buttons that the browser reports are no longer held.
+            if matches!(event.pointer_type, PointerType::Mouse) {
+                let stale = *pressed_buttons - event.buttons;
+                if !stale.is_empty() {
+                    *pressed_buttons -= stale;
+                    lines.extend(release_mouse_buttons(stale));
+                }
+            }
+            return lines;
+        }
+        PointerEventType::CANCEL => {
+            let held = *pressed_buttons;
+            *pressed_buttons = Button::NONE;
+            lines.extend(release_mouse_buttons(held));
+            return lines;
+        }
+        _ => {}
+    }
+
     if matches!(event.event_type, PointerEventType::DOWN) {
         focus_window_at_point(screen_x, screen_y);
     }
-    let mut lines = Vec::new();
     let cursor_ok = set_cursor_pos_for_mouse(screen_x, screen_y);
     lines.push(format!(
         "pointer SetCursorPos x={screen_x} y={screen_y} ok={cursor_ok} legacy_mouse={}",
         windows_legacy_mouse_preferred()
     ));
-    if dw_flags != 0 {
-        let (ok, fallback) = dispatch_mouse_input(dw_flags, mouse_data);
-        lines.push(mouse_dispatch_status(
-            "pointer", dw_flags, mouse_data, ok, fallback,
-        ));
+
+    match event.event_type {
+        PointerEventType::DOWN => {
+            if let Some((dw_flags, mouse_data)) = mouse_button_flags(event.button, true) {
+                *pressed_buttons |= event.button;
+                let (ok, fallback) = dispatch_mouse_input(dw_flags, mouse_data);
+                lines.push(mouse_dispatch_status(
+                    "pointer", dw_flags, mouse_data, ok, fallback,
+                ));
+            }
+        }
+        PointerEventType::UP => {
+            if let Some((dw_flags, mouse_data)) = mouse_button_flags(event.button, false) {
+                *pressed_buttons -= event.button;
+                let (ok, fallback) = dispatch_mouse_input(dw_flags, mouse_data);
+                lines.push(mouse_dispatch_status(
+                    "pointer", dw_flags, mouse_data, ok, fallback,
+                ));
+            }
+        }
+        PointerEventType::MOVE => {
+            // Handle chorded button presses/releases delivered as pointermove.
+            if event.button != Button::NONE {
+                let down = event.buttons.contains(event.button);
+                if down && !pressed_buttons.contains(event.button) {
+                    if let Some((dw_flags, mouse_data)) = mouse_button_flags(event.button, true) {
+                        *pressed_buttons |= event.button;
+                        let (ok, fallback) = dispatch_mouse_input(dw_flags, mouse_data);
+                        lines.push(mouse_dispatch_status(
+                            "pointer", dw_flags, mouse_data, ok, fallback,
+                        ));
+                    }
+                } else if !down && pressed_buttons.contains(event.button) {
+                    if let Some((dw_flags, mouse_data)) = mouse_button_flags(event.button, false) {
+                        *pressed_buttons -= event.button;
+                        let (ok, fallback) = dispatch_mouse_input(dw_flags, mouse_data);
+                        lines.push(mouse_dispatch_status(
+                            "pointer", dw_flags, mouse_data, ok, fallback,
+                        ));
+                    }
+                }
+            }
+            if matches!(event.pointer_type, PointerType::Mouse) {
+                let stale = *pressed_buttons - event.buttons;
+                if !stale.is_empty() {
+                    *pressed_buttons -= stale;
+                    lines.extend(release_mouse_buttons(stale));
+                }
+            }
+        }
+        PointerEventType::OVER
+        | PointerEventType::ENTER
+        | PointerEventType::LEAVE
+        | PointerEventType::OUT
+        | PointerEventType::CANCEL => unreachable!(),
     }
     lines
 }
@@ -1312,21 +1412,29 @@ fn is_extended_key(vk: WORD) -> bool {
     )
 }
 
+fn modifier_family_vks(vk: WORD) -> &'static [WORD] {
+    match vk as i32 {
+        VK_CONTROL | VK_LCONTROL | VK_RCONTROL => &[
+            VK_LCONTROL as WORD,
+            VK_RCONTROL as WORD,
+            VK_CONTROL as WORD,
+        ],
+        VK_MENU | VK_LMENU | VK_RMENU => &[VK_LMENU as WORD, VK_RMENU as WORD, VK_MENU as WORD],
+        VK_SHIFT | VK_LSHIFT | VK_RSHIFT => {
+            &[VK_LSHIFT as WORD, VK_RSHIFT as WORD, VK_SHIFT as WORD]
+        }
+        VK_LWIN | VK_RWIN => &[VK_LWIN as WORD, VK_RWIN as WORD],
+        _ => &[],
+    }
+}
+
+fn is_modifier_vk(vk: WORD) -> bool {
+    !modifier_family_vks(vk).is_empty()
+}
+
 fn modifier_family_matches(vk: WORD, modifier_vk: WORD) -> bool {
-    matches!(
-        (vk as i32, modifier_vk as i32),
-        (VK_CONTROL, VK_CONTROL)
-            | (VK_LCONTROL, VK_CONTROL)
-            | (VK_RCONTROL, VK_CONTROL)
-            | (VK_MENU, VK_MENU)
-            | (VK_LMENU, VK_MENU)
-            | (VK_RMENU, VK_MENU)
-            | (VK_SHIFT, VK_SHIFT)
-            | (VK_LSHIFT, VK_SHIFT)
-            | (VK_RSHIFT, VK_SHIFT)
-            | (VK_LWIN, VK_LWIN)
-            | (VK_RWIN, VK_LWIN)
-    )
+    let family = modifier_family_vks(modifier_vk);
+    !family.is_empty() && family.contains(&vk)
 }
 
 fn map_keyboard_code(code: &str, location: &crate::protocol::KeyboardLocation) -> Option<WORD> {
@@ -1412,8 +1520,9 @@ fn map_keyboard_code(code: &str, location: &crate::protocol::KeyboardLocation) -
         "ControlRight" => VK_RCONTROL,
         "AltLeft" => VK_LMENU,
         "AltRight" => VK_RMENU,
-        "MetaLeft" => VK_LWIN,
-        "MetaRight" => VK_RWIN,
+        "MetaLeft" | "OSLeft" => VK_LWIN,
+        "MetaRight" | "OSRight" => VK_RWIN,
+        "IntlBackslash" => VK_OEM_102,
         "ContextMenu" => VK_APPS,
         "ArrowUp" => VK_UP,
         "ArrowDown" => VK_DOWN,

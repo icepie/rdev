@@ -37,10 +37,25 @@ type desktopInputBounds interface {
 
 // The physical code stays the same when Shift or the layout changes while held.
 func (e desktopInputEvent) keyIdentity() string {
-	if e.Code != "" {
+	if e.Code != "" && e.Code != "Unidentified" {
 		return e.Code
 	}
+	if len(e.Key) == 1 && e.Key[0] >= 'a' && e.Key[0] <= 'z' {
+		return string(e.Key[0] - ('a' - 'A'))
+	}
 	return e.Key
+}
+
+func isDesktopModifierKey(id string) bool {
+	switch id {
+	case "ShiftLeft", "ShiftRight", "Shift",
+		"ControlLeft", "ControlRight", "Control",
+		"AltLeft", "AltRight", "Alt", "AltGraph",
+		"MetaLeft", "MetaRight", "Meta", "OSLeft", "OSRight":
+		return true
+	default:
+		return false
+	}
 }
 
 type desktopHeldPointer struct {
@@ -50,9 +65,10 @@ type desktopHeldPointer struct {
 }
 
 type statefulDesktopInput struct {
-	input        desktopInput
-	heldKeys     map[string]desktopInputEvent
-	heldPointers map[desktopHeldPointer]desktopInputEvent
+	input         desktopInput
+	heldKeys      map[string]desktopInputEvent
+	pendingKeyUps map[string]desktopInputEvent
+	heldPointers  map[desktopHeldPointer]desktopInputEvent
 }
 
 func newStatefulDesktopInput(input desktopInput) desktopInput {
@@ -67,8 +83,40 @@ func (s *statefulDesktopInput) SetBounds(bounds image.Rectangle) {
 	}
 }
 
+func (s *statefulDesktopInput) flushPendingKeyUps(skipID string) {
+	for id, up := range s.pendingKeyUps {
+		if id == skipID {
+			continue
+		}
+		if err := s.input.Apply(up); err == nil {
+			delete(s.pendingKeyUps, id)
+			delete(s.heldKeys, id)
+		}
+	}
+}
+
 func (s *statefulDesktopInput) Apply(event desktopInputEvent) error {
+	if len(s.pendingKeyUps) > 0 {
+		id := event.keyIdentity()
+		if event.Type == "key_down" {
+			delete(s.pendingKeyUps, id)
+		}
+		skip := ""
+		if event.Type == "key_up" {
+			skip = id
+		}
+		s.flushPendingKeyUps(skip)
+	}
 	if err := s.input.Apply(event); err != nil {
+		if event.Type == "key_up" {
+			id := event.keyIdentity()
+			if _, held := s.heldKeys[id]; held {
+				if s.pendingKeyUps == nil {
+					s.pendingKeyUps = make(map[string]desktopInputEvent)
+				}
+				s.pendingKeyUps[id] = event
+			}
+		}
 		return err
 	}
 	switch event.Type {
@@ -76,9 +124,13 @@ func (s *statefulDesktopInput) Apply(event desktopInputEvent) error {
 		if s.heldKeys == nil {
 			s.heldKeys = make(map[string]desktopInputEvent)
 		}
-		s.heldKeys[event.keyIdentity()] = event
+		id := event.keyIdentity()
+		s.heldKeys[id] = event
+		delete(s.pendingKeyUps, id)
 	case "key_up":
-		delete(s.heldKeys, event.keyIdentity())
+		id := event.keyIdentity()
+		delete(s.heldKeys, id)
+		delete(s.pendingKeyUps, id)
 	case "mouse_down":
 		if s.heldPointers == nil {
 			s.heldPointers = make(map[desktopHeldPointer]desktopInputEvent)
@@ -102,11 +154,16 @@ func (s *statefulDesktopInput) Close() error {
 		return nil
 	}
 	var first error
-	for _, held := range s.heldKeys {
-		held.Type = "key_up"
-		held.CtrlKey, held.AltKey, held.ShiftKey, held.MetaKey = false, false, false, false
-		if err := s.input.Apply(held); err != nil && first == nil {
-			first = err
+	for _, modifiers := range []bool{false, true} {
+		for id, held := range s.heldKeys {
+			if isDesktopModifierKey(id) != modifiers {
+				continue
+			}
+			held.Type = "key_up"
+			held.CtrlKey, held.AltKey, held.ShiftKey, held.MetaKey = false, false, false, false
+			if err := s.input.Apply(held); err != nil && first == nil {
+				first = err
+			}
 		}
 	}
 	for _, held := range s.heldPointers {
@@ -117,6 +174,7 @@ func (s *statefulDesktopInput) Close() error {
 		}
 	}
 	s.heldKeys = nil
+	s.pendingKeyUps = nil
 	s.heldPointers = nil
 	if err := s.input.Close(); err != nil && first == nil {
 		first = err

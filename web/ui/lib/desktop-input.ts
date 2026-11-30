@@ -109,6 +109,32 @@ function framePoint(canvas: HTMLCanvasElement, event: MouseEvent, captured: bool
   };
 }
 
+type ModifierFlag = "ctrlKey" | "altKey" | "shiftKey" | "metaKey";
+
+const MODIFIER_CODES: Record<ModifierFlag, ReadonlySet<string>> = {
+  ctrlKey: new Set(["ControlLeft", "ControlRight", "Control"]),
+  altKey: new Set(["AltLeft", "AltRight", "Alt", "AltGraph"]),
+  shiftKey: new Set(["ShiftLeft", "ShiftRight", "Shift"]),
+  metaKey: new Set(["MetaLeft", "MetaRight", "Meta", "OSLeft", "OSRight"]),
+};
+
+const MODIFIER_FLAGS: readonly ModifierFlag[] = ["ctrlKey", "altKey", "shiftKey", "metaKey"];
+
+function heldKeyId(code: unknown, key: unknown): unknown {
+  if (typeof code === "string" && code.length > 0 && code !== "Unidentified") return code;
+  if (typeof key === "string" && key.length === 1) return key.toLowerCase();
+  return key || code;
+}
+
+function isModifierId(id: unknown): boolean {
+  if (typeof id !== "string") return false;
+  return MODIFIER_FLAGS.some((flag) => MODIFIER_CODES[flag].has(id));
+}
+
+function isComposingKeydown(event: KeyboardEvent): boolean {
+  return event.isComposing || event.key === "Process" || event.keyCode === 229;
+}
+
 function modifiers(event: MouseEvent | KeyboardEvent) {
   return { ctrlKey: event.ctrlKey, altKey: event.altKey, shiftKey: event.shiftKey, metaKey: event.metaKey };
 }
@@ -159,6 +185,7 @@ export class DesktopCanvasInput {
         point = framePoint(canvas, event, dragging || (options.globalMouse?.() === true && access === "control"));
       }
       if (!point) return;
+      if (access === "control") this.held.reconcileModifiers(event, send);
       const data = { ...point, pointerType: event.pointerType, pointerId: id, pressure: event.pressure,
         button: event.button, ...modifiers(event) };
       let type = event.type;
@@ -203,20 +230,43 @@ export class DesktopCanvasInput {
       this.motion.cancel(event.pointerId);
       this.held.releasePointer(event.pointerId, send);
     };
-    const key = (event: KeyboardEvent) => {
-      if (mode() !== "control" || !desktopOwnsKeyboard(canvas)) return;
-      if (event.type === "keyup" && !this.held.hasKey(event)) return;
+    const releaseHeldKey = (event: KeyboardEvent, suppressLocal: boolean) => {
+      if (!this.held.hasKey(event)) return false;
       this.motion.flush();
-      if (send({ inputType: event.type === "keydown" ? "key_down" : "key_up", key: event.key, code: event.code, ...modifiers(event) })) {
+      const id = heldKeyId(event.code, event.key);
+      this.held.reconcileModifiers(event, send, id);
+      if (this.held.releaseKey(event, send)) {
+        if (suppressLocal) event.preventDefault();
+        return true;
+      }
+      return false;
+    };
+    const key = (event: KeyboardEvent) => {
+      if (event.type === "keyup") {
+        const controlling = mode() === "control" && desktopOwnsKeyboard(canvas);
+        if (releaseHeldKey(event, controlling) && controlling) {
+          event.stopPropagation();
+        }
+        return;
+      }
+      if (mode() !== "control" || !desktopOwnsKeyboard(canvas) || isComposingKeydown(event)) return;
+      this.motion.flush();
+      this.held.reconcileModifiers(event, send, heldKeyId(event.code, event.key));
+      if (send({ inputType: "key_down", key: event.key, code: event.code, ...modifiers(event) })) {
         event.preventDefault();
         event.stopPropagation();
       }
     };
     const globalKey = (event: KeyboardEvent) => {
-      if (!options.globalKeyboard || mode() !== "control" || typingLocally(event)) return;
-      if (event.type === "keyup" && !this.held.hasKey(event)) return;
+      if (event.type === "keyup") {
+        const suppress = !!options.globalKeyboard && mode() === "control" && !typingLocally(event);
+        releaseHeldKey(event, suppress);
+        return;
+      }
+      if (!options.globalKeyboard || mode() !== "control" || typingLocally(event) || isComposingKeydown(event)) return;
       this.motion.flush();
-      if (send({ inputType: event.type === "keydown" ? "key_down" : "key_up", key: event.key, code: event.code, ...modifiers(event) })) {
+      this.held.reconcileModifiers(event, send, heldKeyId(event.code, event.key));
+      if (send({ inputType: "key_down", key: event.key, code: event.code, ...modifiers(event) })) {
         event.preventDefault();
       }
     };
@@ -226,6 +276,7 @@ export class DesktopCanvasInput {
       if (!point) return;
       event.preventDefault();
       event.stopPropagation();
+      this.held.reconcileModifiers(event, send);
       if (desktopInputShouldDrop("wheel", options.socket()!.bufferedAmount)) return;
       const delta = this.wheel.consume(event, canvas);
       if (!delta.deltaX && !delta.deltaY) return;
@@ -237,6 +288,7 @@ export class DesktopCanvasInput {
     };
     const listeners = new AbortController();
     const opts = { signal: listeners.signal };
+    const doc = canvas.ownerDocument;
     canvas.addEventListener("contextmenu", suppressLocalClick, opts);
     canvas.addEventListener("auxclick", suppressLocalClick, opts);
     canvas.addEventListener("pointermove", pointer, opts);
@@ -249,7 +301,7 @@ export class DesktopCanvasInput {
     canvas.addEventListener("keyup", key, opts);
     canvas.addEventListener("blur", () => this.release(send), opts);
     const onLockChange = () => {
-      const locked = canvas.ownerDocument.pointerLockElement === canvas;
+      const locked = doc.pointerLockElement === canvas;
       if (locked === this.locked) return;
       this.locked = locked;
       if (locked) {
@@ -261,11 +313,12 @@ export class DesktopCanvasInput {
       }
       options.onPointerLockChange?.(locked);
     };
-    canvas.ownerDocument.addEventListener("pointerlockchange", onLockChange, opts);
-    canvas.ownerDocument.addEventListener("pointerlockerror", () => options.onPointerLockChange?.(false), opts);
+    doc.addEventListener("pointerlockchange", onLockChange, opts);
+    doc.addEventListener("pointerlockerror", () => options.onPointerLockChange?.(false), opts);
     if (options.globalMouse) {
-      canvas.ownerDocument.addEventListener("pointermove", (event: PointerEvent) => {
+      doc.addEventListener("pointermove", (event: PointerEvent) => {
         if (this.locked || mode() !== "control" || options.globalMouse?.() !== true) return;
+        this.held.reconcileModifiers(event, send);
         const point = framePoint(canvas, event, true);
         if (!point) return;
         const id = event.pointerId;
@@ -273,15 +326,24 @@ export class DesktopCanvasInput {
         this.motion.enqueue(id, () => send(input));
       }, opts);
     }
+    // Always observe document-level keyup/blur/focus/IME transitions so keys pressed
+    // while controlling can never stay stuck if focus leaves the canvas or a local control takes over.
     if (options.globalKeyboard) {
-      const doc = canvas.ownerDocument;
       doc.addEventListener("keydown", globalKey, opts);
-      doc.addEventListener("keyup", globalKey, opts);
-      doc.defaultView?.addEventListener("blur", () => this.release(send), opts);
-      doc.addEventListener("visibilitychange", () => {
-        if (doc.hidden) this.release(send);
-      }, opts);
     }
+    doc.addEventListener("keyup", globalKey, opts);
+    doc.addEventListener("compositionstart", () => this.held.releaseKeys(send), opts);
+    doc.addEventListener("focusin", (event: FocusEvent) => {
+      if (typingLocally(event)) this.held.releaseKeys(send);
+    }, opts);
+    doc.addEventListener("contextmenu", (event: MouseEvent) => {
+      if (!event.defaultPrevented) this.held.releaseKeys(send);
+    }, opts);
+    doc.defaultView?.addEventListener("blur", () => this.release(send), opts);
+    doc.defaultView?.addEventListener("pagehide", () => this.release(send), opts);
+    doc.addEventListener("visibilitychange", () => {
+      if (doc.hidden) this.release(send);
+    }, opts);
     return () => {
       listeners.abort();
       this.release(send);
@@ -307,7 +369,7 @@ export class DesktopHeldInput {
   private buttons = new Map<unknown, Map<unknown, Input>>();
 
   hasKey(event: KeyboardEvent) {
-    return this.keys.has(event.code || event.key);
+    return this.keys.has(heldKeyId(event.code, event.key));
   }
 
   hasPointer(id: number) {
@@ -319,7 +381,7 @@ export class DesktopHeldInput {
   }
 
   sent(input: Input) {
-    const id = input.code || input.key;
+    const id = heldKeyId(input.code, input.key);
     // Every delivered pointer transition updates the position and modifiers of its other held buttons.
     if (input.inputType === "mouse_move" || input.inputType === "mouse_down" || input.inputType === "mouse_up") {
       const held = this.buttons.get(input.pointerId);
@@ -356,6 +418,59 @@ export class DesktopHeldInput {
     }
   }
 
+  releaseKey(event: KeyboardEvent, send: (input: Input) => boolean | void): boolean {
+    const id = heldKeyId(event.code, event.key);
+    const stored = this.keys.get(id);
+    if (!stored) return false;
+    const code = event.code && event.code !== "Unidentified" ? event.code : stored.code;
+    const key = event.key || stored.key;
+    const ok = send({ inputType: "key_up", key, code, ...modifiers(event) }) !== false;
+    if (ok) {
+      this.keys.delete(id);
+      if (typeof id === "string" && MODIFIER_CODES.metaKey.has(id) && !this.hasHeldModifier("metaKey")) {
+        this.releaseMetaChords(send);
+      }
+    }
+    return ok;
+  }
+
+  reconcileModifiers(
+    event: MouseEvent | KeyboardEvent,
+    send: (input: Input) => boolean | void,
+    ignoreId?: unknown,
+  ) {
+    if (!this.keys.size) return;
+    let metaReleased = false;
+    for (const flag of MODIFIER_FLAGS) {
+      if (event[flag]) continue;
+      for (const [id, input] of Array.from(this.keys.entries())) {
+        if (id === ignoreId || typeof id !== "string" || !MODIFIER_CODES[flag].has(id)) continue;
+        send({ ...input, inputType: "key_up", ...modifiers(event) });
+        this.keys.delete(id);
+        if (flag === "metaKey") metaReleased = true;
+      }
+    }
+    if (metaReleased && !this.hasHeldModifier("metaKey")) {
+      this.releaseMetaChords(send);
+    }
+  }
+
+  private hasHeldModifier(flag: ModifierFlag): boolean {
+    for (const id of this.keys.keys()) {
+      if (typeof id === "string" && MODIFIER_CODES[flag].has(id)) return true;
+    }
+    return false;
+  }
+
+  // macOS browsers never fire keyup for non-modifier keys pressed while Meta is held.
+  private releaseMetaChords(send: (input: Input) => boolean | void) {
+    for (const [id, input] of Array.from(this.keys.entries())) {
+      if (isModifierId(id) || input.metaKey !== true) continue;
+      send({ ...input, inputType: "key_up", ctrlKey: false, altKey: false, shiftKey: false, metaKey: false });
+      this.keys.delete(id);
+    }
+  }
+
   releasePointer(id: unknown, send: (input: Input) => void) {
     const held = this.buttons.get(id);
     if (!held) return;
@@ -366,12 +481,24 @@ export class DesktopHeldInput {
     this.buttons.delete(id);
   }
 
-  release(send: (input: Input) => void) {
-    for (const id of this.buttons.keys()) this.releasePointer(id, send);
-    for (const [id, input] of this.keys) {
+  releaseKeys(send: (input: Input) => void) {
+    const entries = Array.from(this.keys.entries());
+    // Release non-modifiers before modifiers so chorded keys never linger unmodified.
+    for (const [id, input] of entries) {
+      if (isModifierId(id)) continue;
       send({ ...input, inputType: "key_up", ctrlKey: false, altKey: false, shiftKey: false, metaKey: false });
       this.keys.delete(id);
     }
+    for (const [id, input] of entries) {
+      if (!isModifierId(id)) continue;
+      send({ ...input, inputType: "key_up", ctrlKey: false, altKey: false, shiftKey: false, metaKey: false });
+      this.keys.delete(id);
+    }
+  }
+
+  release(send: (input: Input) => void) {
+    for (const id of this.buttons.keys()) this.releasePointer(id, send);
+    this.releaseKeys(send);
   }
 
   clear() {

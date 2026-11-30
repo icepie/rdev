@@ -218,6 +218,8 @@ func TestStatefulDesktopInputTracksPhysicalKeyAcrossModifierChanges(t *testing.T
 		{Type: "key_down", Code: "KeyA", Key: "A", ShiftKey: true},
 		{Type: "key_down", Code: "KeyA", Key: "a"},
 		{Type: "key_up", Code: "KeyA", Key: "a"},
+		{Type: "key_down", Key: "C", ShiftKey: true},
+		{Type: "key_up", Key: "c"},
 		{Type: "key_down", Key: "b"},
 	} {
 		if err := input.Apply(event); err != nil {
@@ -227,8 +229,57 @@ func TestStatefulDesktopInputTracksPhysicalKeyAcrossModifierChanges(t *testing.T
 	if err := input.Close(); err != nil {
 		t.Fatal(err)
 	}
-	if got := recorder.events[4:]; len(got) != 1 || got[0] != (desktopInputEvent{Type: "key_up", Key: "b"}) {
+	if got := recorder.events[6:]; len(got) != 1 || got[0] != (desktopInputEvent{Type: "key_up", Key: "b"}) {
 		t.Fatalf("cleanup events = %+v, want only b up", got)
+	}
+}
+
+type flakyDesktopInput struct {
+	events  []desktopInputEvent
+	failOne bool
+}
+
+func (f *flakyDesktopInput) Backend() string { return "flaky" }
+func (f *flakyDesktopInput) Apply(event desktopInputEvent) error {
+	if f.failOne && event.Type == "key_up" {
+		f.failOne = false
+		return fmt.Errorf("SendInput: access denied")
+	}
+	f.events = append(f.events, event)
+	return nil
+}
+func (f *flakyDesktopInput) Close() error { return nil }
+
+func TestStatefulDesktopInputRetriesFailedKeyUpAndReleasesModifiersLast(t *testing.T) {
+	flaky := &flakyDesktopInput{failOne: true}
+	input := newStatefulDesktopInput(flaky)
+	if err := input.Apply(desktopInputEvent{Type: "key_down", Code: "ControlLeft", Key: "Control", CtrlKey: true}); err != nil {
+		t.Fatal(err)
+	}
+	if err := input.Apply(desktopInputEvent{Type: "key_down", Code: "KeyA", Key: "a", CtrlKey: true}); err != nil {
+		t.Fatal(err)
+	}
+	// First key_up fails (simulating transient Windows UIPI denial).
+	if err := input.Apply(desktopInputEvent{Type: "key_up", Code: "KeyA", Key: "a", CtrlKey: true}); err == nil {
+		t.Fatal("expected first key_up to fail")
+	}
+	// Next input event retries the failed key_up automatically.
+	if err := input.Apply(desktopInputEvent{Type: "mouse_move", X: 10, Y: 20}); err != nil {
+		t.Fatal(err)
+	}
+	if len(flaky.events) != 4 || flaky.events[2].Type != "key_up" || flaky.events[2].Code != "KeyA" {
+		t.Fatalf("events after retry = %+v, want retried KeyA key_up before mouse_move", flaky.events)
+	}
+	// Hold another non-modifier so Close must release non-modifiers before modifiers.
+	if err := input.Apply(desktopInputEvent{Type: "key_down", Code: "KeyB", Key: "b", CtrlKey: true}); err != nil {
+		t.Fatal(err)
+	}
+	if err := input.Close(); err != nil {
+		t.Fatal(err)
+	}
+	closeEvents := flaky.events[5:]
+	if len(closeEvents) != 2 || closeEvents[0].Code != "KeyB" || closeEvents[1].Code != "ControlLeft" {
+		t.Fatalf("close release order = %+v, want KeyB before ControlLeft", closeEvents)
 	}
 }
 

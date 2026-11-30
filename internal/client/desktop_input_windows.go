@@ -329,7 +329,7 @@ var windowsPhysicalScanCodes = map[string]uint16{
 	"IntlRo": 0x73, "IntlYen": 0x7d, "NumpadEnter": 0xe01c, "ControlRight": 0xe01d, "NumpadDivide": 0xe035,
 	"PrintScreen": 0xe037, "AltRight": 0xe038, "NumLock": 0xe045, "Home": 0xe047, "ArrowUp": 0xe048,
 	"PageUp": 0xe049, "ArrowLeft": 0xe04b, "ArrowRight": 0xe04d, "End": 0xe04f, "ArrowDown": 0xe050,
-	"PageDown": 0xe051, "Insert": 0xe052, "Delete": 0xe053, "MetaLeft": 0xe05b, "MetaRight": 0xe05c, "ContextMenu": 0xe05d,
+	"PageDown": 0xe051, "Insert": 0xe052, "Delete": 0xe053, "MetaLeft": 0xe05b, "MetaRight": 0xe05c, "OSLeft": 0xe05b, "OSRight": 0xe05c, "ContextMenu": 0xe05d,
 }
 
 func windowsTouchInjectionAvailable() bool {

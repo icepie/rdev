@@ -1,3 +1,4 @@
+use std::collections::HashSet;
 use std::time::Instant;
 
 use tracing::{debug, warn};
@@ -50,6 +51,7 @@ pub struct WlrootsVirtualPointerDevice {
     state: WlrootsState,
     pointer: ZwlrVirtualPointerV1,
     capturable: Box<dyn Capturable>,
+    pressed_buttons: HashSet<u32>,
     created_at: Instant,
 }
 
@@ -75,6 +77,7 @@ impl WlrootsVirtualPointerDevice {
             state,
             pointer,
             capturable,
+            pressed_buttons: HashSet::new(),
             created_at: Instant::now(),
         })
     }
@@ -116,6 +119,53 @@ impl WlrootsVirtualPointerDevice {
         let py = (y.clamp(0.0, 1.0) * extent_y as f64).round() as u32;
         (px.min(extent_x), py.min(extent_y), extent_x, extent_y)
     }
+    fn send_button(&mut self, time: u32, button: u32, pressed: bool) {
+        if pressed {
+            self.pressed_buttons.insert(button);
+            self.pointer.button(time, button, wl_pointer::ButtonState::Pressed);
+        } else {
+            self.pressed_buttons.remove(&button);
+            self.pointer.button(time, button, wl_pointer::ButtonState::Released);
+        }
+    }
+
+    fn release_all_buttons(&mut self, time: u32) -> bool {
+        let held: Vec<u32> = self.pressed_buttons.drain().collect();
+        if held.is_empty() {
+            return false;
+        }
+        for button in held {
+            self.pointer.button(time, button, wl_pointer::ButtonState::Released);
+        }
+        true
+    }
+
+    fn release_stale_buttons(&mut self, time: u32, buttons: Button) -> bool {
+        let mut released = false;
+        for (flag, code) in [
+            (Button::PRIMARY, BTN_LEFT),
+            (Button::SECONDARY, BTN_RIGHT),
+            (Button::AUXILARY, BTN_MIDDLE),
+            (Button::FOURTH, BTN_SIDE),
+            (Button::FIFTH, BTN_EXTRA),
+        ] {
+            if self.pressed_buttons.contains(&code) && !buttons.contains(flag) {
+                self.send_button(time, code, false);
+                released = true;
+            }
+        }
+        released
+    }
+}
+
+impl Drop for WlrootsVirtualPointerDevice {
+    fn drop(&mut self) {
+        let time = self.time_ms();
+        if self.release_all_buttons(time) {
+            self.pointer.frame();
+            self.flush();
+        }
+    }
 }
 
 impl InputDevice for WlrootsVirtualPointerDevice {
@@ -135,27 +185,62 @@ impl InputDevice for WlrootsVirtualPointerDevice {
 
     fn send_pointer_event(&mut self, event: &PointerEvent) {
         let time = self.time_ms();
-        if matches!(
-            event.event_type,
-            PointerEventType::DOWN | PointerEventType::MOVE | PointerEventType::ENTER
-        ) && !matches!(event.pointer_type, PointerType::Touch)
-        {
+        match event.event_type {
+            PointerEventType::OVER | PointerEventType::ENTER => return,
+            PointerEventType::LEAVE | PointerEventType::OUT => {
+                if matches!(event.pointer_type, PointerType::Mouse)
+                    && self.release_stale_buttons(time, event.buttons)
+                {
+                    self.pointer.frame();
+                    self.flush();
+                }
+                return;
+            }
+            PointerEventType::CANCEL => {
+                if self.release_all_buttons(time) {
+                    self.pointer.frame();
+                    self.flush();
+                }
+                return;
+            }
+            PointerEventType::DOWN | PointerEventType::UP | PointerEventType::MOVE => {}
+        }
+
+        if !matches!(event.pointer_type, PointerType::Touch) {
             let (x, y, x_extent, y_extent) = self.absolute_coordinates(event.x, event.y);
             self.pointer
                 .motion_absolute(time, x, y, x_extent.max(1), y_extent.max(1));
         }
 
-        if let Some(button) = Self::pointer_button(event.button) {
-            let state = match event.event_type {
-                PointerEventType::DOWN => Some(wl_pointer::ButtonState::Pressed),
-                PointerEventType::UP | PointerEventType::CANCEL | PointerEventType::LEAVE => {
-                    Some(wl_pointer::ButtonState::Released)
+        match event.event_type {
+            PointerEventType::DOWN => {
+                if let Some(button) = Self::pointer_button(event.button) {
+                    self.send_button(time, button, true);
                 }
-                _ => None,
-            };
-            if let Some(state) = state {
-                self.pointer.button(time, button, state);
             }
+            PointerEventType::UP => {
+                if let Some(button) = Self::pointer_button(event.button) {
+                    self.send_button(time, button, false);
+                }
+            }
+            PointerEventType::MOVE => {
+                if let Some(button) = Self::pointer_button(event.button) {
+                    let down = event.buttons.contains(event.button);
+                    if down && !self.pressed_buttons.contains(&button) {
+                        self.send_button(time, button, true);
+                    } else if !down && self.pressed_buttons.contains(&button) {
+                        self.send_button(time, button, false);
+                    }
+                }
+                if matches!(event.pointer_type, PointerType::Mouse) {
+                    self.release_stale_buttons(time, event.buttons);
+                }
+            }
+            PointerEventType::OVER
+            | PointerEventType::ENTER
+            | PointerEventType::LEAVE
+            | PointerEventType::OUT
+            | PointerEventType::CANCEL => unreachable!(),
         }
         self.pointer.frame();
         self.flush();
