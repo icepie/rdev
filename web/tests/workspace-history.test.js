@@ -46,6 +46,8 @@ it('debounces authorized device body search, ignores stale replies, and jumps to
   await act(async()=>stale({hits:[{thread:'wrong',messageId:'wrong',title:'stale',snippet:'stale'}]}));
   expect(host.textContent).not.toContain('stale');
   await respond(second,{hits:[{thread:'two',messageId:'durable',title:'found',snippet:'message body'}]});
+  const clearBtn=host.querySelector('button[aria-label="agent.clearSearch"]');
+  expect(clearBtn).toBeTruthy();
   const hit=[...host.querySelectorAll('button')].find(button=>button.textContent.includes('message body'));
   await act(async()=>hit.click());
   expect(location.pathname).toBe('/agent/two');
@@ -100,6 +102,13 @@ it('around-loads direct links and prepares an edit fork without sending a chat t
   expect(sent[0]).toMatchObject({op:'history_page',around:'old',limit:50,thread:'one'});
   await respond(sent[0],{history:[{role:'user',messageId:'old',text:'original'}],historyHasMore:true,historyBefore:'old'});
   expect(scrolled).toHaveBeenCalled(); expect(workspace.highlight).toBe('old');
+  expect(workspace.viewingHistorySlice).toBe(true);
+  await act(async()=>workspace.page(undefined,true));
+  expect(sent.at(-1)).toMatchObject({op:'history_page',limit:50,thread:'one'});
+  expect(sent.at(-1).around).toBeUndefined();
+  expect(sent.at(-1).before).toBeUndefined();
+  await respond(sent.at(-1),{history:[{role:'user',messageId:'latest',text:'newest'}],historyHasMore:false});
+  expect(workspace.viewingHistorySlice).toBe(false);
   await act(async()=>workspace.copyLink('old'));
   const copiedURL=new URL(copied.mock.calls[0][1]);
   expect(copiedURL.pathname).toBe('/agent/one');

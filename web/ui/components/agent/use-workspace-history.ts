@@ -18,6 +18,7 @@ export function useWorkspaceHistory({ sink, device, thread, ready, sendRaw, view
   const route = useParams();
   const linked = (route.threadId || route.thread || "") === thread && params.get("device") === device ? params.get("message") || "" : "";
   const [highlight, setHighlight] = useState("");
+  const [viewingHistorySlice, setViewingHistorySlice] = useState(false);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
   const [forking, setForking] = useState(false);
@@ -28,7 +29,7 @@ export function useWorkspaceHistory({ sink, device, thread, ready, sendRaw, view
   const attempted = useRef("");
   const jumped = useRef("");
   useEffect(() => {
-    setError(""); setLoading(false); setForking(false); setEdit(null); setHighlight(""); attempted.current = ""; jumped.current = "";
+    setError(""); setLoading(false); setForking(false); setEdit(null); setHighlight(""); setViewingHistorySlice(false); attempted.current = ""; jumped.current = "";
     return () => { cancelPage.current?.(); cancelFork.current?.(); };
   }, [device, thread]);
   useEffect(() => {
@@ -49,7 +50,11 @@ export function useWorkspaceHistory({ sink, device, thread, ready, sendRaw, view
         }
         anchor.current = !around && !latest && viewport.current ? captureTranscriptAnchor(viewport.current) : null;
         ops.restoreHistory(reply, around || latest ? "around" : "before");
-        if (latest) ops.scrollDown(true);
+        if (around) setViewingHistorySlice(true);
+        else if (latest) {
+          setViewingHistorySlice(false);
+          ops.scrollDown(true);
+        }
       });
   }, [ops, sendRaw, thread, state.historyBefore, viewport, t]);
   useLayoutEffect(() => {
@@ -90,5 +95,5 @@ export function useWorkspaceHistory({ sink, device, thread, ready, sendRaw, view
       });
   };
   const copyLink = (messageId: string) => onCopy(`link-${messageId}`, new URL(agentConversationURL(device, thread, new URLSearchParams({ message: messageId })), window.location.origin).href);
-  return { loading, error, highlight, page, fork, forking, edit, setEdit, copyLink };
+  return { loading, error, highlight, viewingHistorySlice, page, fork, forking, edit, setEdit, copyLink };
 }

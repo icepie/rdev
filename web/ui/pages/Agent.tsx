@@ -71,6 +71,7 @@ import { Icon } from "../components/icon";
 import { useCopy } from "../lib/clipboard";
 import { SERVER_AGENT_ID } from "../components/agent/protocol";
 import { ChatPaneView } from "../components/agent/chat-pane";
+import { HistorySearch } from "../components/agent/history-search";
 import { CreateProjectDialog } from "../components/agent/create-project-dialog";
 import type { DirListing } from "../components/agent/remote-path-browser";
 import {
@@ -1516,6 +1517,11 @@ export function AgentPage() {
     return ids;
   }, [layout, thread, isNarrow]);
 
+  const primaryRefreshLatestRef = useRef<(() => void) | null>(null);
+  const registerPrimaryRefreshLatest = useCallback((fn: (() => void) | null) => {
+    primaryRefreshLatestRef.current = fn;
+  }, []);
+
   /* One pane of the split layout: slim pane chrome (title, running dot,
    * close) when several panes are open + the chat surface. The pane whose
    * resolved thread is the conn current renders the page's primary sink;
@@ -1556,6 +1562,7 @@ export function AgentPage() {
       connStatus: status,
       contextWindow: models.find(item => item.id === paneModel)?.contextWindow,
       onOpenFile: openFileInPanel,
+      showInlineSearch: multi,
     };
     return (
       <div
@@ -1613,6 +1620,7 @@ export function AgentPage() {
             onCreateProject={() => setCreateProjectOpen(true)}
             branch={branch}
             onRegisterAddToChat={registerAddToChat}
+            onRegisterRefreshLatest={registerPrimaryRefreshLatest}
           />
         ) : (
           <SecondaryChatPane
@@ -1981,6 +1989,18 @@ export function AgentPage() {
           {currentThreadTitle}
         </span>
         {!routeBlocked && thread && device !== SERVER_AGENT_ID && <Participants key={JSON.stringify([device,thread])} primary={device} rows={participantsByThread[JSON.stringify([device,thread])]??[]} error={participantErrors[JSON.stringify([device,thread])]??""} ready={ready} t={t} onRefresh={()=>{sendRaw({op:"participants",mode:"list",thread});}} onUpdate={(mode,target,password,cwd)=>{const id=`participants_${++requestSeqRef.current}`;if(password)participantPasswordsRef.current.set(id,{device:target,password});if(!sendRaw({op:"participants",mode,thread,id,device:target,password,path:cwd}))participantPasswordsRef.current.delete(id);}} />}
+        {!routeBlocked && thread && countPanes(layout.root) === 1 && (
+          <HistorySearch
+            device={device}
+            thread={thread}
+            ready={ready}
+            ops={primary.ops}
+            sendRaw={sendRaw}
+            t={t}
+            triggerVariant="icon"
+            align="end"
+          />
+        )}
         {thread && (
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
@@ -1994,6 +2014,10 @@ export function AgentPage() {
               </Button>
             </DropdownMenuTrigger>
             <DropdownMenuContent align="start">
+              <DropdownMenuItem disabled={!ready} onSelect={() => primaryRefreshLatestRef.current?.()}>
+                <Icon name="Refresh" className="size-4 shrink-0" />
+                {t("agent.refreshLatest")}
+              </DropdownMenuItem>
               <DropdownMenuItem disabled={!ready} onSelect={() => copy("conversation-link", new URL(agentConversationURL(device, thread), window.location.origin).href)}>
                 <Icon name="Copy" className="size-4 shrink-0" />
                 {t(copiedId === "conversation-link" ? "common.copied" : "agent.copyLink")}

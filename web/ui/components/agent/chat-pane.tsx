@@ -136,6 +136,11 @@ export interface ChatPaneViewProps {
   /* bb thread→panel linkage: raise a file preview tab in the right panel
    * (tool-row path clicks, markdown file links). */
   onOpenFile?: (path: string, lineStart?: number, lineEnd?: number) => void;
+  /* When false (single-pane mode), HistorySearch lives in the main page header
+   * so the transcript starts directly below the header without a floating strip. */
+  showInlineSearch?: boolean;
+  /* Registers a callback for the header menu's "Refresh latest messages" action. */
+  onRegisterRefreshLatest?: (fn: (() => void) | null) => void;
 }
 
 export function ChatPaneView({
@@ -166,6 +171,8 @@ export function ChatPaneView({
   branch,
   onRegisterAddToChat,
   onOpenFile,
+  showInlineSearch = true,
+  onRegisterRefreshLatest,
 }: ChatPaneViewProps) {
   const [offlineConfirmed, setOfflineConfirmed] = useState(false);
   const [confirmAction, setConfirmAction] = useState<"recover_history" | "offline_continue" | null>(null);
@@ -662,6 +669,11 @@ export function ChatPaneView({
   const transcriptRef = useRef<HTMLDivElement>(null);
   const transcriptContentRef = useRef<HTMLDivElement>(null);
   const workspace = useWorkspaceHistory({ sink, device, thread: threadId, ready: connectionReady, sendRaw, viewport: transcriptRef, t, onCopy });
+  useEffect(() => {
+    if (!onRegisterRefreshLatest) return;
+    onRegisterRefreshLatest(() => workspace.page(undefined, true));
+    return () => onRegisterRefreshLatest(null);
+  }, [onRegisterRefreshLatest, workspace.page]);
   const registerTranscript = useCallback((node: HTMLDivElement | null) => {
     transcriptRef.current = node;
     ops.registerScrollEl(node);
@@ -710,19 +722,65 @@ export function ChatPaneView({
       </Dialog>
       {/* Transcript */}
       <div className="relative flex min-h-0 flex-1 flex-col">
-      <div className="flex shrink-0 items-center gap-2 px-3">
-        <HistorySearch device={device} thread={threadId} ready={connectionReady} ops={ops} sendRaw={sendRaw} t={t} />
-        <Button variant="ghost" size="sm" disabled={!connectionReady || workspace.loading} onClick={() => workspace.page(undefined, true)}>{t("agent.latestMessages")}</Button>
-        {forkDraftReview && <span role="status" className="text-xs text-muted-foreground">{t("agent.forkDraftReady")}</span>}
-        {workspace.error && <p role="alert" className="text-xs text-destructive-text">{workspace.error}</p>}
-      </div>
+      {showInlineSearch && (
+        <div className="flex shrink-0 items-center justify-end border-b border-border-seam/60 px-2.5 py-1">
+          <HistorySearch device={device} thread={threadId} ready={connectionReady} ops={ops} sendRaw={sendRaw} t={t} align="end" />
+        </div>
+      )}
+      {(workspace.viewingHistorySlice || forkDraftReview || workspace.error) && (
+        <div className="shrink-0 px-4 pt-2">
+          <div className="mx-auto flex w-full max-w-[760px] flex-wrap items-center justify-between gap-2 rounded-lg border border-border-seam bg-muted/40 px-3 py-1.5 text-xs">
+            <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
+              {workspace.viewingHistorySlice && (
+                <span className="inline-flex items-center gap-1.5 text-muted-foreground">
+                  <Icon name="Clock" className="size-3.5 shrink-0" />
+                  <span>{t("agent.viewingHistorySlice")}</span>
+                </span>
+              )}
+              {forkDraftReview && (
+                <span role="status" className="text-muted-foreground">
+                  {t("agent.forkDraftReady")}
+                </span>
+              )}
+              {workspace.error && (
+                <p role="alert" className="text-destructive-text">
+                  {workspace.error}
+                </p>
+              )}
+            </div>
+            {workspace.viewingHistorySlice && (
+              <Button
+                variant="outline"
+                size="sm"
+                className="h-6 gap-1 px-2 text-xs"
+                disabled={!connectionReady || workspace.loading}
+                onClick={() => workspace.page(undefined, true)}
+              >
+                <Icon name="ArrowDown" className="size-3" />
+                {t("agent.backToLatest")}
+              </Button>
+            )}
+          </div>
+        </div>
+      )}
       <ThreadNavigation items={items} scrollRef={transcriptRef} t={t} />
       <div
         ref={registerTranscript}
         className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto"
       >
         <div ref={transcriptContentRef} className="mx-auto flex w-full max-w-[760px] min-w-0 flex-col gap-1 px-4 pt-3 pb-3">
-          {state.historyHasMore && <Button variant="ghost" disabled={!connectionReady || workspace.loading} onClick={() => workspace.page()}>{t(workspace.loading ? "common.loading" : "agent.loadEarlierMessages")}</Button>}
+          {state.historyHasMore && (
+            <Button
+              variant="ghost"
+              size="sm"
+              className="mx-auto mb-1 h-7 gap-1.5 text-xs text-muted-foreground hover:text-foreground"
+              disabled={!connectionReady || workspace.loading}
+              onClick={() => workspace.page()}
+            >
+              {workspace.loading && <Icon name="Spinner" className="size-3.5 animate-spin motion-reduce:animate-none" />}
+              {t(workspace.loading ? "common.loading" : "agent.loadEarlierMessages")}
+            </Button>
+          )}
           {items.length === 0 && !ready && connStatus === "connecting" && <ThreadTimelineLoadingSkeleton label={t("common.loading")} />}
           {items.length === 0 && (ready || connStatus !== "connecting") && (
             <div className="px-4 py-12 text-center text-sm whitespace-pre-wrap text-muted-foreground">
