@@ -40,6 +40,7 @@ import {
 import { Icon } from "../components/icon";
 import { OsIcon } from "../components/os-icon";
 import { CodeBlock } from "../components/code-block";
+import { Switch } from "../components/switch";
 import { useCopy } from "../lib/clipboard";
 import { COARSE_POINTER_HEADER_ICON_BUTTON_CLASS } from "../components/coarse-pointer-sizing";
 
@@ -251,6 +252,7 @@ export function DashboardPage() {
     proxyAddr: "",
   });
   const [flavor, setFlavor] = useState<ClientFlavor>("go");
+  const [serverOnly, setServerOnly] = useState(false);
   const [androidTrying, setAndroidTrying] = useState(false);
   const [configError, setConfigError] = useState("");
   const [copiedId, copy] = useCopy();
@@ -283,8 +285,12 @@ export function DashboardPage() {
   }, [cfg.tcpPort, cfg.kcpPort]);
 
   const pwPlaceholder = t("index.passwordPlaceholder");
-  const clientArg = flavor === "go" ? "" : " --client " + flavor;
-  const clientPSArg = flavor === "go" ? "" : " -Client " + flavor;
+  const clientArg =
+    (flavor === "go" ? "" : " --client " + flavor) +
+    (serverOnly ? " --server-only" : "");
+  const clientPSArg =
+    (flavor === "go" ? "" : " -Client " + flavor) +
+    (serverOnly ? " -ServerOnly" : "");
 
   /* Install commands */
   const cmds = useMemo(() => {
@@ -692,23 +698,36 @@ export function DashboardPage() {
             <Icon name="Rocket" className="size-4 text-timeline-accent" />
             {t("index.installTitle")}
           </CardTitle>
-          <div className="flex flex-wrap gap-1.5" role="group" aria-label={t("index.installTitle")}>
-            {flavorTags.map((f) => (
-              <button
-                key={f.value}
-                type="button"
-                onClick={() => setFlavor(f.value)}
-                aria-pressed={flavor === f.value}
-                className={cn(
-                  "cursor-pointer rounded-full border px-3 py-1 text-xs transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
-                  flavor === f.value
-                    ? "border-timeline-accent/50 bg-timeline-accent/10 text-timeline-accent"
-                    : "border-border text-muted-foreground hover:text-foreground",
-                )}
-              >
-                {t(f.key)}
-              </button>
-            ))}
+          <div className="flex flex-wrap items-center gap-3" role="group" aria-label={t("index.installTitle")}>
+            <label
+              className="flex cursor-pointer items-center gap-2 text-xs text-muted-foreground"
+              title={t("index.serverOnlyHint")}
+            >
+              <Switch
+                checked={serverOnly}
+                onCheckedChange={setServerOnly}
+                aria-label={t("index.serverOnly")}
+              />
+              <span>{t("index.serverOnly")}</span>
+            </label>
+            <div className="flex flex-wrap gap-1.5">
+              {flavorTags.map((f) => (
+                <button
+                  key={f.value}
+                  type="button"
+                  onClick={() => setFlavor(f.value)}
+                  aria-pressed={flavor === f.value}
+                  className={cn(
+                    "cursor-pointer rounded-full border px-3 py-1 text-xs transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                    flavor === f.value
+                      ? "border-timeline-accent/50 bg-timeline-accent/10 text-timeline-accent"
+                      : "border-border text-muted-foreground hover:text-foreground",
+                  )}
+                >
+                  {t(f.key)}
+                </button>
+              ))}
+            </div>
           </div>
         </CardHeader>
         <CardContent>

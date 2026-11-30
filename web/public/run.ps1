@@ -134,7 +134,7 @@ function ConvertFrom-RDevJson([string]$Json) {
     return $Serializer.DeserializeObject($Json)
 }
 
-function Get-RDevLatestTag([string]$Server, [string]$Asset) {
+function Get-RDevLatestTag([string]$Server, [string]$Asset, [bool]$ServerOnly = $false) {
     $Base = Get-RDevServerHttpBase $Server
     if ($Base) {
         try {
@@ -144,6 +144,9 @@ function Get-RDevLatestTag([string]$Server, [string]$Asset) {
                 return $Release.tag
             }
         } catch {}
+    }
+    if ($ServerOnly) {
+        throw 'Server-only mode could not resolve the latest release from the RDev server. Specify -Version if the server hosts this exact asset.'
     }
     for ($Page = 1; ; $Page++) {
         $Releases = @(ConvertFrom-RDevJson (Get-RDevText "https://api.github.com/repos/$script:Repo/releases?per_page=100&page=$Page"))
@@ -362,6 +365,9 @@ function global:RDev {
 
     .PARAMETER Mirror
     Download mirror: auto|none|host (default: auto)
+
+    .PARAMETER ServerOnly
+    Download the client only from the RDev server; never use mirrors or github.com
     #>
     [CmdletBinding()]
     param(
@@ -376,7 +382,8 @@ function global:RDev {
         [string]$Version = '',
         [ValidateSet('go','rs')]
         [string]$Client = 'go',
-        [string]$Mirror = 'auto'
+        [string]$Mirror = 'auto',
+        [switch]$ServerOnly
     )
 
     if ($Server -is [Array]) { $Server = ($Server -join ',') }
@@ -448,13 +455,13 @@ function global:RDev {
         $PackageKind = 'exe'
     }
     if ($Tag -eq 'latest') {
-        try { $Tag = Get-RDevLatestTag $Server $Asset }
+        try { $Tag = Get-RDevLatestTag $Server $Asset $ServerOnly.IsPresent }
         catch {
             if (-not $LegacyAsset) { Write-Error "Release resolution failed: $($_.Exception.Message)"; return }
             Write-Host "  No rdev-client-rs package published yet; using the legacy rdev-client-gpu package." -ForegroundColor DarkGray
             $Asset = $LegacyAsset
             $LegacyAsset = ''
-            try { $Tag = Get-RDevLatestTag $Server $Asset }
+            try { $Tag = Get-RDevLatestTag $Server $Asset $ServerOnly.IsPresent }
             catch { Write-Error "Release resolution failed: $($_.Exception.Message)"; return }
         }
     }
@@ -499,8 +506,9 @@ function global:RDev {
 
     # Prefer a redirect selected by the RDev server's cached speed probe. This
     # keeps the client download direct while retaining PS 2.0 compatibility.
+    # -ServerOnly must avoid that redirect because it points at an external source.
     $ReleaseUrl = Get-RDevReleaseUrl $Server $Asset $Tag
-    if ($ReleaseUrl) {
+    if ($ReleaseUrl -and -not $ServerOnly) {
         Write-Host "  Selecting fastest release source..." -ForegroundColor DarkGray
         if (Dl $ReleaseUrl $OutPath) {
             if (Test-RDevPackage $OutPath $PackageKind) { $OK = $true; Write-Host "  OK via measured release source" -ForegroundColor Green }
@@ -508,7 +516,7 @@ function global:RDev {
         if (-not $OK) { Remove-Item $OutPath -Force -EA SilentlyContinue }
     }
 
-    if ($Mirror -eq 'auto' -and -not $OK) {
+    if ($Mirror -eq 'auto' -and -not $OK -and -not $ServerOnly) {
         foreach ($M in $script:Mirrors) {
             Write-Host "  Trying $M..." -ForegroundColor DarkGray
             if (Dl (Convert-RDevMirrorUrl $M $GH_URL) $OutPath) {
@@ -516,7 +524,7 @@ function global:RDev {
             }
             Remove-Item $OutPath -Force -EA SilentlyContinue
         }
-    } elseif ($Mirror -ne 'none' -and $Mirror -ne '' -and -not $OK) {
+    } elseif ($Mirror -ne 'none' -and $Mirror -ne '' -and -not $OK -and -not $ServerOnly) {
         Write-Host "  Trying $Mirror..." -ForegroundColor DarkGray
         if (Dl (Convert-RDevMirrorUrl $Mirror $GH_URL) $OutPath) {
             if (Test-RDevPackage $OutPath $PackageKind) { $OK = $true; Write-Host "  OK via $Mirror" -ForegroundColor Green }
@@ -537,7 +545,7 @@ function global:RDev {
         }
     }
 
-    if (-not $OK) {
+    if (-not $OK -and -not $ServerOnly) {
         Write-Host "  Trying github.com..." -ForegroundColor DarkGray
         if (Dl $GH_URL $OutPath) {
             if (Test-RDevPackage $OutPath $PackageKind) { $OK = $true; Write-Host "  OK via github.com" -ForegroundColor Green }
