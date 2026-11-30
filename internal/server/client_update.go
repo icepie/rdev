@@ -1,0 +1,195 @@
+package server
+
+import (
+	"crypto/rand"
+	"encoding/hex"
+	"encoding/json"
+	"net/http"
+	"strconv"
+	"strings"
+	"time"
+
+	"rdev/internal/protocol"
+)
+
+const clientUpdateTimeout = 90 * time.Second
+
+func (s *Server) handleClientUpdateResult(msg *protocol.Message) {
+	if msg == nil || msg.RequestID == "" {
+		return
+	}
+	res := msg.ClientUpdateResult
+	if res == nil {
+		res = &protocol.ClientUpdateResult{
+			Status:  "error",
+			Message: msg.Error,
+		}
+	}
+	s.clientUpdateMu.Lock()
+	ch := s.clientUpdateWaiters[msg.RequestID]
+	delete(s.clientUpdateWaiters, msg.RequestID)
+	s.clientUpdateMu.Unlock()
+	if ch != nil {
+		select {
+		case ch <- res:
+		default:
+		}
+	}
+}
+
+// HandleClientUpdate triggers a remote verified self-update on a connected client.
+func (s *Server) HandleClientUpdate(w http.ResponseWriter, r *http.Request) {
+	if !s.requireAuth(w, r) || !requireOrigin(w, r) {
+		return
+	}
+	if r.Method != http.MethodPost {
+		w.Header().Set("Allow", http.MethodPost)
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+
+	var body struct {
+		Device string `json:"device"`
+		Target string `json:"target,omitempty"`
+	}
+	if r.Body != nil {
+		_ = json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&body)
+	}
+	deviceID := strings.TrimSpace(body.Device)
+	if deviceID == "" {
+		deviceID = strings.TrimSpace(r.URL.Query().Get("device"))
+	}
+	if deviceID == "" {
+		http.Error(w, "missing device parameter", http.StatusBadRequest)
+		return
+	}
+
+	client, ok := s.GetClient(deviceID)
+	if !ok {
+		writeClientUpdateJSON(w, http.StatusNotFound, &protocol.ClientUpdateResult{
+			Status:  "error",
+			Message: "device offline",
+		})
+		return
+	}
+
+	target := strings.TrimSpace(body.Target)
+	latestTag := target
+	if latestTag == "" || latestTag == "latest" {
+		if tag, _ := s.latestReleaseTag(r.Context()); tag != "" {
+			latestTag = tag
+		}
+	}
+
+	if clientOS(client) == "android" {
+		writeClientUpdateJSON(w, http.StatusOK, &protocol.ClientUpdateResult{
+			Status:         "unsupported",
+			CurrentVersion: client.Version,
+			TargetVersion:  latestTag,
+			Message:        "Android APK requires manual installation",
+			DownloadURL:    "/download-release?asset=rdev-android-universal.apk&tag=latest",
+		})
+		return
+	}
+
+	if !client.CanSelfUpdate {
+		v := strings.TrimSpace(client.Version)
+		if v == "" || v == "dev" || strings.HasSuffix(v, "/dev") {
+			writeClientUpdateJSON(w, http.StatusOK, &protocol.ClientUpdateResult{
+				Status:         "unsupported",
+				CurrentVersion: client.Version,
+				TargetVersion:  latestTag,
+				Message:        "development builds cannot self-update",
+			})
+			return
+		}
+		writeClientUpdateJSON(w, http.StatusOK, &protocol.ClientUpdateResult{
+			Status:         "legacy_unsupported",
+			CurrentVersion: client.Version,
+			TargetVersion:  latestTag,
+			Message:        "client version does not support remote self-update yet",
+		})
+		return
+	}
+
+	reqID := newClientUpdateRequestID()
+	replyCh := make(chan *protocol.ClientUpdateResult, 1)
+
+	s.clientUpdateMu.Lock()
+	if s.clientUpdateWaiters == nil {
+		s.clientUpdateWaiters = make(map[string]chan *protocol.ClientUpdateResult)
+	}
+	s.clientUpdateWaiters[reqID] = replyCh
+	s.clientUpdateMu.Unlock()
+
+	defer func() {
+		s.clientUpdateMu.Lock()
+		delete(s.clientUpdateWaiters, reqID)
+		s.clientUpdateMu.Unlock()
+	}()
+
+	serverBaseURL := deriveRequestHTTPBase(r)
+	if err := client.Send(&protocol.Message{
+		Type:            protocol.MsgClientUpdate,
+		RequestID:       reqID,
+		UpdateTarget:    target,
+		UpdateServerURL: serverBaseURL,
+	}); err != nil {
+		writeClientUpdateJSON(w, http.StatusBadGateway, &protocol.ClientUpdateResult{
+			Status:         "error",
+			CurrentVersion: client.Version,
+			Message:        "failed to reach device",
+		})
+		return
+	}
+
+	timer := time.NewTimer(clientUpdateTimeout)
+	defer timer.Stop()
+
+	select {
+	case res := <-replyCh:
+		if res.CurrentVersion == "" {
+			res.CurrentVersion = client.Version
+		}
+		if res.TargetVersion == "" && latestTag != "" && res.Status != "error" {
+			res.TargetVersion = latestTag
+		}
+		writeClientUpdateJSON(w, http.StatusOK, res)
+	case <-r.Context().Done():
+		return
+	case <-timer.C:
+		writeClientUpdateJSON(w, http.StatusGatewayTimeout, &protocol.ClientUpdateResult{
+			Status:         "error",
+			CurrentVersion: client.Version,
+			TargetVersion:  latestTag,
+			Message:        "client update timed out",
+		})
+	}
+}
+
+func writeClientUpdateJSON(w http.ResponseWriter, statusCode int, res *protocol.ClientUpdateResult) {
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(statusCode)
+	_ = json.NewEncoder(w).Encode(res)
+}
+
+func deriveRequestHTTPBase(r *http.Request) string {
+	host := strings.TrimSpace(r.Host)
+	if host == "" {
+		return ""
+	}
+	scheme := "http"
+	if r.TLS != nil || strings.EqualFold(strings.TrimSpace(strings.Split(r.Header.Get("X-Forwarded-Proto"), ",")[0]), "https") {
+		scheme = "https"
+	}
+	return scheme + "://" + host
+}
+
+func newClientUpdateRequestID() string {
+	var b [8]byte
+	if _, err := rand.Read(b[:]); err == nil {
+		return "upd-" + hex.EncodeToString(b[:])
+	}
+	return "upd-" + strconv.FormatInt(time.Now().UnixNano(), 36)
+}

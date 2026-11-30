@@ -2,6 +2,7 @@ use std::{
     env,
     fs::File,
     path::{Path, PathBuf},
+    sync::atomic::{AtomicBool, Ordering},
     thread,
     time::{Duration, Instant},
 };
@@ -10,6 +11,7 @@ use anyhow::{anyhow, Context, Result};
 use base64::{engine::general_purpose::STANDARD as BASE64, Engine as _};
 use ed25519_dalek::{Signature, Verifier, VerifyingKey};
 use self_update::{backends::github, Download, Extract};
+use serde::Serialize;
 use tempfile::TempDir;
 use tracing::{info, warn};
 
@@ -35,6 +37,59 @@ pub struct Config {
     pub version: &'static str,
     pub enabled: bool,
     pub interval: Duration,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ApplyResult {
+    pub status: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub current_version: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub target_version: String,
+    #[serde(skip_serializing)]
+    pub updated: bool,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub message: String,
+}
+
+static UPDATING: AtomicBool = AtomicBool::new(false);
+
+struct UpdateGuard;
+
+impl UpdateGuard {
+    fn try_acquire() -> Option<Self> {
+        UPDATING
+            .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+            .ok()
+            .map(|_| Self)
+    }
+}
+
+impl Drop for UpdateGuard {
+    fn drop(&mut self) {
+        UPDATING.store(false, Ordering::Release);
+    }
+}
+
+pub fn supports_self_update(version: &str) -> bool {
+    if cfg!(target_os = "android") {
+        return false;
+    }
+    let current = normalize_version(version);
+    !current.is_empty() && current != "dev" && release_asset_name().is_some()
+}
+
+pub fn restart_self_current() -> Result<()> {
+    #[cfg(any(unix, windows))]
+    {
+        let executable = env::current_exe().context("resolve current executable")?;
+        restart_self(&executable)
+    }
+    #[cfg(not(any(unix, windows)))]
+    {
+        Err(anyhow!("self-restart is not supported on this platform"))
+    }
 }
 
 pub fn start(cfg: Config) {
@@ -128,15 +183,239 @@ pub fn wait_for_update_parent() {
 }
 
 pub fn check_and_apply(cfg: &Config) -> Result<bool> {
-    let current = normalize_version(cfg.version);
+    let res = check_and_apply_with_server(cfg.version, "", "")?;
+    Ok(res.updated)
+}
+
+pub fn check_and_apply_with_server(
+    version: &str,
+    target_version: &str,
+    server_base_url: &str,
+) -> Result<ApplyResult> {
+    let current = normalize_version(version);
+    if cfg!(target_os = "android") {
+        return Ok(ApplyResult {
+            status: "unsupported".to_string(),
+            current_version: current,
+            target_version: String::new(),
+            updated: false,
+            message: "Android requires manual APK installation".to_string(),
+        });
+    }
     if current.is_empty() || current == "dev" {
-        return Ok(false);
+        return Ok(ApplyResult {
+            status: "unsupported".to_string(),
+            current_version: "dev".to_string(),
+            target_version: String::new(),
+            updated: false,
+            message: "development builds cannot self-update".to_string(),
+        });
+    }
+    let Some(_guard) = UpdateGuard::try_acquire() else {
+        return Ok(ApplyResult {
+            status: "updating".to_string(),
+            current_version: format!("v{current}"),
+            target_version: String::new(),
+            updated: false,
+            message: "update already in progress".to_string(),
+        });
+    };
+
+    let asset_name = release_asset_name().ok_or_else(|| {
+        anyhow!(
+            "auto-update is not supported for {}/{}",
+            env::consts::OS,
+            env::consts::ARCH
+        )
+    })?;
+
+    let tmp = TempDir::new().context("create updater temp dir")?;
+    let archive_path = tmp.path().join(&asset_name);
+    let sig_path = tmp.path().join(format!("{asset_name}.sig"));
+
+    let mut server_err = None;
+    let mut resolved_tag: Option<String> = None;
+
+    if let Some(base_url) = normalize_server_base_url(server_base_url) {
+        match fetch_from_server(
+            &base_url,
+            &asset_name,
+            &current,
+            target_version,
+            &archive_path,
+            &sig_path,
+        ) {
+            Ok(ServerFetch::UpToDate(tag)) => {
+                return Ok(ApplyResult {
+                    status: "up_to_date".to_string(),
+                    current_version: format!("v{current}"),
+                    target_version: tag,
+                    updated: false,
+                    message: "already on latest version".to_string(),
+                });
+            }
+            Ok(ServerFetch::Downloaded(tag)) => {
+                resolved_tag = Some(tag);
+            }
+            Err(err) => {
+                server_err = Some(err);
+            }
+        }
     }
 
+    let target_tag = if let Some(tag) = resolved_tag {
+        tag
+    } else {
+        match fetch_from_github(&asset_name, &current, &archive_path, &sig_path) {
+            Ok(ServerFetch::UpToDate(tag)) => {
+                return Ok(ApplyResult {
+                    status: "up_to_date".to_string(),
+                    current_version: format!("v{current}"),
+                    target_version: tag,
+                    updated: false,
+                    message: "already on latest version".to_string(),
+                });
+            }
+            Ok(ServerFetch::Downloaded(tag)) => tag,
+            Err(err) => {
+                if let Some(srv) = server_err {
+                    return Err(anyhow!("server proxy: {srv:#}; github: {err:#}"));
+                }
+                return Err(err);
+            }
+        }
+    };
+
+    // Security: every download path (server proxy, third-party proxies, direct
+    // GitHub) cannot be trusted until its detached ed25519 signature verifies
+    // against the embedded public key.
+    let sig_b64 = std::fs::read_to_string(&sig_path).context("read release asset signature")?;
+    let archive_bytes = std::fs::read(&archive_path)
+        .with_context(|| format!("read downloaded asset {asset_name}"))?;
+    verify_asset_signature(&archive_bytes, &sig_b64)
+        .with_context(|| format!("reject release asset {asset_name}"))?;
+
+    let bin_path = PathBuf::from(package_dir_name(&asset_name)).join(binary_name());
+    Extract::from_source(&archive_path)
+        .extract_file(tmp.path(), &bin_path)
+        .with_context(|| format!("extract {} from {asset_name}", bin_path.display()))?;
+
+    let new_exe = tmp.path().join(&bin_path);
+    self_replace::self_replace(&new_exe).context("replace current executable")?;
+
+    Ok(ApplyResult {
+        status: "updating".to_string(),
+        current_version: format!("v{current}"),
+        target_version: target_tag,
+        updated: true,
+        message: "update applied, restarting client".to_string(),
+    })
+}
+
+enum ServerFetch {
+    UpToDate(String),
+    Downloaded(String),
+}
+
+fn normalize_server_base_url(raw: &str) -> Option<String> {
+    let raw = raw.trim();
+    if raw.is_empty() {
+        return None;
+    }
+    let parsed = url::Url::parse(raw).ok()?;
+    let scheme = parsed.scheme();
+    if scheme != "http" && scheme != "https" {
+        return None;
+    }
+    let host = parsed.host_str()?;
+    let mut base = format!("{scheme}://{host}");
+    if let Some(port) = parsed.port() {
+        base.push_str(&format!(":{port}"));
+    }
+    Some(base)
+}
+
+fn download_single_url(target: &str, out_path: &Path) -> Result<()> {
+    let mut file =
+        File::create(out_path).with_context(|| format!("create {}", out_path.display()))?;
+    let mut download = Download::from_url(target);
+    let _ = download.request_header("User-Agent", "rdev-auto-updater");
+    download
+        .download_to(&mut file)
+        .map_err(|err| anyhow!("{err}"))
+}
+
+fn fetch_from_server(
+    base_url: &str,
+    asset_name: &str,
+    current: &str,
+    requested_target: &str,
+    archive_path: &Path,
+    sig_path: &Path,
+) -> Result<ServerFetch> {
+    let mut tag = requested_target.trim().to_string();
+    if tag.is_empty() || tag == "latest" {
+        let mut latest_url = url::Url::parse(&format!("{base_url}/api/release/latest"))?;
+        latest_url
+            .query_pairs_mut()
+            .append_pair("asset", asset_name);
+        let mut buf = Vec::new();
+        let mut download = Download::from_url(latest_url.as_str());
+        let _ = download.request_header("User-Agent", "rdev-auto-updater");
+        download
+            .download_to(&mut buf)
+            .map_err(|err| anyhow!("server release lookup failed: {err}"))?;
+        let json: serde_json::Value =
+            serde_json::from_slice(&buf).context("decode server release tag")?;
+        tag = json
+            .get("tag")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .trim()
+            .to_string();
+    }
+    let latest = normalize_version(&tag);
+    if latest.is_empty() || latest == "dev" {
+        return Err(anyhow!("invalid target release tag {tag:?}"));
+    }
+    let formatted_tag = if tag.starts_with('v') {
+        tag
+    } else {
+        format!("v{latest}")
+    };
+    if !newer_version(&latest, current) {
+        return Ok(ServerFetch::UpToDate(formatted_tag));
+    }
+
+    let mut asset_url = url::Url::parse(&format!("{base_url}/download-release-proxy"))?;
+    asset_url
+        .query_pairs_mut()
+        .append_pair("asset", asset_name)
+        .append_pair("tag", &formatted_tag);
+    download_single_url(asset_url.as_str(), archive_path)
+        .with_context(|| format!("download {asset_name} via server proxy"))?;
+
+    let mut sig_url = url::Url::parse(&format!("{base_url}/download-release-proxy"))?;
+    sig_url
+        .query_pairs_mut()
+        .append_pair("asset", &format!("{asset_name}.sig"))
+        .append_pair("tag", &formatted_tag);
+    download_single_url(sig_url.as_str(), sig_path)
+        .with_context(|| format!("download {asset_name}.sig via server proxy"))?;
+
+    Ok(ServerFetch::Downloaded(formatted_tag))
+}
+
+fn fetch_from_github(
+    asset_name: &str,
+    current: &str,
+    archive_path: &Path,
+    sig_path: &Path,
+) -> Result<ServerFetch> {
     let updater = github::Update::configure()
         .repo_owner(REPO_OWNER)
         .repo_name(REPO_NAME)
-        .current_version(&current)
+        .current_version(current)
         .bin_name(binary_name())
         .show_output(false)
         .build()
@@ -146,61 +425,35 @@ pub fn check_and_apply(cfg: &Config) -> Result<bool> {
         .get_latest_release()
         .context("fetch latest GitHub release")?;
     let Some(release) = release.latest() else {
-        return Ok(false);
+        return Ok(ServerFetch::UpToDate(format!("v{current}")));
     };
 
     let latest = normalize_version(release.version());
-    if latest.is_empty() || !newer_version(&latest, &current) {
-        return Ok(false);
+    let formatted_tag = format!("v{latest}");
+    if latest.is_empty() || !newer_version(&latest, current) {
+        return Ok(ServerFetch::UpToDate(formatted_tag));
     }
 
-    let asset_name = release_asset_name().ok_or_else(|| {
-        anyhow!(
-            "auto-update is not supported for {}/{}",
-            env::consts::OS,
-            env::consts::ARCH
-        )
-    })?;
     let asset = release
         .assets()
         .iter()
         .find(|asset| asset.name() == asset_name)
         .ok_or_else(|| {
             anyhow!(
-                "release v{} asset {} not found",
-                release.version(),
-                asset_name
+                "release v{} asset {asset_name} not found",
+                release.version()
             )
         })?;
 
-    let tmp = TempDir::new().context("create updater temp dir")?;
-    let archive_path = tmp.path().join(asset.name());
     let download_url = github_download_url(release.version(), asset.name());
-    download_with_proxies(&download_url, &archive_path)
+    download_with_proxies(&download_url, archive_path)
         .with_context(|| format!("download release asset {}", asset.name()))?;
 
-    // Security: downloads may pass through third-party proxies, so the
-    // archive cannot be trusted until its detached ed25519 signature
-    // (<asset>.sig from the same release) verifies against the embedded key.
     let sig_url = format!("{download_url}.sig");
-    let sig_path = tmp.path().join(format!("{}.sig", asset.name()));
-    download_with_proxies(&sig_url, &sig_path)
+    download_with_proxies(&sig_url, sig_path)
         .with_context(|| format!("download release signature {}.sig", asset.name()))?;
-    let sig_b64 = std::fs::read_to_string(&sig_path).context("read release asset signature")?;
-    let archive_bytes = std::fs::read(&archive_path)
-        .with_context(|| format!("read downloaded asset {}", asset.name()))?;
-    verify_asset_signature(&archive_bytes, &sig_b64)
-        .with_context(|| format!("reject release asset {}", asset.name()))?;
 
-    let bin_path = PathBuf::from(package_dir_name(asset.name())).join(binary_name());
-    Extract::from_source(&archive_path)
-        .extract_file(tmp.path(), &bin_path)
-        .with_context(|| format!("extract {} from {}", bin_path.display(), asset.name()))?;
-
-    let new_exe = tmp.path().join(&bin_path);
-    self_replace::self_replace(&new_exe).context("replace current executable")?;
-
-    Ok(true)
+    Ok(ServerFetch::Downloaded(formatted_tag))
 }
 
 fn download_with_proxies(target: &str, archive_path: &Path) -> Result<()> {
@@ -326,7 +579,9 @@ fn release_asset_name() -> Option<String> {
 }
 
 fn normalize_version(version: &str) -> String {
-    let mut version = version.trim().trim_start_matches('v');
+    let version = version.trim();
+    let version = version.rsplit('/').next().unwrap_or(version);
+    let mut version = version.trim_start_matches('v');
     if let Some(idx) = version.find(['-', '+']) {
         version = &version[..idx];
     }

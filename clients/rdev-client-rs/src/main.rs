@@ -161,6 +161,7 @@ fn registration_message(args: &Args, instance_id: &str) -> Message {
         password: args.password.clone(),
         file_rtc: true,
         terminal_rtc: true,
+        can_self_update: updater::supports_self_update(version::VERSION),
         file_operations: ["create", "mkdir", "delete", "rename", "rename_directory"]
             .map(str::to_owned)
             .to_vec(),
@@ -795,6 +796,67 @@ async fn handle_text(
             runtime
                 .telemetry
                 .handle_inspect(msg.request_id, msg.inspect_action, out_tx.clone());
+        }
+        Some(MessageType::ClientUpdate) => {
+            let request_id = msg.request_id;
+            let target = msg.update_target;
+            let server_url = msg.update_server_url;
+            let tx = out_tx.clone();
+            tokio::spawn(async move {
+                let outcome = tokio::task::spawn_blocking(move || {
+                    updater::check_and_apply_with_server(version::VERSION, &target, &server_url)
+                })
+                .await;
+                let (result, should_restart) = match outcome {
+                    Ok(Ok(res)) => {
+                        let restart = res.updated;
+                        (res, restart)
+                    }
+                    Ok(Err(err)) => {
+                        warn!("remote update failed: {err:#}");
+                        (
+                            updater::ApplyResult {
+                                status: "error".to_string(),
+                                current_version: version::client_version(),
+                                target_version: String::new(),
+                                updated: false,
+                                message: format!("{err:#}"),
+                            },
+                            false,
+                        )
+                    }
+                    Err(err) => (
+                        updater::ApplyResult {
+                            status: "error".to_string(),
+                            current_version: version::client_version(),
+                            target_version: String::new(),
+                            updated: false,
+                            message: format!("update task failed: {err}"),
+                        },
+                        false,
+                    ),
+                };
+                if let Ok(val) = serde_json::to_value(&result) {
+                    let _ = tx
+                        .send(OutboundEvent::Message(Message {
+                            ty: Some(MessageType::ClientUpdateResult),
+                            request_id,
+                            client_update_result: Some(val),
+                            ..Default::default()
+                        }))
+                        .await;
+                }
+                if should_restart {
+                    info!(
+                        "remote update applied ({} -> {}); restarting rdev-client-rs",
+                        result.current_version, result.target_version
+                    );
+                    tokio::time::sleep(Duration::from_millis(300)).await;
+                    if let Err(err) = updater::restart_self_current() {
+                        warn!("remote update restart failed: {err:#}");
+                    }
+                }
+            });
         }
         other => debug!("ignored message type: {:?}", other),
     }

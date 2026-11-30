@@ -396,6 +396,15 @@ public class RDevAgentService extends Service {
                 }
             } else if ("host_inspect".equals(type)) {
                 if (telemetryCollector != null) telemetryCollector.handleInspect(msg);
+            } else if ("client_update".equals(type)) {
+                JSONObject res = new JSONObject()
+                        .put("status", "unsupported")
+                        .put("currentVersion", "android/" + BuildConfig.VERSION_NAME)
+                        .put("message", "Android APK requires manual installation");
+                sendText(new JSONObject()
+                        .put("type", "client_update_result")
+                        .put("requestId", msg.optString("requestId", ""))
+                        .put("clientUpdateResult", res));
             } else if ("desktop_start".equals(type)) {
                 sendDesktopReady(msg.optString("sessionId", ""));
             } else if ("new_session".equals(type)) {

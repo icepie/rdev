@@ -90,6 +90,7 @@ type ClientConn struct {
 	TerminalRTC       bool
 	Desktop           *protocol.DesktopCapabilities
 	ConfinedDownloads bool
+	CanSelfUpdate     bool
 	Telemetry         *deviceTelemetry
 	writeMu           sync.Mutex
 	mu                sync.Mutex
@@ -124,60 +125,62 @@ func clientDisplayName(c *ClientConn) string {
 
 // Server manages WebSocket clients and SSH proxy
 type Server struct {
-	health              serverHealth
-	schedulerMu         sync.Mutex
-	scheduler           *Scheduler
-	automationMu        sync.Mutex
-	desktopOwners       map[string]desktopAutomationLease
-	BrowserEnabled      bool                 // explicit opt-in for server-hosted Chrome
-	WebRTCEnabled       bool                 // explicit opt-in for browser-device desktop WebRTC
-	WebRTCICEServers    []protocol.IceServer // nil uses legacy STUN; empty explicitly uses host candidates only
-	browserMu           sync.Mutex
-	browsers            map[string]*browserSession
-	clients             map[string]*ClientConn
-	deviceWatchers      map[chan struct{}]struct{}
-	mu                  sync.RWMutex
-	sessions            map[string]*ProxySession
-	sessMu              sync.RWMutex
-	forwards            map[string]*ProxyForward
-	fwdMu               sync.RWMutex
-	revForwards         map[string]*ReverseForward
-	revMu               sync.RWMutex
-	fileResults         map[string]chan *protocol.Message
-	fileRequests        map[string]*fileRequestRoute
-	fileTasks           map[string]*fileTaskRoute
+	health                  serverHealth
+	schedulerMu             sync.Mutex
+	scheduler               *Scheduler
+	automationMu            sync.Mutex
+	desktopOwners           map[string]desktopAutomationLease
+	BrowserEnabled          bool                 // explicit opt-in for server-hosted Chrome
+	WebRTCEnabled           bool                 // explicit opt-in for browser-device desktop WebRTC
+	WebRTCICEServers        []protocol.IceServer // nil uses legacy STUN; empty explicitly uses host candidates only
+	browserMu               sync.Mutex
+	browsers                map[string]*browserSession
+	clients                 map[string]*ClientConn
+	deviceWatchers          map[chan struct{}]struct{}
+	mu                      sync.RWMutex
+	sessions                map[string]*ProxySession
+	sessMu                  sync.RWMutex
+	forwards                map[string]*ProxyForward
+	fwdMu                   sync.RWMutex
+	revForwards             map[string]*ReverseForward
+	revMu                   sync.RWMutex
+	fileResults             map[string]chan *protocol.Message
+	fileRequests            map[string]*fileRequestRoute
+	fileTasks               map[string]*fileTaskRoute
 	mediaMu                 sync.Mutex
 	mediaGrants             map[string]mediaGrant
 	mediaSlots              chan struct{}
 	telemetryInspectMu      sync.Mutex
 	telemetryInspectWaiters map[string]chan *protocol.HostInspectResult
-	fileMu              sync.RWMutex
-	agentFileReqs       map[string]chan *protocol.Message
-	agentFileTasks      map[string]*agentFileTask
-	agentFileMu         sync.Mutex
-	desktops            map[string]*desktopRoute
-	desktopMu           sync.RWMutex
-	vncMu               sync.RWMutex
-	vncSettings         map[string]protocol.Message
-	vncStreams          map[string]*vncDesktopStream
-	gpuDesktopMu        sync.RWMutex
-	gpuDesktopTunnels   map[string]*gpuDesktopTunnel
-	proxyTunnelsMu      sync.Mutex
-	proxyTunnels        map[string]*proxyTunnelPending
-	releaseLatestMu     sync.Mutex
-	releaseLatestTag    string
-	releaseLatestAt     time.Time
-	releaseLatestAssets map[string]releaseAssetTag
-	upgrader            *gws.Upgrader
-	authLimiter         *authRateLimiter // per-device password brute-force throttle
-	agentStoreOnce      sync.Once
-	agentStoreMu        sync.RWMutex
-	agentStoreInst      *agentSessionStore
-	agentFileMutations  agentFileMutations
-	agentSessionsMu     sync.Mutex
-	agentSessions       map[string]*agentSessionEntry // per-device agent state, owned by the server
-	agentEvictOnce      sync.Once
-	agentWG             sync.WaitGroup // server-owned agent goroutines (turns/probes)
+	clientUpdateMu          sync.Mutex
+	clientUpdateWaiters     map[string]chan *protocol.ClientUpdateResult
+	fileMu                  sync.RWMutex
+	agentFileReqs           map[string]chan *protocol.Message
+	agentFileTasks          map[string]*agentFileTask
+	agentFileMu             sync.Mutex
+	desktops                map[string]*desktopRoute
+	desktopMu               sync.RWMutex
+	vncMu                   sync.RWMutex
+	vncSettings             map[string]protocol.Message
+	vncStreams              map[string]*vncDesktopStream
+	gpuDesktopMu            sync.RWMutex
+	gpuDesktopTunnels       map[string]*gpuDesktopTunnel
+	proxyTunnelsMu          sync.Mutex
+	proxyTunnels            map[string]*proxyTunnelPending
+	releaseLatestMu         sync.Mutex
+	releaseLatestTag        string
+	releaseLatestAt         time.Time
+	releaseLatestAssets     map[string]releaseAssetTag
+	upgrader                *gws.Upgrader
+	authLimiter             *authRateLimiter // per-device password brute-force throttle
+	agentStoreOnce          sync.Once
+	agentStoreMu            sync.RWMutex
+	agentStoreInst          *agentSessionStore
+	agentFileMutations      agentFileMutations
+	agentSessionsMu         sync.Mutex
+	agentSessions           map[string]*agentSessionEntry // per-device agent state, owned by the server
+	agentEvictOnce          sync.Once
+	agentWG                 sync.WaitGroup // server-owned agent goroutines (turns/probes)
 
 	// Public config (set by main) for API/UI
 	SSHPort          string // e.g. "2222"
@@ -305,6 +308,7 @@ func (h *wsHandler) handleRegister(socket *gws.Conn, msg *protocol.Message) {
 		FileRTC:           msg.FileRTC,
 		TerminalRTC:       msg.TerminalRTC,
 		ConfinedDownloads: msg.ConfinedDownloads,
+		CanSelfUpdate:     msg.CanSelfUpdate,
 		Sessions:          make(map[string]*ProxySession),
 		Forwards:          make(map[string]*ProxyForward),
 	}
@@ -632,6 +636,8 @@ func (s *Server) handleClientMessage(client *ClientConn, msg *protocol.Message) 
 		s.handleHostMetrics(client, msg)
 	case protocol.MsgHostInspectResult:
 		s.handleHostInspectResult(msg)
+	case protocol.MsgClientUpdateResult:
+		s.handleClientUpdateResult(msg)
 	}
 }
 

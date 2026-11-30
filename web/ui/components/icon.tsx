@@ -214,6 +214,7 @@ const CORE_ICON_MAP = {
   Check: Tick02Icon,
   AppWindow: AppWindowIcon,
   ArrowDown: ArrowDown01Icon,
+  BarChart: BarChartIcon,
   ChartColumn: BarChartIcon,
   ChevronDown: ArrowDown01Icon,
   ChevronsDown: ArrowDown02Icon,

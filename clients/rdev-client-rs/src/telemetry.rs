@@ -420,7 +420,8 @@ impl TelemetryCollector {
         };
 
         let load = System::load_average();
-        let has_load_avg = !cfg!(windows) && (load.one > 0.0 || load.five > 0.0 || load.fifteen > 0.0 || cfg!(unix));
+        let has_load_avg = !cfg!(windows)
+            && (load.one > 0.0 || load.five > 0.0 || load.fifteen > 0.0 || cfg!(unix));
         let load_avg = if has_load_avg {
             Some([
                 two_decimals(load.one),
@@ -434,7 +435,9 @@ impl TelemetryCollector {
         let mem_total = self.sys.total_memory();
         let mem_used = self.sys.used_memory();
         let mem_available = self.sys.available_memory();
-        let mem_buff_cache = mem_total.saturating_sub(mem_used).saturating_sub(mem_available);
+        let mem_buff_cache = mem_total
+            .saturating_sub(mem_used)
+            .saturating_sub(mem_available);
         let mem_pct = if mem_total > 0 {
             two_decimals(clamp_pct((mem_used as f64 / mem_total as f64) * 100.0))
         } else {
@@ -454,7 +457,8 @@ impl TelemetryCollector {
             if should_skip_fs(&fs_type, &mount) {
                 continue;
             }
-            if !device.is_empty() && !seen_devices.insert(device.clone()) && !is_root_mount(&mount) {
+            if !device.is_empty() && !seen_devices.insert(device.clone()) && !is_root_mount(&mount)
+            {
                 continue;
             }
             let total = d.total_space();
@@ -868,12 +872,11 @@ async fn send_sample(
     detail: bool,
 ) {
     let collector = collector.clone();
-    let sample = tokio::task::spawn_blocking(move || {
-        collector.lock().ok().map(|mut c| c.collect(detail))
-    })
-    .await
-    .ok()
-    .flatten();
+    let sample =
+        tokio::task::spawn_blocking(move || collector.lock().ok().map(|mut c| c.collect(detail)))
+            .await
+            .ok()
+            .flatten();
     if let Some(m) = sample {
         if let Ok(val) = serde_json::to_value(m) {
             let _ = out_tx

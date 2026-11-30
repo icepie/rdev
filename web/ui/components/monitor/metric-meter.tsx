@@ -30,23 +30,28 @@ export function MetricMeter({
   className?: string;
 }) {
   if (value === undefined || value === null || !Number.isFinite(value)) {
-    return <span className={cn("text-xs text-muted-foreground tabular-nums", className)}>-</span>;
+    return (
+      <div className={cn("flex items-center gap-2", compact ? "w-24" : "min-w-28", className)}>
+        <span className="w-11 shrink-0 text-right text-xs text-muted-foreground tabular-nums">-</span>
+        <div className="h-1.5 min-w-8 flex-1 overflow-hidden rounded-full bg-muted/60" />
+      </div>
+    );
   }
   const clamped = Math.max(0, Math.min(100, value));
   const tone = getMeterTone(clamped, warn, crit);
   return (
-    <div className={cn("flex items-center gap-2", compact ? "min-w-20" : "min-w-24", className)}>
+    <div className={cn("flex items-center gap-2", compact ? "w-24" : "min-w-28", className)}>
       <span
         className={cn(
-          "shrink-0 tabular-nums",
-          compact ? "w-10 text-xs font-medium" : "w-11 text-xs font-semibold",
+          "w-11 shrink-0 text-right tabular-nums",
+          compact ? "text-xs font-medium" : "text-xs font-semibold",
           TEXT_COLORS[tone],
         )}
       >
         {label ?? `${clamped.toFixed(clamped >= 100 ? 0 : 1)}%`}
       </span>
       <div
-        className="h-1.5 min-w-10 flex-1 overflow-hidden rounded-full bg-muted"
+        className="h-1.5 min-w-8 flex-1 overflow-hidden rounded-full bg-muted"
         role="progressbar"
         aria-valuenow={Math.round(clamped)}
         aria-valuemin={0}

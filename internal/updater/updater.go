@@ -16,6 +16,7 @@ import (
 	"os"
 	"runtime"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/minio/selfupdate"
@@ -53,6 +54,38 @@ type Config struct {
 	Enabled  bool
 	Interval time.Duration
 	Logger   *log.Logger
+}
+
+// Options configures an on-demand self-update check.
+type Options struct {
+	TargetVersion string
+	ServerBaseURL string
+}
+
+// ApplyResult describes the outcome of an on-demand update check/apply.
+type ApplyResult struct {
+	Status         string // "updating", "up_to_date", "unsupported", "error"
+	CurrentVersion string
+	TargetVersion  string
+	Updated        bool
+	Message        string
+}
+
+var applyMu sync.Mutex
+
+// SupportsSelfUpdate reports whether this build/version can perform verified
+// binary self-update on the current platform.
+func SupportsSelfUpdate(version string) bool {
+	if runtime.GOOS == "android" {
+		return false
+	}
+	cur := normalizeVersion(version)
+	return cur != "" && cur != "dev"
+}
+
+// RestartSelf re-executes the current binary with its original arguments.
+func RestartSelf() error {
+	return restartSelf()
 }
 
 type releaseInfo struct {
@@ -152,19 +185,234 @@ func (l *updateFailureLogger) recovered(logger *log.Logger) {
 }
 
 func CheckAndApply(ctx context.Context, cfg Config) (bool, error) {
+	res, err := CheckAndApplyWithOptions(ctx, cfg, Options{})
+	return res.Updated, err
+}
+
+// CheckAndApplyWithOptions checks for a newer signed release, downloads it
+// (preferring opts.ServerBaseURL's /download-release-proxy when provided, then
+// falling back to GitHub + configured proxies), verifies its detached ed25519
+// signature against the embedded public key, and replaces the running binary.
+func CheckAndApplyWithOptions(ctx context.Context, cfg Config, opts Options) (ApplyResult, error) {
 	current := normalizeVersion(cfg.Version)
-	if current == "" || current == "dev" {
-		return false, nil
+	if runtime.GOOS == "android" {
+		return ApplyResult{
+			Status:         "unsupported",
+			CurrentVersion: current,
+			Message:        "Android requires manual APK installation",
+		}, nil
 	}
+	if current == "" || current == "dev" {
+		return ApplyResult{
+			Status:         "unsupported",
+			CurrentVersion: "dev",
+			Message:        "development builds cannot self-update",
+		}, nil
+	}
+	if !applyMu.TryLock() {
+		return ApplyResult{
+			Status:         "updating",
+			CurrentVersion: current,
+			Message:        "update already in progress",
+		}, nil
+	}
+	defer applyMu.Unlock()
+
+	if cfg.App == "" {
+		cfg.App = "client"
+	}
+	assetName := releaseAssetName(cfg.App)
+
+	var (
+		targetTag string
+		data      []byte
+		sigData   []byte
+		err       error
+	)
+
+	if baseURL := normalizeServerBaseURL(opts.ServerBaseURL); baseURL != "" {
+		targetTag, data, sigData, err = fetchSignedAssetFromServer(ctx, baseURL, assetName, current, opts.TargetVersion)
+		if err == nil && data == nil {
+			return ApplyResult{
+				Status:         "up_to_date",
+				CurrentVersion: "v" + current,
+				TargetVersion:  targetTag,
+				Message:        "already on latest version",
+			}, nil
+		}
+	}
+
+	if data == nil {
+		var ghErr error
+		targetTag, data, sigData, ghErr = fetchSignedAssetFromGitHub(ctx, assetName, current)
+		if ghErr != nil {
+			if err != nil {
+				return ApplyResult{Status: "error", CurrentVersion: "v" + current, Message: ghErr.Error()}, fmt.Errorf("server proxy: %v; github: %w", err, ghErr)
+			}
+			return ApplyResult{Status: "error", CurrentVersion: "v" + current, Message: ghErr.Error()}, ghErr
+		}
+		if data == nil {
+			return ApplyResult{
+				Status:         "up_to_date",
+				CurrentVersion: "v" + current,
+				TargetVersion:  targetTag,
+				Message:        "already on latest version",
+			}, nil
+		}
+	}
+
+	// Security: every download path (server proxy, third-party mirrors, direct
+	// GitHub) is untrusted until verified against the embedded ed25519 key.
+	if err := verifyAssetSignature(updatePublicKey, data, sigData); err != nil {
+		return ApplyResult{
+			Status:         "error",
+			CurrentVersion: "v" + current,
+			TargetVersion:  targetTag,
+			Message:        err.Error(),
+		}, fmt.Errorf("release %s asset %s rejected: %w", targetTag, assetName, err)
+	}
+	if err := selfupdate.Apply(bytes.NewReader(data), selfupdate.Options{}); err != nil {
+		if rollbackErr := selfupdate.RollbackError(err); rollbackErr != nil {
+			return ApplyResult{
+				Status:         "error",
+				CurrentVersion: "v" + current,
+				TargetVersion:  targetTag,
+				Message:        err.Error(),
+			}, fmt.Errorf("apply update failed: %w; rollback failed: %v", err, rollbackErr)
+		}
+		return ApplyResult{
+			Status:         "error",
+			CurrentVersion: "v" + current,
+			TargetVersion:  targetTag,
+			Message:        err.Error(),
+		}, err
+	}
+	return ApplyResult{
+		Status:         "updating",
+		CurrentVersion: "v" + current,
+		TargetVersion:  targetTag,
+		Updated:        true,
+		Message:        "update applied, restarting client",
+	}, nil
+}
+
+func normalizeServerBaseURL(raw string) string {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return ""
+	}
+	u, err := url.Parse(raw)
+	if err != nil || u.Host == "" {
+		return ""
+	}
+	scheme := strings.ToLower(u.Scheme)
+	if scheme != "http" && scheme != "https" {
+		return ""
+	}
+	return scheme + "://" + u.Host
+}
+
+func fetchSignedAssetFromServer(ctx context.Context, baseURL, assetName, current, requestedTarget string) (string, []byte, []byte, error) {
+	client := &http.Client{Timeout: 3 * time.Minute}
+	tag := strings.TrimSpace(requestedTarget)
+	if tag == "" || tag == "latest" {
+		latestURL := baseURL + "/api/release/latest?asset=" + url.QueryEscape(assetName)
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, latestURL, nil)
+		if err != nil {
+			return "", nil, nil, err
+		}
+		req.Header.Set("User-Agent", "rdev-auto-updater")
+		resp, err := client.Do(req)
+		if err != nil {
+			return "", nil, nil, err
+		}
+		body, readErr := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		if readErr != nil {
+			return "", nil, nil, readErr
+		}
+		if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+			return "", nil, nil, fmt.Errorf("server release lookup returned %s", resp.Status)
+		}
+		var payload struct {
+			Tag string `json:"tag"`
+		}
+		if err := json.Unmarshal(body, &payload); err != nil || strings.TrimSpace(payload.Tag) == "" {
+			return "", nil, nil, errors.New("server returned empty release tag")
+		}
+		tag = strings.TrimSpace(payload.Tag)
+	}
+	latest := normalizeVersion(tag)
+	if latest == "" || latest == "dev" {
+		return "", nil, nil, fmt.Errorf("invalid target release tag %q", tag)
+	}
+	if !newerVersion(latest, current) {
+		return "v" + latest, nil, nil, nil
+	}
+	if !strings.HasPrefix(tag, "v") {
+		tag = "v" + latest
+	}
+	assetURL := baseURL + "/download-release-proxy?asset=" + url.QueryEscape(assetName) + "&tag=" + url.QueryEscape(tag)
+	sigURL := baseURL + "/download-release-proxy?asset=" + url.QueryEscape(assetName+".sig") + "&tag=" + url.QueryEscape(tag)
+
+	data, err := fetchURLValidated(ctx, client, assetURL, func(resp *http.Response, body []byte) error {
+		if looksLikeHTML(resp, body) {
+			return fmt.Errorf("%s returned html instead of release asset", assetURL)
+		}
+		if len(body) == 0 {
+			return fmt.Errorf("%s returned empty release asset", assetURL)
+		}
+		return nil
+	})
+	if err != nil {
+		return "", nil, nil, err
+	}
+	sigBody, err := fetchURLValidated(ctx, client, sigURL, nil)
+	if err != nil {
+		return "", nil, nil, err
+	}
+	sig, err := base64.StdEncoding.DecodeString(string(bytes.TrimSpace(sigBody)))
+	if err != nil || len(sig) != ed25519.SignatureSize {
+		return "", nil, nil, fmt.Errorf("%s returned invalid asset signature", sigURL)
+	}
+	return tag, data, sig, nil
+}
+
+func fetchURLValidated(ctx context.Context, client *http.Client, target string, validate func(*http.Response, []byte) error) ([]byte, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, target, nil)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("User-Agent", "rdev-auto-updater")
+	resp, err := client.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	body, readErr := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if readErr != nil {
+		return nil, readErr
+	}
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return nil, fmt.Errorf("%s returned %s", target, resp.Status)
+	}
+	if validate != nil {
+		if err := validate(resp, body); err != nil {
+			return nil, err
+		}
+	}
+	return body, nil
+}
+
+func fetchSignedAssetFromGitHub(ctx context.Context, assetName, current string) (string, []byte, []byte, error) {
 	release, err := latestRelease(ctx)
 	if err != nil {
-		return false, err
+		return "", nil, nil, err
 	}
 	latest := normalizeVersion(release.TagName)
 	if latest == "" || !newerVersion(latest, current) {
-		return false, nil
+		return release.TagName, nil, nil, nil
 	}
-	assetName := releaseAssetName(cfg.App)
 	assetURL := ""
 	for _, asset := range release.Assets {
 		if asset.Name == assetName {
@@ -173,29 +421,17 @@ func CheckAndApply(ctx context.Context, cfg Config) (bool, error) {
 		}
 	}
 	if assetURL == "" {
-		return false, fmt.Errorf("release %s asset %s not found", release.TagName, assetName)
+		return "", nil, nil, fmt.Errorf("release %s asset %s not found", release.TagName, assetName)
 	}
 	data, err := downloadAssetWithProxies(ctx, assetURL)
 	if err != nil {
-		return false, err
+		return "", nil, nil, err
 	}
-	// Security: the release JSON and asset URL pass through third-party
-	// proxies, so the downloaded bytes cannot be trusted until the ed25519
-	// signature (fetched as <asset>.sig from the same release) verifies.
 	sigData, err := downloadSignatureWithProxies(ctx, assetURL+".sig")
 	if err != nil {
-		return false, fmt.Errorf("release %s asset %s rejected: %w", release.TagName, assetName, err)
+		return "", nil, nil, fmt.Errorf("release %s asset %s rejected: %w", release.TagName, assetName, err)
 	}
-	if err := verifyAssetSignature(updatePublicKey, data, sigData); err != nil {
-		return false, fmt.Errorf("release %s asset %s rejected: %w", release.TagName, assetName, err)
-	}
-	if err := selfupdate.Apply(bytes.NewReader(data), selfupdate.Options{}); err != nil {
-		if rollbackErr := selfupdate.RollbackError(err); rollbackErr != nil {
-			return false, fmt.Errorf("apply update failed: %w; rollback failed: %v", err, rollbackErr)
-		}
-		return false, err
-	}
-	return true, nil
+	return release.TagName, data, sigData, nil
 }
 
 func latestRelease(ctx context.Context) (*releaseInfo, error) {
@@ -391,6 +627,9 @@ func releaseAssetName(app string) string {
 
 func normalizeVersion(version string) string {
 	version = strings.TrimSpace(version)
+	if idx := strings.LastIndex(version, "/"); idx >= 0 {
+		version = version[idx+1:]
+	}
 	version = strings.TrimPrefix(version, "v")
 	if idx := strings.IndexAny(version, "-+"); idx >= 0 {
 		version = version[:idx]

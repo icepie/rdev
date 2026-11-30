@@ -689,6 +689,8 @@ func (c *Client) handleMessage(msg *protocol.Message) {
 		c.handleMetricsSubscribe(msg)
 	case protocol.MsgHostInspect:
 		go c.handleHostInspect(msg)
+	case protocol.MsgClientUpdate:
+		go c.handleClientUpdate(msg)
 	}
 }
 

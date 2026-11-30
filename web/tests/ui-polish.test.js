@@ -15,6 +15,8 @@ vi.mock("../ui/lib/devices", () => ({
 vi.mock("../ui/lib/api", () => ({
   apiJSON: async (path) => (path === "/api/batch/devices" ? devices : { sshPort: "2222", tcpPort: "8081", kcpPort: "8082" }),
   apiFetch: vi.fn(async () => new Response("[]")),
+  fetchLatestRelease: async () => ({ tag: "v0.2.159", fresh: true }),
+  triggerClientUpdate: vi.fn(async () => ({ status: "up_to_date" })),
   getDevicePassword: () => "",
   rememberDevicePassword: () => {},
   forgetDevicePassword: () => {},

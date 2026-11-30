@@ -57,7 +57,7 @@ export function MetricChartCard({
 }) {
   const uid = useId().replace(/:/g, "");
   return (
-    <Card className={cn("min-w-0 overflow-hidden", className)}>
+    <Card className={cn("flex min-w-0 flex-col overflow-hidden", className)}>
       <CardHeader className="flex-row flex-wrap items-start justify-between gap-2 space-y-0 pb-2">
         <div className="min-w-0">
           <CardTitle className="text-sm font-medium text-muted-foreground">
@@ -80,7 +80,7 @@ export function MetricChartCard({
         </div>
         {action && <div className="flex shrink-0 items-center gap-1.5">{action}</div>}
       </CardHeader>
-      <CardContent className="pt-1">
+      <CardContent className="flex flex-1 flex-col pt-1">
         {data.length === 0 ? (
           <div
             className="flex items-center justify-center rounded-md border border-dashed border-border-seam text-xs text-muted-foreground"
@@ -189,7 +189,7 @@ export function MetricChartCard({
             </ResponsiveContainer>
           </div>
         )}
-        {footer && <div className="mt-3 border-t border-border-seam pt-2.5">{footer}</div>}
+        {footer && <div className="mt-auto border-t border-border-seam pt-2.5">{footer}</div>}
       </CardContent>
     </Card>
   );

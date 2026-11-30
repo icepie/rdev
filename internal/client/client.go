@@ -18,6 +18,7 @@ import (
 	gossh "golang.org/x/crypto/ssh"
 	"rdev/internal/protocol"
 	"rdev/internal/telemetry"
+	"rdev/internal/updater"
 )
 
 const (
@@ -122,6 +123,7 @@ type Client struct {
 	password             string
 	shell                string
 	version              string
+	updaterApp           string
 	conn                 *gws.Conn
 	transport            clientTransport
 	writeMu              sync.Mutex
@@ -213,6 +215,11 @@ func (c *Client) SetVersion(version string) {
 	c.version = version
 }
 
+// SetUpdaterApp sets the release asset app name used for remote self-updates.
+func (c *Client) SetUpdaterApp(app string) {
+	c.updaterApp = strings.TrimSpace(app)
+}
+
 // SetDisplayName sets presentation metadata before Run; it never changes identity.
 func (c *Client) SetDisplayName(name string) {
 	if name = strings.TrimSpace(name); name != "" {
@@ -235,6 +242,7 @@ func (c *Client) registrationMessage() *protocol.Message {
 		FileOperations:      []string{"create", "mkdir", "delete", "rename", "rename_directory"},
 		FileRTC:             true,
 		ConfinedDownloads:   true,
+		CanSelfUpdate:       updater.SupportsSelfUpdate(c.version),
 	}
 }
 

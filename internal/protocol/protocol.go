@@ -78,6 +78,10 @@ const (
 	MsgHostInspect       MessageType = "host_inspect"        // S->C: on-demand profile refresh or top processes
 	MsgHostInspectResult MessageType = "host_inspect_result" // C->S: on-demand inspect result
 
+	// Remote client software update
+	MsgClientUpdate       MessageType = "client_update"        // S->C: trigger immediate verified self-update
+	MsgClientUpdateResult MessageType = "client_update_result" // C->S: self-update outcome before restart
+
 	// Legacy text-frame data types (kept for reference, use binary frames instead)
 	MsgData       MessageType = "data"
 	MsgStderrData MessageType = "stderr"
@@ -136,6 +140,7 @@ type Message struct {
 	DeviceIdentity    string `json:"deviceIdentity,omitempty"`
 	ReconnectProof    string `json:"reconnectProof,omitempty"`
 	ConfinedDownloads bool   `json:"confinedDownloads,omitempty"` // device enforces DownloadRoot
+	CanSelfUpdate     bool   `json:"canSelfUpdate,omitempty"`     // device supports MsgClientUpdate remote update
 
 	// Session creation
 	Subsystem string           `json:"subsystem,omitempty"` // "", "sftp"
@@ -255,6 +260,11 @@ type Message struct {
 	MetricsDetail     bool               `json:"metricsDetail,omitempty"`
 	InspectAction     string             `json:"inspectAction,omitempty"`
 	InspectResult     *HostInspectResult `json:"inspectResult,omitempty"`
+
+	// Remote client software update
+	UpdateTarget       string              `json:"updateTarget,omitempty"`
+	UpdateServerURL    string              `json:"updateServerUrl,omitempty"`
+	ClientUpdateResult *ClientUpdateResult `json:"clientUpdateResult,omitempty"`
 
 	// Legacy fields (text frames)
 	Data   string `json:"data,omitempty"`

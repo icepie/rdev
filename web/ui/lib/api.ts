@@ -270,8 +270,39 @@ export interface DeviceInfo {
   password?: string;
   connectedAt: string;
   remoteAddr?: string;
+  canSelfUpdate?: boolean;
   metrics?: MetricsSummary | null;
   [k: string]: unknown;
+}
+
+export interface ClientUpdateResult {
+  status: "updating" | "up_to_date" | "unsupported" | "legacy_unsupported" | "error";
+  currentVersion?: string;
+  targetVersion?: string;
+  message?: string;
+  downloadUrl?: string;
+}
+
+export interface LatestReleaseInfo {
+  tag: string;
+  fresh?: boolean;
+}
+
+export function fetchLatestRelease(signal?: AbortSignal): Promise<LatestReleaseInfo> {
+  return apiJSON<LatestReleaseInfo>("/api/release/latest", { signal });
+}
+
+export function triggerClientUpdate(
+  deviceId: string,
+  target?: string,
+  signal?: AbortSignal,
+): Promise<ClientUpdateResult> {
+  return apiJSON<ClientUpdateResult>("/api/clients/update", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(target ? { device: deviceId, target } : { device: deviceId }),
+    signal,
+  });
 }
 
 export function fetchDevices(signal?: AbortSignal): Promise<DeviceInfo[]> {

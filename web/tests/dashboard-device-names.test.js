@@ -7,10 +7,16 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 let devices;
 const copy = vi.fn();
 const apiFetch = vi.fn();
+const triggerClientUpdate = vi.fn();
 const t = key => key;
 vi.mock("../ui/lib/devices", () => ({ useDevices: () => ({ devices, error: "", refresh: vi.fn() }) }));
 vi.mock("../ui/lib/i18n", () => ({ useI18n: () => ({ t }) }));
-vi.mock("../ui/lib/api", () => ({ apiJSON: async () => ({ sshPort: "2222", tcpPort: "8081", kcpPort: "8082", vncAddr: ":5900", proxyAddr: ":1080" }), apiFetch: (...args) => apiFetch(...args) }));
+vi.mock("../ui/lib/api", () => ({
+  apiJSON: async () => ({ sshPort: "2222", tcpPort: "8081", kcpPort: "8082", vncAddr: ":5900", proxyAddr: ":1080" }),
+  apiFetch: (...args) => apiFetch(...args),
+  fetchLatestRelease: async () => ({ tag: "v0.2.159", fresh: true }),
+  triggerClientUpdate: (...args) => triggerClientUpdate(...args),
+}));
 vi.mock("../ui/lib/clipboard", () => ({ useCopy: () => [null, copy] }));
 vi.mock("../ui/shell/AppShell", () => ({ MobileNavContext: createContext({ open: () => {} }) }));
 vi.mock("../ui/components/icon", () => ({ Icon: () => null }));
@@ -41,6 +47,7 @@ beforeEach(() => {
   globalThis.IS_REACT_ACT_ENVIRONMENT = true;
   copy.mockReset();
   apiFetch.mockReset();
+  triggerClientUpdate.mockReset();
   host = document.createElement("div");
   document.body.append(host);
   root = createRoot(host);

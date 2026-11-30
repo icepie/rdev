@@ -608,7 +608,7 @@ export function MonitorPage() {
           </span>
         </div>
 
-        <div className="min-h-0 flex-1 overflow-y-auto p-4 lg:p-6">
+        <div className="min-h-0 flex-1 overflow-y-auto p-3 sm:p-4">
           {!selectedDevice ? (
             <div className="flex h-full min-h-64 flex-col items-center justify-center gap-2 text-center text-muted-foreground">
               <Icon name="BarChart" className="size-8 opacity-30" />

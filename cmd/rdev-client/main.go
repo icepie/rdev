@@ -193,6 +193,7 @@ Environment variables:
 	c := client.NewClient(serverURL, clientID, password, shell)
 	c.SetDisplayName(displayName)
 	c.SetVersion("go/" + version)
+	c.SetUpdaterApp(updaterAppName())
 	c.SetReconnectDelays(reconnectMin, reconnectMax)
 
 	// Print connection hints after successful connect

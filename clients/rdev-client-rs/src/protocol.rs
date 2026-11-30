@@ -107,6 +107,10 @@ pub enum MessageType {
     HostInspect,
     #[serde(rename = "host_inspect_result")]
     HostInspectResult,
+    #[serde(rename = "client_update")]
+    ClientUpdate,
+    #[serde(rename = "client_update_result")]
+    ClientUpdateResult,
     #[serde(other)]
     Unknown,
 }
@@ -260,6 +264,14 @@ pub struct Message {
     pub inspect_action: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub inspect_result: Option<serde_json::Value>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub can_self_update: bool,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub update_target: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub update_server_url: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub client_update_result: Option<serde_json::Value>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]

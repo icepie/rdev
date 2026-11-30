@@ -11,7 +11,14 @@ import { Link } from "react-router-dom";
 import { MobileNavContext } from "../shell/AppShell";
 import { useI18n } from "../lib/i18n";
 import { useDevices } from "../lib/devices";
-import { apiFetch, apiJSON, type DeviceInfo } from "../lib/api";
+import {
+  apiFetch,
+  apiJSON,
+  fetchLatestRelease,
+  triggerClientUpdate,
+  type ClientUpdateResult,
+  type DeviceInfo,
+} from "../lib/api";
 import { cn } from "../lib/utils";
 import { Button } from "../components/button";
 import { Input } from "../components/input";
@@ -78,6 +85,33 @@ const DASHBOARD_VIEW_KEY = "rdev.dashboard.viewMode";
 
 function shellQuote(value: string): string {
   return `'${value.replaceAll("'", "'\\''")}'`;
+}
+
+function parseVersionTriplet(raw?: string): [number, number, number] | null {
+  if (!raw) return null;
+  let v = raw.trim();
+  const slash = v.lastIndexOf("/");
+  if (slash >= 0) v = v.slice(slash + 1);
+  if (v.startsWith("v") || v.startsWith("V")) v = v.slice(1);
+  const suffix = v.search(/[-+]/);
+  if (suffix >= 0) v = v.slice(0, suffix);
+  const parts = v.split(".").map((n) => Number.parseInt(n, 10));
+  if (parts.length < 2 || parts.some((n) => !Number.isFinite(n))) return null;
+  return [parts[0] ?? 0, parts[1] ?? 0, parts[2] ?? 0];
+}
+
+function isUpdateAvailable(deviceVersion?: string, latestTag?: string): boolean {
+  const cur = parseVersionTriplet(deviceVersion);
+  const lat = parseVersionTriplet(latestTag);
+  if (!cur || !lat) return false;
+  for (let i = 0; i < 3; i++) {
+    if (lat[i] !== cur[i]) return lat[i] > cur[i];
+  }
+  return false;
+}
+
+function clientFlavorFromVersion(version?: string): ClientFlavor {
+  return version?.trim().toLowerCase().startsWith("rs/") ? "rs" : "go";
 }
 
 function vncDisplayAddr(addr: string): string {
@@ -229,7 +263,7 @@ function DesktopBadge({
     <Badge
       variant="outline"
       className={cn(
-        "border-transparent",
+        "border-transparent whitespace-nowrap",
         ready
           ? "bg-success/15 text-success-foreground"
           : "bg-attention/15 text-warning-text",
@@ -306,7 +340,29 @@ export function DashboardPage() {
   const [installTab, setInstallTab] = useState("linux");
   const [androidTrying, setAndroidTrying] = useState(false);
   const [configError, setConfigError] = useState("");
+  const [latestReleaseTag, setLatestReleaseTag] = useState("");
+  const [updatingDevices, setUpdatingDevices] = useState<Record<string, boolean>>({});
+  const [updateNotice, setUpdateNotice] = useState<{
+    deviceId: string;
+    deviceName: string;
+    kind: "success" | "info" | "warning" | "error";
+    text: string;
+    legacyCmd?: string;
+    downloadUrl?: string;
+  } | null>(null);
   const [copiedId, copy] = useCopy();
+
+  useEffect(() => {
+    const ac = new AbortController();
+    fetchLatestRelease(ac.signal)
+      .then((res) => {
+        if (res?.tag) setLatestReleaseTag(res.tag);
+      })
+      .catch(() => {
+        /* release lookup is optional */
+      });
+    return () => ac.abort();
+  }, []);
 
   useEffect(() => {
     if (!androidTrying) return;
@@ -368,16 +424,6 @@ export function DashboardPage() {
       copy(id, cmd.replaceAll(pwPlaceholder, randomPassword()));
     },
     [copy, pwPlaceholder],
-  );
-
-  /* Stats */
-  const totalSessions = devices.reduce(
-    (s, d) => s + Number(d.sessions ?? 0),
-    0,
-  );
-  const totalForwards = devices.reduce(
-    (s, d) => s + Number(d.forwards ?? 0),
-    0,
   );
 
   /* Device connection strings: admin login means we can resolve the real
@@ -448,25 +494,103 @@ export function DashboardPage() {
     [copy, deviceConnStrings],
   );
 
-  const stats: { label: string; value: string; cls: string; to?: string }[] = [
-    {
-      label: t("index.onlineDevices"),
-      value: String(devices.length),
-      cls: "text-success-foreground",
+  const buildLegacyUpgradeCmd = useCallback((d: DeviceInfo): string => {
+    const devFlavor = clientFlavorFromVersion(d.version);
+    const os = (d.os || "").toLowerCase();
+    if (os === "windows") {
+      const flArg = devFlavor === "rs" ? " -Client rs" : "";
+      const idArg = ` -Id '${d.id.replaceAll("'", "''")}'`;
+      return `powershell -Command "iwr -useb '${HTTP}${H}/run.ps1' | iex; RDev${idArg}${flArg}"`;
+    }
+    const flArg = devFlavor === "rs" ? " --client rs" : "";
+    return `curl -sL '${HTTP}${H}/run.sh' | sh -s -- -i ${shellQuote(d.id)}${flArg}`;
+  }, []);
+
+  const handleUpdateDevice = useCallback(
+    async (d: DeviceInfo) => {
+      const deviceName = d.displayName || d.id;
+      setUpdatingDevices((prev) => ({ ...prev, [d.id]: true }));
+      try {
+        const res: ClientUpdateResult = await triggerClientUpdate(
+          d.id,
+          latestReleaseTag || undefined,
+        );
+        const target = res.targetVersion || latestReleaseTag || "latest";
+        if (res.status === "updating") {
+          setUpdateNotice({
+            deviceId: d.id,
+            deviceName,
+            kind: "success",
+            text: t("index.updateTriggered", { device: deviceName, version: target }),
+          });
+          window.setTimeout(() => refreshDevices(), 4000);
+          window.setTimeout(() => refreshDevices(), 10000);
+        } else if (res.status === "up_to_date") {
+          setUpdateNotice({
+            deviceId: d.id,
+            deviceName,
+            kind: "info",
+            text: t("index.updateUpToDate", { device: deviceName }),
+          });
+        } else if (res.status === "legacy_unsupported") {
+          setUpdateNotice({
+            deviceId: d.id,
+            deviceName,
+            kind: "warning",
+            text: t("index.updateLegacy", {
+              device: deviceName,
+              version: d.version || res.currentVersion || "-",
+            }),
+            legacyCmd: buildLegacyUpgradeCmd(d),
+          });
+        } else if (res.status === "unsupported") {
+          setUpdateNotice({
+            deviceId: d.id,
+            deviceName,
+            kind: "info",
+            text: res.downloadUrl
+              ? t("index.updateAndroid", { device: deviceName })
+              : t("index.updateUnsupported", { device: deviceName }),
+            downloadUrl: res.downloadUrl,
+          });
+        } else {
+          setUpdateNotice({
+            deviceId: d.id,
+            deviceName,
+            kind: "error",
+            text: `${deviceName}: ${res.message || t("common.error")}`,
+          });
+        }
+      } catch (err) {
+        setUpdateNotice({
+          deviceId: d.id,
+          deviceName,
+          kind: "error",
+          text: `${deviceName}: ${err instanceof Error ? err.message : t("common.error")}`,
+        });
+      } finally {
+        setUpdatingDevices((prev) => {
+          const next = { ...prev };
+          delete next[d.id];
+          return next;
+        });
+      }
     },
-    {
-      label: t("index.activeSessions"),
-      value: String(totalSessions),
-      cls: "text-timeline-accent",
-      to: "/sessions",
-    },
-    {
-      label: t("index.portForwards"),
-      value: String(totalForwards),
-      cls: "text-warning-text",
-    },
-    { label: t("index.sshPort"), value: SP, cls: "" },
-  ];
+    [buildLegacyUpgradeCmd, latestReleaseTag, refreshDevices, t],
+  );
+
+  const outdatedDevices = useMemo(
+    () => devices.filter((d) => isUpdateAvailable(d.version, latestReleaseTag)),
+    [devices, latestReleaseTag],
+  );
+
+  const handleUpdateAll = useCallback(async () => {
+    const targets = outdatedDevices.filter((d) => d.canSelfUpdate);
+    const list = targets.length > 0 ? targets : outdatedDevices.slice(0, 1);
+    for (const d of list) {
+      await handleUpdateDevice(d);
+    }
+  }, [handleUpdateDevice, outdatedDevices]);
 
   const normalizedDeviceQuery = deviceQuery.trim().toLowerCase();
   const visibleDevices = useMemo(() => {
@@ -541,35 +665,6 @@ export function DashboardPage() {
       </div>
 
 
-      {/* Stats */}
-      <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-        {stats.map((s) => {
-          const content = (
-            <CardContent className="p-3 sm:p-4">
-              <div className="text-xs tracking-wide text-muted-foreground uppercase">
-                {s.label}
-              </div>
-              <div className={cn("mt-1 text-2xl font-bold tabular-nums", s.cls)}>
-                {s.value}
-              </div>
-            </CardContent>
-          );
-          if (s.to) {
-            return (
-              <Card key={s.label} className="transition-colors hover:bg-state-hover/50">
-                <Link
-                  to={s.to}
-                  className="block rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                >
-                  {content}
-                </Link>
-              </Card>
-            );
-          }
-          return <Card key={s.label}>{content}</Card>;
-        })}
-      </div>
-
       {devicesError && (
         <div role="alert" className="flex flex-wrap items-center gap-2 rounded-md border border-destructive/40 bg-destructive/5 p-3 text-sm text-destructive-text">
           <span className="min-w-0 flex-1 break-words">{t("common.error")}: {devicesError}</span>
@@ -592,7 +687,25 @@ export function DashboardPage() {
               {normalizedDeviceQuery ? `${visibleDevices.length}/${devices.length}` : devices.length}
             </span>
           </CardTitle>
-          <div className={cn("flex items-center gap-2", (devices.length > 0 || deviceQuery.length > 0) && "w-full sm:w-auto")}>
+          <div className={cn("flex flex-wrap items-center gap-2", (devices.length > 0 || deviceQuery.length > 0) && "w-full sm:w-auto")}>
+            {outdatedDevices.length > 0 && (
+              <Button
+                variant="outline"
+                size="sm"
+                className="h-8 gap-1.5 border-attention/50 px-2.5 text-xs text-warning-text hover:bg-attention/10"
+                disabled={Object.keys(updatingDevices).length > 0}
+                onClick={handleUpdateAll}
+              >
+                <Icon
+                  name={Object.keys(updatingDevices).length > 0 ? "Spinner" : "ArrowUp"}
+                  className={cn(
+                    "size-3.5",
+                    Object.keys(updatingDevices).length > 0 && "animate-spin motion-reduce:animate-none",
+                  )}
+                />
+                <span>{t("index.updateAll", { n: outdatedDevices.length })}</span>
+              </Button>
+            )}
             {(devices.length > 0 || deviceQuery.length > 0) && (
               <div className="relative min-w-0 flex-1 sm:w-56 sm:flex-none">
                 <Icon name="Search" className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" />
@@ -606,7 +719,7 @@ export function DashboardPage() {
               </div>
             )}
             <div
-              className="inline-flex shrink-0 rounded-md border border-border-seam bg-muted/40 p-0.5"
+              className="inline-flex h-8 shrink-0 items-center rounded-md border border-border-seam bg-muted/40 p-0.5"
               role="group"
               aria-label={t("index.viewTable")}
             >
@@ -616,7 +729,7 @@ export function DashboardPage() {
                 aria-pressed={viewMode === "table"}
                 onClick={() => handleViewMode("table")}
                 className={cn(
-                  "flex size-7 cursor-pointer items-center justify-center rounded-sm transition-colors",
+                  "flex h-full w-7 cursor-pointer items-center justify-center rounded-sm transition-colors",
                   viewMode === "table"
                     ? "bg-background text-foreground shadow-xs"
                     : "text-muted-foreground hover:text-foreground",
@@ -630,7 +743,7 @@ export function DashboardPage() {
                 aria-pressed={viewMode === "grid"}
                 onClick={() => handleViewMode("grid")}
                 className={cn(
-                  "flex size-7 cursor-pointer items-center justify-center rounded-sm transition-colors",
+                  "flex h-full w-7 cursor-pointer items-center justify-center rounded-sm transition-colors",
                   viewMode === "grid"
                     ? "bg-background text-foreground shadow-xs"
                     : "text-muted-foreground hover:text-foreground",
@@ -642,6 +755,7 @@ export function DashboardPage() {
             <Button
               variant="outline"
               size="sm"
+              className="h-8"
               disabled={devicesLoading}
               aria-label={t("files.refresh")}
               onClick={refreshDevices}
@@ -651,6 +765,68 @@ export function DashboardPage() {
             </Button>
           </div>
         </CardHeader>
+
+        {updateNotice && (
+          <div
+            role="status"
+            className={cn(
+              "flex flex-wrap items-center justify-between gap-2 border-b border-border-seam px-4 py-2.5 text-xs",
+              updateNotice.kind === "error"
+                ? "bg-destructive/5 text-destructive-text"
+                : updateNotice.kind === "warning"
+                  ? "bg-attention/10 text-warning-text"
+                  : updateNotice.kind === "success"
+                    ? "bg-success/10 text-success-foreground"
+                    : "bg-muted/40 text-foreground",
+            )}
+          >
+            <span className="min-w-0 flex-1 break-words">{updateNotice.text}</span>
+            <div className="flex shrink-0 flex-wrap items-center gap-1.5">
+              {updateNotice.legacyCmd && (
+                <>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    className="h-7 gap-1 px-2 text-xs"
+                    onClick={() => copy(`upgrade:${updateNotice.deviceId}`, updateNotice.legacyCmd!)}
+                  >
+                    <Icon
+                      name={copiedId === `upgrade:${updateNotice.deviceId}` ? "Check" : "Copy"}
+                      className="size-3.5"
+                    />
+                    {copiedId === `upgrade:${updateNotice.deviceId}`
+                      ? t("common.copied")
+                      : t("index.copyUpgradeCmd")}
+                  </Button>
+                  <Button variant="outline" size="sm" className="h-7 gap-1 px-2 text-xs" asChild>
+                    <Link to={`/terminal?device=${encodeURIComponent(updateNotice.deviceId)}`}>
+                      <Icon name="Terminal" className="size-3.5" />
+                      {t("index.openTerminal")}
+                    </Link>
+                  </Button>
+                </>
+              )}
+              {updateNotice.downloadUrl && (
+                <Button variant="outline" size="sm" className="h-7 gap-1 px-2 text-xs" asChild>
+                  <a href={updateNotice.downloadUrl}>
+                    <Icon name="Download" className="size-3.5" />
+                    {t("index.androidDownloadApk")}
+                  </a>
+                </Button>
+              )}
+              <Button
+                variant="ghost"
+                size="icon"
+                className="size-6"
+                aria-label={t("common.close")}
+                onClick={() => setUpdateNotice(null)}
+              >
+                <Icon name="X" className="size-3.5" />
+              </Button>
+            </div>
+          </div>
+        )}
+
         {viewMode === "grid" ? (
           visibleDevices.length === 0 ? (
             <div className="flex h-32 items-center justify-center text-center">
@@ -680,7 +856,12 @@ export function DashboardPage() {
                 const netRate =
                   d.metrics && (d.metrics.netRxBps !== undefined || d.metrics.netTxBps !== undefined)
                     ? `↓ ${formatRate(d.metrics.netRxBps)} · ↑ ${formatRate(d.metrics.netTxBps)}`
-                    : "-";
+                    : "—";
+                const hasUpdate = isUpdateAvailable(d.version, latestReleaseTag);
+                const isUpdating = Boolean(updatingDevices[d.id]);
+                const isCopied =
+                  copiedId?.startsWith("conn:") &&
+                  copiedId.slice(copiedId.indexOf(":", 5) + 1) === d.id;
                 return (
                   <div
                     key={d.id}
@@ -701,16 +882,16 @@ export function DashboardPage() {
                           <span className="block truncate text-2xs font-normal text-muted-foreground">
                             {[
                               d.displayName && d.displayName !== d.id ? d.id : "",
-                              d.metrics?.osName || d.version || "",
+                              d.version || d.metrics?.osName || "",
                             ]
                               .filter(Boolean)
                               .join(" · ") || ago(d.connectedAt, t)}
                           </span>
                         </span>
                       </Link>
-                      <div className="flex shrink-0 items-center gap-1">
+                      <div className="flex shrink-0 items-center gap-1.5">
                         {d.metrics?.uptimeSec ? (
-                          <span className="font-mono text-[11px] text-muted-foreground">
+                          <span className="font-mono text-[11px] whitespace-nowrap text-muted-foreground">
                             {formatUptime(d.metrics.uptimeSec)}
                           </span>
                         ) : null}
@@ -720,62 +901,158 @@ export function DashboardPage() {
 
                     <div className="space-y-1.5">
                       <div className="flex items-center gap-2 text-xs">
-                        <span className="w-12 shrink-0 text-muted-foreground">{t("index.cpu")}</span>
+                        <span className="w-14 shrink-0 text-muted-foreground">{t("index.cpu")}</span>
                         <MetricMeter value={d.metrics?.cpu} compact className="min-w-0 flex-1" />
                       </div>
                       <div className="flex items-center gap-2 text-xs">
-                        <span className="w-12 shrink-0 text-muted-foreground">{t("index.memory")}</span>
+                        <span className="w-14 shrink-0 text-muted-foreground">{t("index.memory")}</span>
                         <MetricMeter value={d.metrics?.memPct} compact className="min-w-0 flex-1" />
                       </div>
                       <div className="flex items-center gap-2 text-xs">
-                        <span className="w-12 shrink-0 text-muted-foreground">{t("index.disk")}</span>
+                        <span className="w-14 shrink-0 text-muted-foreground">{t("index.disk")}</span>
                         <MetricMeter value={d.metrics?.diskPct} warn={75} crit={90} compact className="min-w-0 flex-1" />
                       </div>
                     </div>
 
-                    <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border-seam/70 pt-2 text-[11px] text-muted-foreground tabular-nums">
+                    <div className="flex items-center justify-between gap-2 border-t border-border-seam/70 pt-2 text-[11px] text-muted-foreground tabular-nums">
                       <span className="truncate font-mono">{netRate}</span>
-                      <div className="flex items-center gap-2">
+                      <div className="flex shrink-0 items-center gap-2">
+                        {hasUpdate && (
+                          <button
+                            type="button"
+                            onClick={() => handleUpdateDevice(d)}
+                            disabled={isUpdating}
+                            className="inline-flex cursor-pointer items-center gap-0.5 rounded bg-attention/15 px-1.5 py-0.5 font-mono text-[10px] font-medium whitespace-nowrap text-warning-text hover:bg-attention/25"
+                          >
+                            <Icon name="ArrowUp" className="size-2.5" />
+                            {latestReleaseTag}
+                          </button>
+                        )}
                         {d.metrics?.tempMax !== undefined && (
-                          <span>{d.metrics.tempMax.toFixed(0)}°C</span>
+                          <span className="whitespace-nowrap">{d.metrics.tempMax.toFixed(0)}°C</span>
                         )}
                         {d.metrics?.batteryPct !== undefined && (
-                          <span>{d.metrics.batteryPct.toFixed(0)}%</span>
+                          <span className="whitespace-nowrap">{d.metrics.batteryPct.toFixed(0)}%</span>
                         )}
                       </div>
                     </div>
 
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      <Button variant="outline" size="sm" className="h-7 px-2 text-xs" asChild>
-                        <Link to={`/monitor?device=${encodeURIComponent(d.id)}`}>
-                          <Icon name="BarChart" className="size-3.5" />
-                          {t("index.navMonitor")}
-                        </Link>
-                      </Button>
-                      <Button variant="outline" size="sm" className="h-7 px-2 text-xs" asChild>
-                        <Link to={`/terminal?device=${encodeURIComponent(d.id)}`}>
-                          <Icon name="Terminal" className="size-3.5" />
-                          {t("index.navTerminal")}
-                        </Link>
-                      </Button>
-                      <Button variant="outline" size="sm" className="h-7 px-2 text-xs" asChild>
-                        <Link to={`/remote-desktop?device=${encodeURIComponent(d.id)}`}>
-                          <Icon name="Monitor" className="size-3.5" />
-                          {t("index.navDesktop")}
-                        </Link>
-                      </Button>
-                      <Button variant="outline" size="sm" className="h-7 px-2 text-xs" asChild>
-                        <Link to={`/files?device=${encodeURIComponent(d.id)}`}>
-                          <Icon name="Folder" className="size-3.5" />
-                          {t("index.navFiles")}
-                        </Link>
-                      </Button>
-                      <Button variant="outline" size="sm" className="h-7 px-2 text-xs" asChild>
-                        <Link to={`/agent?device=${encodeURIComponent(d.id)}`}>
-                          <Icon name="Bot" className="size-3.5" />
-                          {t("index.agent")}
-                        </Link>
-                      </Button>
+                    <div className="grid grid-cols-7 gap-1 border-t border-border-seam/70 pt-2">
+                      <Tooltip>
+                        <TooltipTrigger asChild>
+                          <Button variant="outline" size="icon" className="h-7 w-full" asChild>
+                            <Link to={`/monitor?device=${encodeURIComponent(d.id)}`} aria-label={t("index.navMonitor")}>
+                              <Icon name="BarChart" className="size-3.5" />
+                            </Link>
+                          </Button>
+                        </TooltipTrigger>
+                        <TooltipContent>{t("index.navMonitor")}</TooltipContent>
+                      </Tooltip>
+                      <Tooltip>
+                        <TooltipTrigger asChild>
+                          <Button variant="outline" size="icon" className="h-7 w-full" asChild>
+                            <Link to={`/terminal?device=${encodeURIComponent(d.id)}`} aria-label={t("index.navTerminal")}>
+                              <Icon name="Terminal" className="size-3.5" />
+                            </Link>
+                          </Button>
+                        </TooltipTrigger>
+                        <TooltipContent>{t("index.navTerminal")}</TooltipContent>
+                      </Tooltip>
+                      <Tooltip>
+                        <TooltipTrigger asChild>
+                          <Button variant="outline" size="icon" className="h-7 w-full" asChild>
+                            <Link to={`/remote-desktop?device=${encodeURIComponent(d.id)}`} aria-label={t("index.navDesktop")}>
+                              <Icon name="Monitor" className="size-3.5" />
+                            </Link>
+                          </Button>
+                        </TooltipTrigger>
+                        <TooltipContent>{t("index.navDesktop")}</TooltipContent>
+                      </Tooltip>
+                      <Tooltip>
+                        <TooltipTrigger asChild>
+                          <Button variant="outline" size="icon" className="h-7 w-full" asChild>
+                            <Link to={`/files?device=${encodeURIComponent(d.id)}`} aria-label={t("index.navFiles")}>
+                              <Icon name="Folder" className="size-3.5" />
+                            </Link>
+                          </Button>
+                        </TooltipTrigger>
+                        <TooltipContent>{t("index.navFiles")}</TooltipContent>
+                      </Tooltip>
+                      <Tooltip>
+                        <TooltipTrigger asChild>
+                          <Button variant="outline" size="icon" className="h-7 w-full" asChild>
+                            <Link to={`/agent?device=${encodeURIComponent(d.id)}`} aria-label={t("index.agent")}>
+                              <Icon name="Bot" className="size-3.5" />
+                            </Link>
+                          </Button>
+                        </TooltipTrigger>
+                        <TooltipContent>{t("index.agent")}</TooltipContent>
+                      </Tooltip>
+                      <Tooltip>
+                        <TooltipTrigger asChild>
+                          <Button
+                            variant="outline"
+                            size="icon"
+                            className={cn(
+                              "h-7 w-full",
+                              hasUpdate && "border-attention/50 text-warning-text hover:bg-attention/10",
+                            )}
+                            disabled={isUpdating}
+                            aria-label={hasUpdate ? t("index.updateAvailable", { version: latestReleaseTag }) : t("index.updateClient")}
+                            onClick={() => handleUpdateDevice(d)}
+                          >
+                            <Icon
+                              name={isUpdating ? "Spinner" : "ArrowUp"}
+                              className={cn("size-3.5", isUpdating && "animate-spin motion-reduce:animate-none")}
+                            />
+                          </Button>
+                        </TooltipTrigger>
+                        <TooltipContent>
+                          {isUpdating
+                            ? t("index.updating")
+                            : hasUpdate
+                              ? t("index.updateAvailable", { version: latestReleaseTag })
+                              : t("index.updateClient")}
+                        </TooltipContent>
+                      </Tooltip>
+                      <DropdownMenu>
+                        <Tooltip>
+                          <TooltipTrigger asChild>
+                            <DropdownMenuTrigger asChild>
+                              <Button
+                                variant="outline"
+                                size="icon"
+                                aria-label={t("index.copyConnection")}
+                                className={cn(
+                                  "h-7 w-full",
+                                  isCopied && "border-success text-success-foreground",
+                                )}
+                              >
+                                <Icon name={isCopied ? "Check" : "Copy"} className="size-3.5" />
+                              </Button>
+                            </DropdownMenuTrigger>
+                          </TooltipTrigger>
+                          <TooltipContent>{isCopied ? t("common.copied") : t("index.copyConnection")}</TooltipContent>
+                        </Tooltip>
+                        <DropdownMenuContent align="end">
+                          <DropdownMenuItem onSelect={() => copyDeviceConnection(d, "ssh")}>
+                            <Icon name="Terminal" />
+                            {t("index.copyConnSsh")}
+                          </DropdownMenuItem>
+                          <DropdownMenuItem onSelect={() => copyDeviceConnection(d, "client")}>
+                            <Icon name="Rocket" />
+                            {t("index.copyConnClient")}
+                          </DropdownMenuItem>
+                          <DropdownMenuItem onSelect={() => copyDeviceConnection(d, "desktop")}>
+                            <Icon name="Monitor" />
+                            {t("index.copyConnDesktop")}
+                          </DropdownMenuItem>
+                          <DropdownMenuItem onSelect={() => copyDeviceConnection(d, "full")}>
+                            <Icon name="AlignLeft" />
+                            {t("index.copyConnFull")}
+                          </DropdownMenuItem>
+                        </DropdownMenuContent>
+                      </DropdownMenu>
                     </div>
                   </div>
                 );
@@ -786,49 +1063,46 @@ export function DashboardPage() {
         <Table aria-label={t("index.onlineDevices")} className="block md:table">
           <TableHeader className="hidden md:table-header-group">
             <TableRow>
-              <TableHead>{t("index.status")}</TableHead>
-              <TableHead>
-                <button type="button" className="inline-flex cursor-pointer items-center gap-1 hover:text-foreground" onClick={() => toggleSort("name")}>
+              <TableHead className="min-w-[180px] whitespace-nowrap first:pl-4">
+                <button type="button" className="inline-flex h-full cursor-pointer items-center gap-1 whitespace-nowrap hover:text-foreground" onClick={() => toggleSort("name")}>
                   {t("index.deviceId")}
                   {sortKey === "name" && <Icon name={sortDesc ? "ArrowDown" : "ArrowUp"} className="size-3" />}
                 </button>
               </TableHead>
-              <TableHead className="hidden lg:table-cell">
-                <button type="button" className="inline-flex cursor-pointer items-center gap-1 hover:text-foreground" onClick={() => toggleSort("cpu")}>
+              <TableHead className="hidden w-[116px] whitespace-nowrap md:table-cell">
+                <button type="button" className="inline-flex h-full cursor-pointer items-center gap-1 whitespace-nowrap hover:text-foreground" onClick={() => toggleSort("cpu")}>
                   {t("index.cpu")}
                   {sortKey === "cpu" && <Icon name={sortDesc ? "ArrowDown" : "ArrowUp"} className="size-3" />}
                 </button>
               </TableHead>
-              <TableHead className="hidden lg:table-cell">
-                <button type="button" className="inline-flex cursor-pointer items-center gap-1 hover:text-foreground" onClick={() => toggleSort("memory")}>
+              <TableHead className="hidden w-[116px] whitespace-nowrap md:table-cell">
+                <button type="button" className="inline-flex h-full cursor-pointer items-center gap-1 whitespace-nowrap hover:text-foreground" onClick={() => toggleSort("memory")}>
                   {t("index.memory")}
                   {sortKey === "memory" && <Icon name={sortDesc ? "ArrowDown" : "ArrowUp"} className="size-3" />}
                 </button>
               </TableHead>
-              <TableHead className="hidden xl:table-cell">
-                <button type="button" className="inline-flex cursor-pointer items-center gap-1 hover:text-foreground" onClick={() => toggleSort("disk")}>
+              <TableHead className="hidden w-[116px] whitespace-nowrap lg:table-cell">
+                <button type="button" className="inline-flex h-full cursor-pointer items-center gap-1 whitespace-nowrap hover:text-foreground" onClick={() => toggleSort("disk")}>
                   {t("index.disk")}
                   {sortKey === "disk" && <Icon name={sortDesc ? "ArrowDown" : "ArrowUp"} className="size-3" />}
                 </button>
               </TableHead>
-              <TableHead className="hidden 2xl:table-cell">
-                <button type="button" className="inline-flex cursor-pointer items-center gap-1 hover:text-foreground" onClick={() => toggleSort("net")}>
+              <TableHead className="hidden w-[144px] whitespace-nowrap xl:table-cell">
+                <button type="button" className="inline-flex h-full cursor-pointer items-center gap-1 whitespace-nowrap hover:text-foreground" onClick={() => toggleSort("net")}>
                   {t("index.network")}
                   {sortKey === "net" && <Icon name={sortDesc ? "ArrowDown" : "ArrowUp"} className="size-3" />}
                 </button>
               </TableHead>
-              <TableHead className="hidden md:table-cell">{t("index.version")}</TableHead>
-              <TableHead className="hidden md:table-cell">
-                <button type="button" className="inline-flex cursor-pointer items-center gap-1 hover:text-foreground" onClick={() => toggleSort("connected")}>
-                  {t("index.connectedAt")}
+              <TableHead className="hidden w-[156px] whitespace-nowrap xl:table-cell">
+                <button type="button" className="inline-flex h-full cursor-pointer items-center gap-1 whitespace-nowrap hover:text-foreground" onClick={() => toggleSort("connected")}>
+                  {t("index.version")}
                   {sortKey === "connected" && <Icon name={sortDesc ? "ArrowDown" : "ArrowUp"} className="size-3" />}
                 </button>
               </TableHead>
-              <TableHead className="hidden xl:table-cell">{t("index.sessions")}</TableHead>
-              <TableHead className="hidden xl:table-cell">{t("index.forwards")}</TableHead>
-              <TableHead>{t("index.auth")}</TableHead>
-              <TableHead>{t("index.desktop")}</TableHead>
-              <TableHead className="text-right">
+              <TableHead className="hidden w-[140px] whitespace-nowrap lg:table-cell">
+                {t("index.status")}
+              </TableHead>
+              <TableHead className="w-[1%] whitespace-nowrap text-right last:pr-4">
                 {t("files.actions")}
               </TableHead>
             </TableRow>
@@ -836,7 +1110,7 @@ export function DashboardPage() {
           <TableBody className="block md:table-row-group">
             {visibleDevices.length === 0 && (
               <TableRow className="block md:table-row">
-                <TableCell colSpan={13} className="flex h-32 items-center justify-center text-center md:table-cell">
+                <TableCell colSpan={8} className="flex h-32 items-center justify-center text-center md:table-cell">
                   <div className="flex flex-col items-center gap-2 text-muted-foreground" role="status">
                     {devicesLoading && devices.length === 0 ? (
                       <>
@@ -860,150 +1134,202 @@ export function DashboardPage() {
               </TableRow>
             )}
             {visibleDevices.map((d) => {
+              const hasUpdate = isUpdateAvailable(d.version, latestReleaseTag);
+              const isUpdating = Boolean(updatingDevices[d.id]);
+              const isCopied =
+                copiedId?.startsWith("conn:") &&
+                copiedId.slice(copiedId.indexOf(":", 5) + 1) === d.id;
+              const sessionCount = Number(d.sessions ?? 0);
+              const forwardCount = Number(d.forwards ?? 0);
               return (
-                <TableRow key={d.id} className="grid grid-cols-2 p-2 md:table-row md:p-0">
-                  <TableCell className="col-start-2 row-start-1 block text-right md:table-cell md:text-left" aria-label={t("index.status")}>
-                    <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
-                      <span className="size-2 rounded-full bg-success shadow-[0_0_6px_var(--success)]" />
-                      {t("common.online")}
-                    </span>
-                  </TableCell>
-                  <TableCell className="col-start-1 row-start-1 block min-w-0 font-semibold md:table-cell" aria-label={t("index.deviceId")}>
+                <TableRow key={d.id} className="grid grid-cols-2 gap-y-2 p-3 md:table-row md:p-0">
+                  <TableCell className="col-span-2 block min-w-0 font-semibold md:table-cell md:py-2.5 md:first:pl-4" aria-label={t("index.deviceId")}>
                     <Link
                       to={`/monitor?device=${encodeURIComponent(d.id)}`}
-                      className="inline-flex max-w-full items-center gap-1.5 hover:underline md:max-w-48"
+                      className="inline-flex max-w-full items-center gap-2 hover:underline md:max-w-52"
                       title={d.displayName && d.displayName !== d.id ? `${d.displayName} (${d.id})` : d.id}
                     >
+                      <span className="size-2 shrink-0 rounded-full bg-success shadow-[0_0_6px_var(--success)]" />
                       <OsIcon os={d.os} className="size-4 shrink-0 text-muted-foreground" />
                       <span className="min-w-0">
-                        <span className="block truncate">{d.displayName || d.id}</span>
-                        {d.displayName && d.displayName !== d.id && <span className="block truncate text-xs font-normal text-muted-foreground">{d.id}</span>}
+                        <span className="block truncate text-foreground">{d.displayName || d.id}</span>
+                        {d.displayName && d.displayName !== d.id && (
+                          <span className="block truncate font-mono text-[11px] font-normal text-muted-foreground">{d.id}</span>
+                        )}
                       </span>
                     </Link>
                   </TableCell>
-                  <TableCell className="hidden lg:table-cell">
+                  <TableCell className="hidden whitespace-nowrap md:table-cell">
                     <MetricMeter value={d.metrics?.cpu} compact />
                   </TableCell>
-                  <TableCell className="hidden lg:table-cell">
+                  <TableCell className="hidden whitespace-nowrap md:table-cell">
                     <MetricMeter value={d.metrics?.memPct} compact />
                   </TableCell>
-                  <TableCell className="hidden xl:table-cell">
+                  <TableCell className="hidden whitespace-nowrap lg:table-cell">
                     <MetricMeter value={d.metrics?.diskPct} warn={75} crit={90} compact />
                   </TableCell>
-                  <TableCell className="hidden font-mono text-xs tabular-nums text-muted-foreground 2xl:table-cell">
+                  <TableCell className="hidden font-mono text-xs whitespace-nowrap tabular-nums text-muted-foreground xl:table-cell">
                     {d.metrics && (d.metrics.netRxBps !== undefined || d.metrics.netTxBps !== undefined)
                       ? `↓${formatRate(d.metrics.netRxBps)} ↑${formatRate(d.metrics.netTxBps)}`
-                      : "-"}
+                      : "—"}
                   </TableCell>
-                  <TableCell className="hidden text-muted-foreground md:table-cell">
-                    {d.version || "-"}
-                  </TableCell>
-                  <TableCell className="hidden text-muted-foreground md:table-cell">
-                    {ago(d.connectedAt, t)}
-                  </TableCell>
-                  <TableCell className="hidden tabular-nums xl:table-cell">{Number(d.sessions ?? 0)}</TableCell>
-                  <TableCell className="hidden tabular-nums xl:table-cell">{Number(d.forwards ?? 0)}</TableCell>
-                  <TableCell className="block md:table-cell" aria-label={t("index.auth")}>
-                    <Badge
-                      variant="outline"
-                      className={cn(
-                        "border-transparent",
-                        d.hasPassword
-                          ? "bg-success/15 text-success-foreground"
-                          : "bg-attention/15 text-warning-text",
+                  <TableCell className="hidden whitespace-nowrap xl:table-cell">
+                    <div className="flex items-center gap-1.5">
+                      <span className="font-mono text-xs text-foreground">{d.version || "—"}</span>
+                      {hasUpdate && (
+                        <Tooltip>
+                          <TooltipTrigger asChild>
+                            <button
+                              type="button"
+                              disabled={isUpdating}
+                              onClick={() => handleUpdateDevice(d)}
+                              className="inline-flex cursor-pointer items-center gap-0.5 rounded bg-attention/15 px-1.5 py-0.5 font-mono text-[10px] font-medium whitespace-nowrap text-warning-text hover:bg-attention/25"
+                            >
+                              <Icon name="ArrowUp" className="size-2.5" />
+                              {latestReleaseTag}
+                            </button>
+                          </TooltipTrigger>
+                          <TooltipContent>{t("index.updateAvailable", { version: latestReleaseTag })}</TooltipContent>
+                        </Tooltip>
                       )}
-                    >
-                      {d.hasPassword
-                        ? t("common.password")
-                        : t("common.open")}
-                    </Badge>
+                    </div>
+                    <div className="text-[11px] text-muted-foreground">
+                      {d.metrics?.uptimeSec ? formatUptime(d.metrics.uptimeSec) : ago(d.connectedAt, t)}
+                    </div>
                   </TableCell>
-                  <TableCell className="block text-right md:table-cell md:text-left" aria-label={t("index.desktop")}>
-                    <DesktopBadge d={d} t={t} />
+                  <TableCell className="col-span-2 block whitespace-nowrap lg:table-cell">
+                    <div className="inline-flex items-center gap-1.5 whitespace-nowrap">
+                      <Badge
+                        variant="outline"
+                        className={cn(
+                          "border-transparent whitespace-nowrap",
+                          d.hasPassword
+                            ? "bg-success/15 text-success-foreground"
+                            : "bg-attention/15 text-warning-text",
+                        )}
+                      >
+                        {d.hasPassword ? t("common.password") : t("common.open")}
+                      </Badge>
+                      <DesktopBadge d={d} t={t} />
+                      {(sessionCount > 0 || forwardCount > 0) && (
+                        <Badge variant="outline" className="font-mono text-[11px] font-normal whitespace-nowrap tabular-nums text-muted-foreground">
+                          {sessionCount}/{forwardCount}
+                        </Badge>
+                      )}
+                    </div>
                   </TableCell>
-                  <TableCell className="col-span-2 block md:table-cell">
-                    <div className="flex flex-wrap items-center gap-1.5 md:min-w-60 md:justify-end">
-                      <Button variant="outline" size="sm" asChild>
-                        <Link to={`/monitor?device=${encodeURIComponent(d.id)}`}>
-                          <Icon name="BarChart" />
-                          {t("index.navMonitor")}
-                        </Link>
-                      </Button>
-                      <Button variant="outline" size="sm" asChild>
-                        <Link
-                          to={`/terminal?device=${encodeURIComponent(d.id)}`}
-                        >
-                          <Icon name="Terminal" />
-                          {t("index.navTerminal")}
-                        </Link>
-                      </Button>
-                      <Button variant="outline" size="sm" asChild>
-                        <Link
-                          to={`/remote-desktop?device=${encodeURIComponent(d.id)}`}
-                        >
-                          <Icon name="Monitor" />
-                          {t("index.navDesktop")}
-                        </Link>
-                      </Button>
-                      <Button variant="outline" size="sm" asChild>
-                        <Link to={`/files?device=${encodeURIComponent(d.id)}`}>
-                          <Icon name="Folder" />
-                          {t("index.navFiles")}
-                        </Link>
-                      </Button>
-                      <Button variant="outline" size="sm" asChild>
-                        <Link to={`/agent?device=${encodeURIComponent(d.id)}`}>
-                          <Icon name="Bot" />
-                          {t("index.agent")}
-                        </Link>
-                      </Button>
-                      <DropdownMenu>
-                        <DropdownMenuTrigger asChild>
+                  <TableCell className="col-span-2 block whitespace-nowrap md:table-cell md:last:pr-4">
+                    <div className="inline-flex w-full items-center justify-start gap-1 md:w-auto md:justify-end">
+                      <Tooltip>
+                        <TooltipTrigger asChild>
+                          <Button variant="outline" size="icon" className="size-7" asChild>
+                            <Link to={`/monitor?device=${encodeURIComponent(d.id)}`} aria-label={t("index.navMonitor")}>
+                              <Icon name="BarChart" className="size-3.5" />
+                            </Link>
+                          </Button>
+                        </TooltipTrigger>
+                        <TooltipContent>{t("index.navMonitor")}</TooltipContent>
+                      </Tooltip>
+                      <Tooltip>
+                        <TooltipTrigger asChild>
+                          <Button variant="outline" size="icon" className="size-7" asChild>
+                            <Link to={`/terminal?device=${encodeURIComponent(d.id)}`} aria-label={t("index.navTerminal")}>
+                              <Icon name="Terminal" className="size-3.5" />
+                            </Link>
+                          </Button>
+                        </TooltipTrigger>
+                        <TooltipContent>{t("index.navTerminal")}</TooltipContent>
+                      </Tooltip>
+                      <Tooltip>
+                        <TooltipTrigger asChild>
+                          <Button variant="outline" size="icon" className="size-7" asChild>
+                            <Link to={`/remote-desktop?device=${encodeURIComponent(d.id)}`} aria-label={t("index.navDesktop")}>
+                              <Icon name="Monitor" className="size-3.5" />
+                            </Link>
+                          </Button>
+                        </TooltipTrigger>
+                        <TooltipContent>{t("index.navDesktop")}</TooltipContent>
+                      </Tooltip>
+                      <Tooltip>
+                        <TooltipTrigger asChild>
+                          <Button variant="outline" size="icon" className="size-7" asChild>
+                            <Link to={`/files?device=${encodeURIComponent(d.id)}`} aria-label={t("index.navFiles")}>
+                              <Icon name="Folder" className="size-3.5" />
+                            </Link>
+                          </Button>
+                        </TooltipTrigger>
+                        <TooltipContent>{t("index.navFiles")}</TooltipContent>
+                      </Tooltip>
+                      <Tooltip>
+                        <TooltipTrigger asChild>
+                          <Button variant="outline" size="icon" className="size-7" asChild>
+                            <Link to={`/agent?device=${encodeURIComponent(d.id)}`} aria-label={t("index.agent")}>
+                              <Icon name="Bot" className="size-3.5" />
+                            </Link>
+                          </Button>
+                        </TooltipTrigger>
+                        <TooltipContent>{t("index.agent")}</TooltipContent>
+                      </Tooltip>
+                      <Tooltip>
+                        <TooltipTrigger asChild>
                           <Button
                             variant="outline"
-                            size="sm"
+                            size="icon"
                             className={cn(
-                              copiedId?.startsWith("conn:") &&
-                                copiedId.slice(copiedId.indexOf(":", 5) + 1) === d.id &&
-                                "border-success text-success-foreground",
+                              "size-7",
+                              hasUpdate && "border-attention/50 text-warning-text hover:bg-attention/10",
                             )}
+                            disabled={isUpdating}
+                            aria-label={hasUpdate ? t("index.updateAvailable", { version: latestReleaseTag }) : t("index.updateClient")}
+                            onClick={() => handleUpdateDevice(d)}
                           >
-                            {copiedId?.startsWith("conn:") &&
-                            copiedId.slice(copiedId.indexOf(":", 5) + 1) === d.id ? (
-                              <>
-                                <Icon name="Check" />
-                                {t("common.copied")}
-                              </>
-                            ) : (
-                              <>
-                                {t("index.copyConnection")}
-                                <Icon name="ChevronDown" />
-                              </>
-                            )}
+                            <Icon
+                              name={isUpdating ? "Spinner" : "ArrowUp"}
+                              className={cn("size-3.5", isUpdating && "animate-spin motion-reduce:animate-none")}
+                            />
                           </Button>
-                        </DropdownMenuTrigger>
+                        </TooltipTrigger>
+                        <TooltipContent>
+                          {isUpdating
+                            ? t("index.updating")
+                            : hasUpdate
+                              ? t("index.updateAvailable", { version: latestReleaseTag })
+                              : t("index.updateClient")}
+                        </TooltipContent>
+                      </Tooltip>
+                      <DropdownMenu>
+                        <Tooltip>
+                          <TooltipTrigger asChild>
+                            <DropdownMenuTrigger asChild>
+                              <Button
+                                variant="outline"
+                                size="icon"
+                                aria-label={t("index.copyConnection")}
+                                className={cn(
+                                  "size-7",
+                                  isCopied && "border-success text-success-foreground",
+                                )}
+                              >
+                                <Icon name={isCopied ? "Check" : "Copy"} className="size-3.5" />
+                              </Button>
+                            </DropdownMenuTrigger>
+                          </TooltipTrigger>
+                          <TooltipContent>{isCopied ? t("common.copied") : t("index.copyConnection")}</TooltipContent>
+                        </Tooltip>
                         <DropdownMenuContent align="end">
-                          <DropdownMenuItem
-                            onSelect={() => copyDeviceConnection(d, "ssh")}
-                          >
+                          <DropdownMenuItem onSelect={() => copyDeviceConnection(d, "ssh")}>
                             <Icon name="Terminal" />
                             {t("index.copyConnSsh")}
                           </DropdownMenuItem>
-                          <DropdownMenuItem
-                            onSelect={() => copyDeviceConnection(d, "client")}
-                          >
+                          <DropdownMenuItem onSelect={() => copyDeviceConnection(d, "client")}>
                             <Icon name="Rocket" />
                             {t("index.copyConnClient")}
                           </DropdownMenuItem>
-                          <DropdownMenuItem
-                            onSelect={() => copyDeviceConnection(d, "desktop")}
-                          >
+                          <DropdownMenuItem onSelect={() => copyDeviceConnection(d, "desktop")}>
                             <Icon name="Monitor" />
                             {t("index.copyConnDesktop")}
                           </DropdownMenuItem>
-                          <DropdownMenuItem
-                            onSelect={() => copyDeviceConnection(d, "full")}
-                          >
+                          <DropdownMenuItem onSelect={() => copyDeviceConnection(d, "full")}>
                             <Icon name="AlignLeft" />
                             {t("index.copyConnFull")}
                           </DropdownMenuItem>

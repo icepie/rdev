@@ -100,17 +100,17 @@ export function DisksTablePanel({
       <Table>
         <TableHeader>
           <TableRow>
-            <TableHead>{t("monitor.mountpoint")}</TableHead>
-            <TableHead className="hidden sm:table-cell">{t("monitor.device")}</TableHead>
-            <TableHead className="hidden md:table-cell">{t("monitor.fsType")}</TableHead>
-            <TableHead>{t("monitor.usage")}</TableHead>
-            <TableHead className="text-right">{t("monitor.capacity")}</TableHead>
+            <TableHead className="whitespace-nowrap first:pl-0">{t("monitor.mountpoint")}</TableHead>
+            <TableHead className="hidden whitespace-nowrap sm:table-cell">{t("monitor.device")}</TableHead>
+            <TableHead className="hidden whitespace-nowrap md:table-cell">{t("monitor.fsType")}</TableHead>
+            <TableHead className="whitespace-nowrap">{t("monitor.usage")}</TableHead>
+            <TableHead className="whitespace-nowrap text-right last:pr-0">{t("monitor.capacity")}</TableHead>
           </TableRow>
         </TableHeader>
         <TableBody>
           {disks.map((d) => (
             <TableRow key={`${d.mountpoint}:${d.device ?? ""}`}>
-              <TableCell className="font-mono text-xs font-medium">{d.mountpoint}</TableCell>
+              <TableCell className="font-mono text-xs font-medium first:pl-0">{d.mountpoint}</TableCell>
               <TableCell className="hidden font-mono text-xs text-muted-foreground sm:table-cell">
                 {d.device || "-"}
               </TableCell>
@@ -120,7 +120,7 @@ export function DisksTablePanel({
               <TableCell>
                 <MetricMeter value={d.pct} warn={75} crit={90} compact />
               </TableCell>
-              <TableCell className="text-right font-mono text-xs tabular-nums text-muted-foreground">
+              <TableCell className="text-right font-mono text-xs whitespace-nowrap tabular-nums text-muted-foreground last:pr-0">
                 {formatBytes(d.used)} / {formatBytes(d.total)}
               </TableCell>
             </TableRow>
@@ -150,27 +150,27 @@ export function NetworkTablePanel({
       <Table>
         <TableHeader>
           <TableRow>
-            <TableHead>{t("monitor.interface")}</TableHead>
-            <TableHead>{t("monitor.addresses")}</TableHead>
-            <TableHead className="text-right">{t("monitor.netRx")}</TableHead>
-            <TableHead className="text-right">{t("monitor.netTx")}</TableHead>
-            <TableHead className="hidden text-right md:table-cell">{t("monitor.totalTraffic")}</TableHead>
+            <TableHead className="whitespace-nowrap first:pl-0">{t("monitor.interface")}</TableHead>
+            <TableHead className="whitespace-nowrap">{t("monitor.addresses")}</TableHead>
+            <TableHead className="whitespace-nowrap text-right">{t("monitor.netRx")}</TableHead>
+            <TableHead className="whitespace-nowrap text-right">{t("monitor.netTx")}</TableHead>
+            <TableHead className="hidden whitespace-nowrap text-right last:pr-0 md:table-cell">{t("monitor.totalTraffic")}</TableHead>
           </TableRow>
         </TableHeader>
         <TableBody>
           {ifaces.map((nic) => (
             <TableRow key={nic.name}>
-              <TableCell className="font-mono text-xs font-medium">{nic.name}</TableCell>
+              <TableCell className="font-mono text-xs font-medium first:pl-0">{nic.name}</TableCell>
               <TableCell className="font-mono text-xs text-muted-foreground">
                 {nic.addrs && nic.addrs.length > 0 ? nic.addrs.join(", ") : "-"}
               </TableCell>
-              <TableCell className="text-right font-mono text-xs tabular-nums">
+              <TableCell className="text-right font-mono text-xs whitespace-nowrap tabular-nums">
                 {formatRate(nic.rxBps)}
               </TableCell>
-              <TableCell className="text-right font-mono text-xs tabular-nums">
+              <TableCell className="text-right font-mono text-xs whitespace-nowrap tabular-nums">
                 {formatRate(nic.txBps)}
               </TableCell>
-              <TableCell className="hidden text-right font-mono text-xs tabular-nums text-muted-foreground md:table-cell">
+              <TableCell className="hidden text-right font-mono text-xs whitespace-nowrap tabular-nums text-muted-foreground last:pr-0 md:table-cell">
                 ↓ {formatBytes(nic.totalRx)} / ↑ {formatBytes(nic.totalTx)}
               </TableCell>
             </TableRow>
@@ -229,17 +229,17 @@ export function ProcessesTablePanel({
           <Table>
             <TableHeader>
               <TableRow>
-                <TableHead className="w-20">PID</TableHead>
-                <TableHead>{t("monitor.processName")}</TableHead>
-                <TableHead className="hidden sm:table-cell">{t("monitor.user")}</TableHead>
-                <TableHead className="text-right">CPU</TableHead>
-                <TableHead className="text-right">{t("monitor.memory")}</TableHead>
+                <TableHead className="w-20 whitespace-nowrap first:pl-0">PID</TableHead>
+                <TableHead className="whitespace-nowrap">{t("monitor.processName")}</TableHead>
+                <TableHead className="hidden whitespace-nowrap sm:table-cell">{t("monitor.user")}</TableHead>
+                <TableHead className="whitespace-nowrap text-right">CPU</TableHead>
+                <TableHead className="whitespace-nowrap text-right last:pr-0">{t("monitor.memory")}</TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
               {processes.map((proc) => (
                 <TableRow key={proc.pid}>
-                  <TableCell className="font-mono text-xs tabular-nums text-muted-foreground">
+                  <TableCell className="font-mono text-xs tabular-nums text-muted-foreground first:pl-0">
                     {proc.pid}
                   </TableCell>
                   <TableCell className="max-w-72">
@@ -250,13 +250,13 @@ export function ProcessesTablePanel({
                       </div>
                     )}
                   </TableCell>
-                  <TableCell className="hidden text-xs text-muted-foreground sm:table-cell">
+                  <TableCell className="hidden text-xs whitespace-nowrap text-muted-foreground sm:table-cell">
                     {proc.user || "-"}
                   </TableCell>
-                  <TableCell className="text-right font-mono text-xs tabular-nums">
+                  <TableCell className="text-right font-mono text-xs whitespace-nowrap tabular-nums">
                     {formatPercent(proc.cpuPct)}
                   </TableCell>
-                  <TableCell className="text-right font-mono text-xs tabular-nums text-muted-foreground">
+                  <TableCell className="text-right font-mono text-xs whitespace-nowrap tabular-nums text-muted-foreground last:pr-0">
                     {formatBytes(proc.memBytes)} ({formatPercent(proc.memPct)})
                   </TableCell>
                 </TableRow>
