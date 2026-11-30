@@ -585,12 +585,15 @@ jobs:
   # ── Code signing (release tags and manual runs) ───────────────
   # Same credentials as nicecode-tools and the Go release: see
   # docs/release-signing.md. The packaged archives are rebuilt in place so the
-  # published bytes carry the signatures.
+  # published bytes carry the signatures. Windows Authenticode signing is
+  # skipped by default unless repository variable ENABLE_WINDOWS_SIGNING=true.
   sign-windows:
     name: Sign ${{ matrix.asset }}
     needs: build
     runs-on: windows-latest
-    if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
+    if: >-
+      ${{ vars.ENABLE_WINDOWS_SIGNING == 'true' &&
+      (startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch') }}
     strategy:
       fail-fast: true
       matrix:
@@ -693,8 +696,11 @@ jobs:
   windows-smoke:
     name: Smoke ${{ matrix.asset }}
     needs: [build, sign-windows]
-    # sign-windows is skipped off release tags; the smoke test still has to run.
-    if: ${{ always() && !cancelled() }}
+    # sign-windows is skipped by default (and off release tags); the smoke test still has to run.
+    if: >-
+      ${{ always() && !cancelled() &&
+      needs.build.result == 'success' &&
+      (needs.sign-windows.result == 'success' || needs.sign-windows.result == 'skipped') }}
     runs-on: windows-latest
     strategy:
       fail-fast: false
@@ -735,7 +741,15 @@ jobs:
     name: Release Rust client
     needs: [test, build, windows-smoke, sign-windows, sign-darwin]
     runs-on: ubuntu-latest
-    if: startsWith(github.ref, 'refs/tags/v')
+    # sign-windows is skipped unless ENABLE_WINDOWS_SIGNING=true; still fail closed if enabled and failing.
+    if: >-
+      ${{ always() && !cancelled() &&
+      startsWith(github.ref, 'refs/tags/v') &&
+      needs.test.result == 'success' &&
+      needs.build.result == 'success' &&
+      needs.windows-smoke.result == 'success' &&
+      needs.sign-darwin.result == 'success' &&
+      (needs.sign-windows.result == 'success' || needs.sign-windows.result == 'skipped') }}
     steps:
       - uses: actions/checkout@v7
 

@@ -173,14 +173,17 @@ jobs:
 
 
   # ── Code signing (release tags and manual runs) ───────────────
-  # Windows and macOS payloads are signed with the same credentials as
-  # nicecode-tools; see docs/release-signing.md. Release publication depends on
-  # both jobs, so an unsigned tag build never ships.
+  # macOS payloads are always signed and notarized on tag releases using the
+  # shared nicecode-tools credentials; see docs/release-signing.md. Windows
+  # Authenticode signing is skipped by default and can be opted back in by
+  # setting the repository variable ENABLE_WINDOWS_SIGNING=true.
   sign-windows:
     name: Sign ${{ matrix.artifact }}
     needs: build-windows
     runs-on: windows-latest
-    if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
+    if: >-
+      ${{ vars.ENABLE_WINDOWS_SIGNING == 'true' &&
+      (startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch') }}
     strategy:
       fail-fast: true
       matrix:
@@ -480,7 +483,18 @@ jobs:
     name: Release
     needs: [test, test-installers, build, build-android, build-windows, browser-smoke, sign-windows, sign-darwin]
     runs-on: ubuntu-latest
-    if: startsWith(github.ref, 'refs/tags/v')
+    # sign-windows is skipped unless ENABLE_WINDOWS_SIGNING=true; still fail closed if enabled and failing.
+    if: >-
+      ${{ always() && !cancelled() &&
+      startsWith(github.ref, 'refs/tags/v') &&
+      needs.test.result == 'success' &&
+      needs.test-installers.result == 'success' &&
+      needs.build.result == 'success' &&
+      needs.build-android.result == 'success' &&
+      needs.build-windows.result == 'success' &&
+      needs.browser-smoke.result == 'success' &&
+      needs.sign-darwin.result == 'success' &&
+      (needs.sign-windows.result == 'success' || needs.sign-windows.result == 'skipped') }}
     steps:
       - uses: actions/checkout@v7
 
