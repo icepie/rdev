@@ -551,12 +551,21 @@ func (h *batchWSHandler) isDeviceAuthorized(socket *batchSocket, client *ClientC
 
 // HandleFileUpload handles HTTP file upload, returns base64-encoded content
 func (s *Server) HandleFileUpload(w http.ResponseWriter, r *http.Request) {
-	if !s.requireAuth(w, r) {
+	if !s.requireAuth(w, r) || !requireOrigin(w, r) {
 		return
 	}
 	if r.Method != http.MethodPost {
 		http.Error(w, "POST only", http.StatusMethodNotAllowed)
 		return
+	}
+	if s.uploadSlots != nil {
+		select {
+		case s.uploadSlots <- struct{}{}:
+			defer func() { <-s.uploadSlots }()
+		default:
+			http.Error(w, "too many concurrent uploads", http.StatusServiceUnavailable)
+			return
+		}
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, 100*1024*1024)
 	data, err := io.ReadAll(r.Body)

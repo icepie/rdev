@@ -245,15 +245,20 @@ func (v *vncConn) authenticate(username, password string) (*ClientConn, string, 
 			return nil, "", false
 		}
 		if client.Password != "" {
-			// Brute-force throttle: reject during cooldown without comparing.
-			if v.srv.authLimiter.wait(client.ID) > 0 {
+			// Brute-force throttle keyed per (source IP, deviceID): reject during cooldown without comparing.
+			var remoteAddr net.Addr
+			if v.conn != nil {
+				remoteAddr = v.conn.RemoteAddr()
+			}
+			limitKey := deviceAuthLimitKey(remoteAddrIP(remoteAddr), client.ID)
+			if v.srv.authLimiter.wait(limitKey) > 0 {
 				return nil, "", false
 			}
 			if constantTimeEqual(passwordFingerprint(password), passwordFingerprint(client.Password)) {
-				v.srv.authLimiter.success(client.ID)
+				v.srv.authLimiter.success(limitKey)
 				return client, client.ID, true
 			}
-			v.srv.authLimiter.fail(client.ID)
+			v.srv.authLimiter.fail(limitKey)
 			return nil, "", false
 		}
 		return client, client.ID, password == "" || constantTimeEqual(password, client.ID)

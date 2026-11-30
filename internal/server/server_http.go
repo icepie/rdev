@@ -95,9 +95,19 @@ func (s *Server) HandleAPI(w http.ResponseWriter, r *http.Request) {
 	json.NewEncoder(w).Encode(clients)
 }
 
-// HandleConfigAPI returns server configuration for the web UI
+// HandleConfigAPI returns server configuration for the web UI.
+// When AdminToken is configured, unauthenticated requests only receive the
+// auth state needed to render the login screen (no internal IP/port/provider
+// fingerprinting).
 func (s *Server) HandleConfigAPI(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
+	if s.AdminToken != "" && !s.authOK(r) {
+		json.NewEncoder(w).Encode(map[string]string{
+			"authRequired":       "true",
+			"deviceAuthBypassed": "false",
+		})
+		return
+	}
 	json.NewEncoder(w).Encode(map[string]string{
 		"sshPort":            s.SSHPort,
 		"httpHost":           s.HTTPHost,

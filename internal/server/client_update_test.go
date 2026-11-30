@@ -67,7 +67,7 @@ func TestHandleClientUpdateAndroidLegacyAndModern(t *testing.T) {
 		onText: func(msg *protocol.Message) {
 			if msg.Type == protocol.MsgClientUpdate {
 				receivedUpdate = msg
-				go srv.handleClientUpdateResult(&protocol.Message{
+				go srv.handleClientUpdateResult(modernClient, &protocol.Message{
 					Type:      protocol.MsgClientUpdateResult,
 					RequestID: msg.RequestID,
 					ClientUpdateResult: &protocol.ClientUpdateResult{

@@ -542,6 +542,9 @@ func (s *Server) HandleGPUDesktopProxy(w http.ResponseWriter, r *http.Request) {
 	if !s.requireAuth(w, r) {
 		return
 	}
+	if strings.EqualFold(r.Header.Get("Upgrade"), "websocket") && !requireOrigin(w, r) {
+		return
+	}
 	deviceID, ok := gpuDesktopDeviceFromPath(r.URL.Path)
 	if !ok {
 		http.Error(w, "device is required", http.StatusBadRequest)
@@ -552,9 +555,18 @@ func (s *Server) HandleGPUDesktopProxy(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "device is not connected", http.StatusNotFound)
 		return
 	}
-	if client.Password != "" && !s.deviceAuthBypassed(r) && passwordFingerprint(r.URL.Query().Get("password")) != passwordFingerprint(client.Password) {
-		http.Error(w, "wrong device password", http.StatusUnauthorized)
-		return
+	if client.Password != "" && !s.deviceAuthBypassed(r) {
+		limitKey := deviceAuthLimitKey(requestClientIP(r), deviceID)
+		if s.authLimiter.wait(limitKey) > 0 {
+			http.Error(w, "too many authentication attempts", http.StatusTooManyRequests)
+			return
+		}
+		if !constantTimeEqual(passwordFingerprint(r.URL.Query().Get("password")), passwordFingerprint(client.Password)) {
+			s.authLimiter.fail(limitKey)
+			http.Error(w, "wrong device password", http.StatusUnauthorized)
+			return
+		}
+		s.authLimiter.success(limitKey)
 	}
 	if gpuDesktopIsServerFrontendPath(r.URL.Path, deviceID) {
 		serveGPUDesktopFrontend(w, r, deviceID)

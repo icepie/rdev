@@ -151,9 +151,9 @@ type Server struct {
 	mediaGrants             map[string]mediaGrant
 	mediaSlots              chan struct{}
 	telemetryInspectMu      sync.Mutex
-	telemetryInspectWaiters map[string]chan *protocol.HostInspectResult
+	telemetryInspectWaiters map[string]telemetryInspectWaiter
 	clientUpdateMu          sync.Mutex
-	clientUpdateWaiters     map[string]chan *protocol.ClientUpdateResult
+	clientUpdateWaiters     map[string]clientUpdateWaiter
 	fileMu                  sync.RWMutex
 	agentFileReqs           map[string]chan *protocol.Message
 	agentFileTasks          map[string]*agentFileTask
@@ -172,7 +172,11 @@ type Server struct {
 	releaseLatestAt         time.Time
 	releaseLatestAssets     map[string]releaseAssetTag
 	upgrader                *gws.Upgrader
-	authLimiter             *authRateLimiter // per-device password brute-force throttle
+	authLimiter             *authRateLimiter   // per-(IP, device) password brute-force throttle
+	adminLimiter            *authRateLimiter   // per-IP admin token brute-force throttle
+	enrollLimiter           *enrollRateLimiter // per-IP new device identity creation throttle
+	pendingStreamSlots      chan struct{}      // bounds concurrent unregistered TCP/KCP handshakes
+	uploadSlots             chan struct{}      // bounds concurrent 100MB /api/upload bodies
 	agentStoreOnce          sync.Once
 	agentStoreMu            sync.RWMutex
 	agentStoreInst          *agentSessionStore
@@ -243,9 +247,13 @@ func NewServer() *Server {
 		proxyTunnels:      make(map[string]*proxyTunnelPending),
 		MaxSessions:       256,
 		WebRTCICEServers:  []protocol.IceServer{{URLs: []string{"stun:stun.l.google.com:19302"}}},
-		MaxForwards:       1024,
-		BatchConcurrency:  runtime.GOMAXPROCS(0) * 8,
-		authLimiter:       newAuthRateLimiter(),
+		MaxForwards:        1024,
+		BatchConcurrency:   runtime.GOMAXPROCS(0) * 8,
+		authLimiter:        newAuthRateLimiter(),
+		adminLimiter:       newAuthRateLimiter(),
+		enrollLimiter:      newEnrollRateLimiter(),
+		pendingStreamSlots: make(chan struct{}, 128),
+		uploadSlots:        make(chan struct{}, 8),
 	}
 	s.upgrader = gws.NewUpgrader(&wsHandler{srv: s}, &gws.ServerOption{
 		ReadMaxPayloadSize: 16 * 1024 * 1024,
@@ -282,7 +290,9 @@ func (h *wsHandler) handleRegister(socket *gws.Conn, msg *protocol.Message) {
 		return
 	}
 	identity := strings.TrimSpace(msg.DeviceIdentity)
-	assignedID, proof, _, authErr := h.srv.authenticateRegistration(identity, clientID, msg.ReconnectProof)
+	remoteIP, _ := socket.Session().Load("remoteIP")
+	remoteIPStr, _ := remoteIP.(string)
+	assignedID, proof, _, authErr := h.srv.authenticateRegistrationFrom(remoteIPStr, identity, clientID, msg.ReconnectProof)
 	if authErr != nil {
 		log.Printf("rejected registration identity=%q: %v", identity, authErr)
 		socket.WriteClose(1008, []byte("identity authentication failed"))
@@ -471,6 +481,17 @@ func (s *Server) clientPingLoop(client *ClientConn) {
 	}
 }
 
+func (s *Server) desktopRouteOwnedBy(sessionID, clientID string) bool {
+	if sessionID == "" || clientID == "" {
+		return false
+	}
+	s.desktopMu.RLock()
+	route := s.desktops[sessionID]
+	owned := route != nil && route.clientID == clientID
+	s.desktopMu.RUnlock()
+	return owned
+}
+
 func (s *Server) handleClientBinary(client *ClientConn, raw []byte) {
 	typ, id, payload, err := protocol.DecodeBinFrame(raw)
 	if err != nil {
@@ -485,15 +506,15 @@ func (s *Server) handleClientBinary(client *ClientConn, raw []byte) {
 	data := append([]byte(nil), payload...)
 	switch typ {
 	case protocol.BinData:
-		if sess := s.getSession(id); sess != nil && len(data) > 0 {
+		if sess := s.getSession(id); sess != nil && sess.ClientID == client.ID && len(data) > 0 {
 			s.pushSessionOutput(sess, client, data, false)
 		}
 	case protocol.BinStderr:
-		if sess := s.getSession(id); sess != nil && len(data) > 0 {
+		if sess := s.getSession(id); sess != nil && sess.ClientID == client.ID && len(data) > 0 {
 			s.pushSessionOutput(sess, client, data, true)
 		}
 	case protocol.BinTCPData:
-		if fwd := s.getForward(id); fwd != nil && len(data) > 0 {
+		if fwd := s.getForward(id); fwd != nil && fwd.ClientID == client.ID && len(data) > 0 {
 			if !sendBytes(fwd.WriteCh, data, "tcp forward") {
 				if fwd.CloseSSH != nil {
 					fwd.CloseSSH()
@@ -502,7 +523,9 @@ func (s *Server) handleClientBinary(client *ClientConn, raw []byte) {
 			}
 		}
 	case protocol.BinDesktopFrame:
-		s.handleDesktopFrame(id, data)
+		if s.desktopRouteOwnedBy(id, client.ID) {
+			s.handleDesktopFrame(id, data)
+		}
 	}
 }
 
@@ -558,6 +581,7 @@ func (s *Server) HandleWS(w http.ResponseWriter, r *http.Request) {
 		log.Printf("ws upgrade error: %v", err)
 		return
 	}
+	socket.Session().Store("remoteIP", requestClientIP(r))
 	socket.ReadLoop()
 }
 
@@ -565,13 +589,13 @@ func (s *Server) handleClientMessage(client *ClientConn, msg *protocol.Message) 
 	switch msg.Type {
 	case protocol.MsgExitCode:
 		sess := s.getSession(msg.SessionID)
-		if sess != nil && (sess.terminal == nil || sess.terminal.client == client) {
+		if sess != nil && sess.ClientID == client.ID && (sess.terminal == nil || sess.terminal.client == client) {
 			sess.SetExitCode(msg.ExitCode)
 		}
 
 	case protocol.MsgClose:
 		sess := s.getSession(msg.SessionID)
-		if sess != nil && (sess.terminal == nil || sess.terminal.client == client) {
+		if sess != nil && sess.ClientID == client.ID && (sess.terminal == nil || sess.terminal.client == client) {
 			sess.SignalClose()
 		}
 
@@ -579,29 +603,29 @@ func (s *Server) handleClientMessage(client *ClientConn, msg *protocol.Message) 
 	case protocol.MsgTCPOpen:
 		// Connection succeeded on client device
 		fwd := s.getForward(msg.ForwardID)
-		if fwd != nil {
+		if fwd != nil && fwd.ClientID == client.ID {
 			fwd.SignalOpen()
 		}
 
 	case protocol.MsgTCPFail:
 		fwd := s.getForward(msg.ForwardID)
-		if fwd != nil {
+		if fwd != nil && fwd.ClientID == client.ID {
 			fwd.SignalFail(msg.Error)
 			if fwd.CloseSSH != nil {
 				fwd.CloseSSH()
 			}
+			s.removeForward(msg.ForwardID)
 		}
-		s.removeForward(msg.ForwardID)
 
 	case protocol.MsgTCPClose:
 		fwd := s.getForward(msg.ForwardID)
-		if fwd != nil {
+		if fwd != nil && fwd.ClientID == client.ID {
 			fwd.SignalClose()
 		}
 
 	case protocol.MsgTCPListenOK:
 		fwd := s.getReverseForward(msg.ListenID)
-		if fwd != nil {
+		if fwd != nil && fwd.ClientID == client.ID {
 			if msg.Error != "" {
 				fwd.SignalFail(msg.Error)
 			} else {
@@ -611,7 +635,7 @@ func (s *Server) handleClientMessage(client *ClientConn, msg *protocol.Message) 
 
 	case protocol.MsgTCPAccept:
 		fwd := s.getReverseForward(msg.ListenID)
-		if fwd != nil {
+		if fwd != nil && fwd.ClientID == client.ID {
 			go s.openReverseForwardChannel(fwd, client, msg)
 		}
 
@@ -627,7 +651,9 @@ func (s *Server) handleClientMessage(client *ClientConn, msg *protocol.Message) 
 	case protocol.MsgFileRTCSignal:
 		s.handleFileRTCSignal(client, msg)
 	case protocol.MsgDesktopReady, protocol.MsgDesktopClose, protocol.MsgDesktopClipboard, protocol.MsgDesktopCuaResult:
-		s.handleDesktopMessage(msg)
+		if s.desktopRouteOwnedBy(msg.SessionID, client.ID) {
+			s.handleDesktopMessage(msg)
+		}
 	case protocol.MsgDesktopRTCSignal:
 		s.handleDesktopRTCSignal(client, msg)
 	case protocol.MsgTerminalRTCSignal:
@@ -637,9 +663,9 @@ func (s *Server) handleClientMessage(client *ClientConn, msg *protocol.Message) 
 	case protocol.MsgHostMetrics:
 		s.handleHostMetrics(client, msg)
 	case protocol.MsgHostInspectResult:
-		s.handleHostInspectResult(msg)
+		s.handleHostInspectResult(client, msg)
 	case protocol.MsgClientUpdateResult:
-		s.handleClientUpdateResult(msg)
+		s.handleClientUpdateResult(client, msg)
 	}
 }
 
@@ -843,25 +869,54 @@ func (s *Server) handleFileResult(msg *protocol.Message) {
 	}
 }
 
-func (s *Server) authOK(r *http.Request) bool {
-	if s.AdminToken == "" {
-		return true
-	}
+func extractAuthToken(r *http.Request) string {
 	token := r.Header.Get("X-RDev-Token")
 	if token == "" {
 		token = r.URL.Query().Get("token")
 	}
 	if token == "" {
 		auth := r.Header.Get("Authorization")
-		token = strings.TrimPrefix(auth, "Bearer ")
+		if strings.HasPrefix(auth, "Bearer ") {
+			token = strings.TrimPrefix(auth, "Bearer ")
+		}
+	}
+	return token
+}
+
+func (s *Server) authOK(r *http.Request) bool {
+	if s.AdminToken == "" {
+		return true
+	}
+	token := extractAuthToken(r)
+	if token == "" {
+		return false
 	}
 	// Constant-time compare: do not leak token prefix via timing.
 	return constantTimeEqual(token, s.AdminToken)
 }
 
 func (s *Server) requireAuth(w http.ResponseWriter, r *http.Request) bool {
-	if s.authOK(r) {
+	if s.AdminToken == "" {
 		return true
+	}
+	token := extractAuthToken(r)
+	ip := requestClientIP(r)
+	if token != "" && s.adminLimiter != nil {
+		if wait := s.adminLimiter.wait(ip); wait > 0 {
+			secs := int(wait.Seconds()) + 1
+			w.Header().Set("Retry-After", strconv.Itoa(secs))
+			http.Error(w, "too many authentication attempts", http.StatusTooManyRequests)
+			return false
+		}
+	}
+	if token != "" && constantTimeEqual(token, s.AdminToken) {
+		if s.adminLimiter != nil {
+			s.adminLimiter.success(ip)
+		}
+		return true
+	}
+	if token != "" && s.adminLimiter != nil {
+		s.adminLimiter.fail(ip)
 	}
 	http.Error(w, "unauthorized", http.StatusUnauthorized)
 	return false

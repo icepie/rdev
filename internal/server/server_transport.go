@@ -351,11 +351,33 @@ func (s *Server) ServeKCP(addr string) (*kcp.Listener, error) {
 	return ln, nil
 }
 
+const maxRegisterFramePayload = 64 * 1024
+
 func (s *Server) handleStreamDeviceConn(conn net.Conn, label string) {
+	// Bound concurrent unregistered handshakes so raw TCP/KCP floods cannot
+	// exhaust goroutines or frame buffers before authentication.
+	holdingPendingSlot := false
+	if s.pendingStreamSlots != nil {
+		select {
+		case s.pendingStreamSlots <- struct{}{}:
+			holdingPendingSlot = true
+		default:
+			_ = conn.Close()
+			return
+		}
+	}
+	releasePendingSlot := func() {
+		if holdingPendingSlot {
+			holdingPendingSlot = false
+			<-s.pendingStreamSlots
+		}
+	}
+
 	transport := &streamDeviceTransport{conn: conn}
 	var clientID string
 	var registered bool
 	defer func() {
+		releasePendingSlot()
 		if registered {
 			if client, ok := s.unregisterClientTransport(clientID, transport); ok {
 				closeClientResources(s, client)
@@ -367,7 +389,15 @@ func (s *Server) handleStreamDeviceConn(conn net.Conn, label string) {
 
 	_ = conn.SetReadDeadline(time.Now().Add(10 * time.Second))
 	for {
-		frame, err := tframe.ReadFrame(conn)
+		var (
+			frame tframe.Frame
+			err   error
+		)
+		if !registered {
+			frame, err = tframe.ReadFrameLimit(conn, maxRegisterFramePayload)
+		} else {
+			frame, err = tframe.ReadFrame(conn)
+		}
 		if err != nil {
 			return
 		}
@@ -380,6 +410,7 @@ func (s *Server) handleStreamDeviceConn(conn net.Conn, label string) {
 			}
 			if !registered {
 				if msg.Type == protocol.MsgGPUDesktopTunnel {
+					releasePendingSlot()
 					s.handleGPUDesktopStreamTunnel(conn, msg)
 					return
 				}
@@ -392,6 +423,7 @@ func (s *Server) handleStreamDeviceConn(conn net.Conn, label string) {
 				}
 				clientID = assigned
 				registered = true
+				releasePendingSlot()
 				continue
 			}
 			client := s.clientByID(clientID)
@@ -426,7 +458,15 @@ func (s *Server) registerStreamClient(transport DeviceTransport, msg *protocol.M
 		return "", false
 	}
 	identity := strings.TrimSpace(msg.DeviceIdentity)
-	assigned, proof, _, authErr := s.authenticateRegistration(identity, clientID, msg.ReconnectProof)
+	remoteIP := ""
+	if addr := strings.TrimSpace(transport.RemoteAddr()); addr != "" {
+		if h, _, err := net.SplitHostPort(addr); err == nil {
+			remoteIP = h
+		} else {
+			remoteIP = addr
+		}
+	}
+	assigned, proof, _, authErr := s.authenticateRegistrationFrom(remoteIP, identity, clientID, msg.ReconnectProof)
 	if authErr != nil {
 		log.Printf("rejected stream registration identity=%q: %v", identity, authErr)
 		_ = transport.Close("identity authentication failed")

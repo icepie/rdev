@@ -22,12 +22,19 @@ type Frame struct {
 }
 
 func ReadFrame(r io.Reader) (Frame, error) {
+	return ReadFrameLimit(r, MaxFramePayload)
+}
+
+func ReadFrameLimit(r io.Reader, maxPayload uint32) (Frame, error) {
+	if maxPayload == 0 || maxPayload > MaxFramePayload {
+		maxPayload = MaxFramePayload
+	}
 	var hdr [5]byte
 	if _, err := io.ReadFull(r, hdr[:]); err != nil {
 		return Frame{}, err
 	}
 	n := binary.BigEndian.Uint32(hdr[1:])
-	if n > MaxFramePayload {
+	if n > maxPayload {
 		return Frame{}, fmt.Errorf("frame payload too large: %d", n)
 	}
 	payload := make([]byte, int(n))

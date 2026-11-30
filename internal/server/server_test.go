@@ -491,7 +491,7 @@ func TestForwardRegisterLimitAndTCPFail(t *testing.T) {
 
 func TestReverseForwardOpenFailAndRegistry(t *testing.T) {
 	s := NewServer()
-	rev := &ReverseForward{ID: "listen-1", OpenCh: make(chan struct{})}
+	rev := &ReverseForward{ID: "listen-1", ClientID: "device", OpenCh: make(chan struct{})}
 	s.RegisterReverseForward(rev)
 	if got := s.getReverseForward("listen-1"); got != rev {
 		t.Fatalf("getReverseForward() = %#v, want rev", got)
@@ -507,7 +507,7 @@ func TestReverseForwardOpenFailAndRegistry(t *testing.T) {
 		t.Fatalf("Result() = (%d, %q), want (4321, '')", port, errText)
 	}
 
-	failed := &ReverseForward{ID: "listen-2", OpenCh: make(chan struct{})}
+	failed := &ReverseForward{ID: "listen-2", ClientID: "device", OpenCh: make(chan struct{})}
 	s.RegisterReverseForward(failed)
 	s.handleClientMessage(&ClientConn{ID: "device"}, &protocol.Message{Type: protocol.MsgTCPListenOK, ListenID: "listen-2", Error: "bind failed"})
 	select {

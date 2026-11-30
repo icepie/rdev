@@ -14,8 +14,13 @@ import (
 
 const clientUpdateTimeout = 90 * time.Second
 
-func (s *Server) handleClientUpdateResult(msg *protocol.Message) {
-	if msg == nil || msg.RequestID == "" {
+type clientUpdateWaiter struct {
+	clientID string
+	ch       chan *protocol.ClientUpdateResult
+}
+
+func (s *Server) handleClientUpdateResult(client *ClientConn, msg *protocol.Message) {
+	if client == nil || msg == nil || msg.RequestID == "" {
 		return
 	}
 	res := msg.ClientUpdateResult
@@ -26,12 +31,16 @@ func (s *Server) handleClientUpdateResult(msg *protocol.Message) {
 		}
 	}
 	s.clientUpdateMu.Lock()
-	ch := s.clientUpdateWaiters[msg.RequestID]
-	delete(s.clientUpdateWaiters, msg.RequestID)
+	waiter, ok := s.clientUpdateWaiters[msg.RequestID]
+	if ok && waiter.clientID == client.ID {
+		delete(s.clientUpdateWaiters, msg.RequestID)
+	} else {
+		ok = false
+	}
 	s.clientUpdateMu.Unlock()
-	if ch != nil {
+	if ok && waiter.ch != nil {
 		select {
-		case ch <- res:
+		case waiter.ch <- res:
 		default:
 		}
 	}
@@ -117,9 +126,9 @@ func (s *Server) HandleClientUpdate(w http.ResponseWriter, r *http.Request) {
 
 	s.clientUpdateMu.Lock()
 	if s.clientUpdateWaiters == nil {
-		s.clientUpdateWaiters = make(map[string]chan *protocol.ClientUpdateResult)
+		s.clientUpdateWaiters = make(map[string]clientUpdateWaiter)
 	}
-	s.clientUpdateWaiters[reqID] = replyCh
+	s.clientUpdateWaiters[reqID] = clientUpdateWaiter{clientID: client.ID, ch: replyCh}
 	s.clientUpdateMu.Unlock()
 
 	defer func() {

@@ -22,6 +22,27 @@ import (
 	"rdev/internal/protocol"
 )
 
+type sshAuthContextKeyType struct{}
+
+var sshAuthContextKey = sshAuthContextKeyType{}
+
+type sshAuthRecord struct {
+	verified bool
+	client   *ClientConn
+}
+
+func sshAuthenticatedClient(ctx ssh.Context, srv *Server) (*ClientConn, bool) {
+	rec, _ := ctx.Value(sshAuthContextKey).(*sshAuthRecord)
+	if rec == nil || !rec.verified || rec.client == nil {
+		return nil, false
+	}
+	client, ok := srv.GetClient(ctx.User())
+	if !ok || client != rec.client {
+		return nil, false
+	}
+	return client, true
+}
+
 // SSHServer wraps the gliderlabs SSH server
 type SSHServer struct {
 	server     *ssh.Server
@@ -69,18 +90,21 @@ func NewSSHServer(srv *Server, addr, hostKeyPath, authorizedKeysPath string) (*S
 			"tcpip-forward":        s.fwdHandler.HandleSSHRequest,
 			"cancel-tcpip-forward": s.fwdHandler.HandleSSHRequest,
 		},
-		// Allow all port forwarding by default
+		// Allow port forwarding only for authenticated sessions bound to a connected device.
 		LocalPortForwardingCallback: func(ctx ssh.Context, destAddr string, destPort uint32) bool {
 			clientID := ctx.User()
-			_, ok := srv.GetClient(clientID)
-			if !ok {
-				log.Printf("ssh fwd -L: client %s not connected, denied", clientID)
+			if _, ok := sshAuthenticatedClient(ctx, srv); !ok {
+				log.Printf("ssh fwd -L: client %s not authenticated or not connected, denied", clientID)
 				return false
 			}
 			log.Printf("ssh fwd -L: %s -> %s:%d allowed", clientID, destAddr, destPort)
 			return true
 		},
 		ReversePortForwardingCallback: func(ctx ssh.Context, bindAddr string, bindPort uint32) bool {
+			if _, ok := sshAuthenticatedClient(ctx, srv); !ok {
+				log.Printf("ssh fwd -R: client %s not authenticated or not connected, denied", ctx.User())
+				return false
+			}
 			log.Printf("ssh fwd -R: %s bind %s:%d allowed", ctx.User(), bindAddr, bindPort)
 			return true
 		},
@@ -156,18 +180,20 @@ func (s *SSHServer) handlePublicKey(ctx ssh.Context, key ssh.PublicKey) bool {
 	clientID := ctx.User()
 	client, ok := s.srv.GetClient(clientID)
 	if !ok {
-		return true // let auth pass, session handler will show error and close
+		return false
 	}
 	s.authKeysMu.RLock()
 	defer s.authKeysMu.RUnlock()
 	for _, authKey := range s.authKeys {
 		if ssh.KeysEqual(key, authKey) {
+			ctx.SetValue(sshAuthContextKey, &sshAuthRecord{verified: true, client: client})
 			log.Printf("ssh auth: %s authenticated via public key", clientID)
 			return true
 		}
 	}
 	// No authorized_keys match: allow if client has no password (open mode)
 	if client.Password == "" {
+		ctx.SetValue(sshAuthContextKey, &sshAuthRecord{verified: true, client: client})
 		log.Printf("ssh auth: %s accepted (no auth required)", clientID)
 		return true
 	}
@@ -178,25 +204,28 @@ func (s *SSHServer) handlePassword(ctx ssh.Context, pass string) bool {
 	clientID := ctx.User()
 	client, ok := s.srv.GetClient(clientID)
 	if !ok {
-		return true // let auth pass, session handler will show error and close
+		return false
 	}
 	// Open mode: no password set, any password works
 	if client.Password == "" {
+		ctx.SetValue(sshAuthContextKey, &sshAuthRecord{verified: true, client: client})
 		log.Printf("ssh auth: %s accepted (no auth required)", clientID)
 		return true
 	}
-	// Brute-force throttle: reject during cooldown without comparing.
-	if wait := s.srv.authLimiter.wait(clientID); wait > 0 {
+	// Brute-force throttle keyed per (source IP, deviceID): reject during cooldown without comparing.
+	limitKey := deviceAuthLimitKey(remoteAddrIP(ctx.RemoteAddr()), clientID)
+	if wait := s.srv.authLimiter.wait(limitKey); wait > 0 {
 		log.Printf("ssh auth: %s throttled, %s cooldown remaining", clientID, wait.Round(time.Millisecond))
 		return false
 	}
 	// Constant-time compare: do not leak password prefix via timing.
 	if constantTimeEqual(client.Password, pass) {
-		s.srv.authLimiter.success(clientID)
+		s.srv.authLimiter.success(limitKey)
+		ctx.SetValue(sshAuthContextKey, &sshAuthRecord{verified: true, client: client})
 		log.Printf("ssh auth: %s authenticated via password", clientID)
 		return true
 	}
-	s.srv.authLimiter.fail(clientID)
+	s.srv.authLimiter.fail(limitKey)
 	return false
 }
 
@@ -204,15 +233,17 @@ func (s *SSHServer) handleKeyboardInteractive(ctx ssh.Context, challenger gossh.
 	clientID := ctx.User()
 	client, ok := s.srv.GetClient(clientID)
 	if !ok {
-		return true // let auth pass, session handler will show error and close
+		return false
 	}
 	// Open mode: no challenge, auto-accept
 	if client.Password == "" {
+		ctx.SetValue(sshAuthContextKey, &sshAuthRecord{verified: true, client: client})
 		log.Printf("ssh auth: %s accepted via keyboard-interactive (no auth required)", clientID)
 		return true
 	}
-	// Brute-force throttle: reject during cooldown without comparing.
-	if wait := s.srv.authLimiter.wait(clientID); wait > 0 {
+	// Brute-force throttle keyed per (source IP, deviceID): reject during cooldown without comparing.
+	limitKey := deviceAuthLimitKey(remoteAddrIP(ctx.RemoteAddr()), clientID)
+	if wait := s.srv.authLimiter.wait(limitKey); wait > 0 {
 		log.Printf("ssh auth: %s throttled, %s cooldown remaining", clientID, wait.Round(time.Millisecond))
 		return false
 	}
@@ -223,11 +254,12 @@ func (s *SSHServer) handleKeyboardInteractive(ctx ssh.Context, challenger gossh.
 	}
 	// Constant-time compare: do not leak password prefix via timing.
 	if constantTimeEqual(client.Password, answers[0]) {
-		s.srv.authLimiter.success(clientID)
+		s.srv.authLimiter.success(limitKey)
+		ctx.SetValue(sshAuthContextKey, &sshAuthRecord{verified: true, client: client})
 		log.Printf("ssh auth: %s authenticated via keyboard-interactive", clientID)
 		return true
 	}
-	s.srv.authLimiter.fail(clientID)
+	s.srv.authLimiter.fail(limitKey)
 	return false
 }
 
@@ -247,7 +279,7 @@ func (s *SSHServer) handleSession(sess ssh.Session) {
 		}
 	}()
 	clientID := sess.User()
-	client, ok := s.srv.GetClient(clientID)
+	client, ok := sshAuthenticatedClient(sess.Context(), s.srv)
 	if !ok {
 		fmt.Fprintf(sess, "rdev: client '%s' is not connected\n", clientID)
 		sess.Exit(1)
@@ -396,7 +428,7 @@ func (s *SSHServer) handleSession(sess ssh.Session) {
 
 func (s *SSHServer) handleDirectTCPIP(srv *ssh.Server, conn *gossh.ServerConn, newChan gossh.NewChannel, ctx ssh.Context) {
 	clientID := ctx.User()
-	client, ok := s.srv.GetClient(clientID)
+	client, ok := sshAuthenticatedClient(ctx, s.srv)
 	if !ok {
 		newChan.Reject(gossh.ConnectionFailed, "client not connected")
 		return

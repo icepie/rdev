@@ -237,6 +237,13 @@ func isLowerHex(value string) bool {
 
 // authenticateRegistration binds first enrollment to a client-persisted proof.
 func (s *Server) authenticateRegistration(identity, requestedID, proof string) (string, string, bool, error) {
+	return s.authenticateRegistrationFrom("", identity, requestedID, proof)
+}
+
+// authenticateRegistrationFrom enforces per-IP rate limiting on brand-new
+// device identity creation while allowing existing registered devices to
+// reconnect without throttling.
+func (s *Server) authenticateRegistrationFrom(remoteIP, identity, requestedID, proof string) (string, string, bool, error) {
 	reg := s.identityRegistry()
 	reg.mu.Lock()
 	defer reg.mu.Unlock()
@@ -264,6 +271,9 @@ func (s *Server) authenticateRegistration(identity, requestedID, proof string) (
 			}
 		}
 		return existing.ClientID, "", true, nil
+	}
+	if s.enrollLimiter != nil && !s.enrollLimiter.allow(remoteIP) {
+		return "", "", false, errors.New("too many new device registrations from this IP")
 	}
 	s.mu.RLock()
 	_, occupied := s.clients[requestedID]

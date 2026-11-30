@@ -89,6 +89,10 @@ func (c *proxyConn) run() {
 // first '@' splits the two). Open devices (no password) accept any password.
 // Failures for password-protected devices are throttled per device.
 func (s *Server) authenticateProxyDevice(username, password string) (*ClientConn, bool) {
+	return s.authenticateProxyDeviceFrom("", username, password)
+}
+
+func (s *Server) authenticateProxyDeviceFrom(remoteIP, username, password string) (*ClientConn, bool) {
 	deviceID := username
 	if i := strings.IndexByte(username, '@'); i >= 0 {
 		deviceID, password = username[:i], username[i+1:]
@@ -103,16 +107,17 @@ func (s *Server) authenticateProxyDevice(username, password string) (*ClientConn
 	if client.Password == "" {
 		return client, true
 	}
-	// Brute-force throttle: reject during cooldown without comparing.
-	if s.authLimiter.wait(deviceID) > 0 {
+	// Brute-force throttle keyed per (source IP, deviceID): reject during cooldown without comparing.
+	limitKey := deviceAuthLimitKey(remoteIP, deviceID)
+	if s.authLimiter.wait(limitKey) > 0 {
 		return nil, false
 	}
 	// Constant-time compare of fingerprints: do not leak password prefix.
 	if constantTimeEqual(passwordFingerprint(password), passwordFingerprint(client.Password)) {
-		s.authLimiter.success(deviceID)
+		s.authLimiter.success(limitKey)
 		return client, true
 	}
-	s.authLimiter.fail(deviceID)
+	s.authLimiter.fail(limitKey)
 	return nil, false
 }
 
@@ -233,7 +238,7 @@ func (c *proxyConn) handleHTTP() {
 	} else {
 		username, password, supplied := parseProxyAuth(req.Header.Get("Proxy-Authorization"))
 		if supplied {
-			client, ok = c.srv.authenticateProxyDevice(username, password)
+			client, ok = c.srv.authenticateProxyDeviceFrom(remoteAddrIP(c.conn.RemoteAddr()), username, password)
 		}
 	}
 	if !ok {
@@ -406,7 +411,7 @@ func (c *proxyConn) handleSOCKS5() {
 	if !ok {
 		return
 	}
-	client, ok := c.srv.authenticateProxyDevice(username, password)
+	client, ok := c.srv.authenticateProxyDeviceFrom(remoteAddrIP(c.conn.RemoteAddr()), username, password)
 	if !ok {
 		// RFC 1929 failure status, then close.
 		c.conn.Write([]byte{0x01, 0x01})

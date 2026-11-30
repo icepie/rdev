@@ -182,15 +182,24 @@ func (t *deviceTelemetry) broadcastLocked(ev telemetryEvent) {
 	}
 }
 
-func (s *Server) handleHostInspectResult(msg *protocol.Message) {
-	if msg == nil || msg.RequestID == "" {
+type telemetryInspectWaiter struct {
+	clientID string
+	ch       chan *protocol.HostInspectResult
+}
+
+func (s *Server) handleHostInspectResult(client *ClientConn, msg *protocol.Message) {
+	if client == nil || msg == nil || msg.RequestID == "" {
 		return
 	}
 	s.telemetryInspectMu.Lock()
-	ch := s.telemetryInspectWaiters[msg.RequestID]
-	delete(s.telemetryInspectWaiters, msg.RequestID)
+	waiter, ok := s.telemetryInspectWaiters[msg.RequestID]
+	if ok && waiter.clientID == client.ID {
+		delete(s.telemetryInspectWaiters, msg.RequestID)
+	} else {
+		ok = false
+	}
 	s.telemetryInspectMu.Unlock()
-	if ch == nil {
+	if !ok || waiter.ch == nil {
 		return
 	}
 	res := msg.InspectResult
@@ -198,7 +207,7 @@ func (s *Server) handleHostInspectResult(msg *protocol.Message) {
 		res = &protocol.HostInspectResult{Error: msg.Error}
 	}
 	select {
-	case ch <- res:
+	case waiter.ch <- res:
 	default:
 	}
 }
@@ -473,9 +482,9 @@ func (s *Server) HandleDeviceInspect(w http.ResponseWriter, r *http.Request) {
 
 	s.telemetryInspectMu.Lock()
 	if s.telemetryInspectWaiters == nil {
-		s.telemetryInspectWaiters = make(map[string]chan *protocol.HostInspectResult)
+		s.telemetryInspectWaiters = make(map[string]telemetryInspectWaiter)
 	}
-	s.telemetryInspectWaiters[reqID] = replyCh
+	s.telemetryInspectWaiters[reqID] = telemetryInspectWaiter{clientID: client.ID, ch: replyCh}
 	s.telemetryInspectMu.Unlock()
 
 	defer func() {

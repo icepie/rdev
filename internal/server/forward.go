@@ -55,7 +55,7 @@ func (h *ForwardedTCPHandler) HandleSSHRequest(ctx ssh.Context, srv *ssh.Server,
 	h.mu.Unlock()
 
 	clientID := ctx.User()
-	client, ok := h.srv.GetClient(clientID)
+	client, ok := sshAuthenticatedClient(ctx, h.srv)
 	if !ok {
 		return false, []byte{}
 	}

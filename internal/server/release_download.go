@@ -26,18 +26,31 @@ func releaseDownloadDirectURL(asset, tag string) string {
 	return "https://github.com/icepie/rdev/releases/download/" + url.PathEscape(tag) + "/" + asset
 }
 
+func isSafeReleaseAssetName(name string) bool {
+	if name == "" || len(name) > 255 || strings.Contains(name, "..") {
+		return false
+	}
+	for i := 0; i < len(name); i++ {
+		c := name[i]
+		if !((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '.' || c == '_' || c == '-') {
+			return false
+		}
+	}
+	return true
+}
+
 func releaseDownloadParams(r *http.Request) (asset, tag string, ok bool) {
 	asset = strings.TrimSpace(r.URL.Query().Get("asset"))
 	tag = strings.TrimSpace(r.URL.Query().Get("tag"))
 	if tag == "" {
 		tag = "latest"
 	}
-	if asset == "" || strings.Contains(asset, "/") || strings.Contains(asset, "\\") || strings.Contains(asset, "..") {
+	if !isSafeReleaseAssetName(asset) {
 		return "", "", false
 	}
 	if tag != "latest" {
 		clean := strings.TrimPrefix(tag, "v")
-		if clean == "" || strings.ContainsAny(clean, "/\\?") || strings.Contains(tag, "..") {
+		if clean == "" || !isSafeReleaseAssetName(clean) {
 			return "", "", false
 		}
 		if !strings.HasPrefix(tag, "v") {

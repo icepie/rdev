@@ -66,7 +66,7 @@ func (s *Server) HandleBrowserAPI(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	if !s.requireAuth(w, r) {
+	if !s.requireAuth(w, r) || !requireOrigin(w, r) {
 		return
 	}
 	w.Header().Set("Cache-Control", "no-store")
@@ -336,7 +336,7 @@ func (s *Server) HandleBrowserView(w http.ResponseWriter, r *http.Request) {
 	s.browserMu.Lock()
 	var b *browserSession
 	for _, session := range s.browsers {
-		if session.capability == secret {
+		if constantTimeEqual(session.capability, secret) {
 			b = session
 			break
 		}

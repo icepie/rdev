@@ -43,8 +43,11 @@ func scheduleJSON(w http.ResponseWriter, status int, data any, err error) {
 // access: schedules can execute commands and therefore must never have an
 // unauthenticated fallback.
 func (s *Server) HandleSchedules(w http.ResponseWriter, r *http.Request) {
-	if s.AdminToken == "" || !s.authOK(r) {
+	if s.AdminToken == "" {
 		scheduleJSON(w, http.StatusUnauthorized, nil, fmt.Errorf("scheduler admin authentication required"))
+		return
+	}
+	if !s.requireAuth(w, r) || !requireOrigin(w, r) {
 		return
 	}
 	var req ScheduleRequest
