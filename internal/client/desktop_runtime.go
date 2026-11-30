@@ -228,11 +228,17 @@ func (c *Client) runDesktop(msg *protocol.Message, session *desktopSession) {
 	size = normalizeDesktopFrameSize(requestedFormat, size)
 	session.setFrame(bounds, size.X, size.Y)
 	encoder := newDesktopEncoder(requestedFormat, size.X, size.Y, quality, fps)
-	defer encoder.Close()
+	defer func() { encoder.Close() }()
 	format := encoder.Format()
 	backend := encoder.Backend()
 	if requestedFormat == desktopFormatH264 && format != desktopFormatH264 {
 		log.Printf("desktop h264 encoder unavailable for source %s, falling back to mjpeg", sourceName)
+	} else if backend == "cpu" {
+		if reporter, ok := encoder.(desktopEncoderFallbackReporter); ok && reporter.FallbackReason() != "" {
+			log.Printf("desktop %s encoder backend %s selected for source %s (hardware unavailable: %s)", format, backend, sourceName, reporter.FallbackReason())
+		} else {
+			log.Printf("desktop %s encoder backend %s selected for source %s", format, backend, sourceName)
+		}
 	} else {
 		log.Printf("desktop %s encoder backend %s selected for source %s", format, backend, sourceName)
 	}
@@ -311,11 +317,25 @@ func (c *Client) runDesktop(msg *protocol.Message, session *desktopSession) {
 			}
 			session.setFrame(bounds, size.X, size.Y)
 			payload, send, err := sender.tick(frame, time.Now())
+			if err != nil && !readySent && format == desktopFormatH264 && backend != "cpu" {
+				log.Printf("desktop h264 encoder %s failed before ready for source %s (%v); falling back to cpu", backend, sourceName, err)
+				if fallback, fbErr := newSoftwareGo264DesktopEncoder(size.X, size.Y, quality, fps); fbErr == nil {
+					encoder.Close()
+					encoder = fallback
+					format = encoder.Format()
+					backend = encoder.Backend()
+					sender = newDesktopFrameSender(encoder)
+					payload, send, err = sender.tick(frame, time.Now())
+				}
+			}
 			if err != nil {
 				err = fmt.Errorf("desktop %s encode failed for source %s with %s: %w", format, sourceName, backend, err)
 				log.Printf("%v", err)
 				c.send(&protocol.Message{Type: protocol.MsgDesktopClose, SessionID: msg.SessionID, Format: format, EncoderBackend: backend, Error: err.Error()})
 				return
+			}
+			if !send {
+				continue
 			}
 			if !readySent {
 				if !desktopEncoderReady(encoder) {
@@ -325,9 +345,6 @@ func (c *Client) runDesktop(msg *protocol.Message, session *desktopSession) {
 					return
 				}
 				sendReady()
-			}
-			if !send {
-				continue
 			}
 			started := time.Now()
 			if !session.sendFrame(payload) {

@@ -6,19 +6,30 @@ import (
 	"errors"
 	"fmt"
 	"image"
-	"image/color"
 	"sync/atomic"
 
 	h264 "github.com/oops1/go.264"
 )
 
+const maxBufferedH264Frames = 16
+
 type go264DesktopEncoder struct {
-	encoder   *h264.Encoder
-	backend   string
-	codecInfo desktopCodecInfo
-	i420      []byte
-	width     int
-	height    int
+	encoder        *h264.Encoder
+	backend        string
+	fallbackReason string
+	codecInfo      desktopCodecInfo
+	i420           []byte
+	width          int
+	height         int
+	bufferedFrames int
+}
+
+type desktopEncoderFallbackReporter interface {
+	FallbackReason() string
+}
+
+type go264FallbackReasoner interface {
+	HardwareFallbackReason() string
 }
 
 var go264HardwareDisabled atomic.Bool
@@ -41,7 +52,8 @@ func newSoftwareGo264DesktopEncoder(width, height, quality, fps int) (*go264Desk
 }
 
 func openGo264DesktopEncoder(width, height, quality, fps int, forceSoftware bool) (*go264DesktopEncoder, error) {
-	forceSoftware = forceSoftware || go264HardwareDisabled.Load()
+	disabledHardware := !forceSoftware && go264HardwareDisabled.Load()
+	forceSoftware = forceSoftware || disabledHardware
 	config := h264.EncoderConfig{
 		Width:               width,
 		Height:              height,
@@ -60,6 +72,12 @@ func openGo264DesktopEncoder(width, height, quality, fps int, forceSoftware bool
 		return nil, err
 	}
 	backend := encoder.Backend()
+	fallbackReason := ""
+	if disabledHardware {
+		fallbackReason = "hardware encoder disabled after a prior encode failure"
+	} else if reporter, ok := any(encoder).(go264FallbackReasoner); ok {
+		fallbackReason = reporter.HardwareFallbackReason()
+	}
 
 	var codecInfo desktopCodecInfo
 	headers, err := encoder.Headers()
@@ -76,17 +94,19 @@ func openGo264DesktopEncoder(width, height, quality, fps int, forceSoftware bool
 		return nil, err
 	}
 	return &go264DesktopEncoder{
-		encoder:   encoder,
-		backend:   backend,
-		codecInfo: codecInfo,
-		i420:      make([]byte, width*height*3/2),
-		width:     width,
-		height:    height,
+		encoder:        encoder,
+		backend:        backend,
+		fallbackReason: fallbackReason,
+		codecInfo:      codecInfo,
+		i420:           make([]byte, width*height*3/2),
+		width:          width,
+		height:         height,
 	}, nil
 }
 
 func (e *go264DesktopEncoder) Format() string              { return desktopFormatH264 }
 func (e *go264DesktopEncoder) Backend() string             { return e.backend }
+func (e *go264DesktopEncoder) FallbackReason() string      { return e.fallbackReason }
 func (e *go264DesktopEncoder) CodecInfo() desktopCodecInfo { return e.codecInfo }
 func (e *go264DesktopEncoder) Close() {
 	if e.encoder != nil {
@@ -108,6 +128,15 @@ func (e *go264DesktopEncoder) Encode(frame *image.RGBA, out *bytes.Buffer) error
 		e.disableFailedHardware()
 		return err
 	}
+	if len(packet) == 0 {
+		e.bufferedFrames++
+		if e.bufferedFrames > maxBufferedH264Frames {
+			e.disableFailedHardware()
+			return fmt.Errorf("desktop h264 encoder %s buffered %d frames without emitting output", e.backend, e.bufferedFrames)
+		}
+		return nil
+	}
+	e.bufferedFrames = 0
 	if e.codecInfo.Codec == "" {
 		headers, headerErr := e.encoder.Headers()
 		if headerErr != nil {
@@ -140,38 +169,81 @@ func go264QP(quality int) int {
 	return qp
 }
 
+func rgbToYCbCr(r, g, b uint8) (uint8, uint8, uint8) {
+	r1 := int32(r)
+	g1 := int32(g)
+	b1 := int32(b)
+
+	yy := (19595*r1 + 38470*g1 + 7471*b1 + 1<<15) >> 16
+
+	cb := -11056*r1 - 21712*g1 + 32768*b1 + 257<<15
+	if uint32(cb)&0xff000000 == 0 {
+		cb >>= 16
+	} else {
+		cb = ^(cb >> 31)
+	}
+
+	cr := 32768*r1 - 27440*g1 - 5328*b1 + 257<<15
+	if uint32(cr)&0xff000000 == 0 {
+		cr >>= 16
+	} else {
+		cr = ^(cr >> 31)
+	}
+
+	return uint8(yy), uint8(cb), uint8(cr)
+}
+
 func rgbaToI420(dst []byte, frame *image.RGBA) {
-	width := frame.Bounds().Dx()
-	height := frame.Bounds().Dy()
+	bounds := frame.Bounds()
+	width := bounds.Dx()
+	height := bounds.Dy()
 	lumaSize := width * height
 	chromaWidth := width / 2
 	yPlane := dst[:lumaSize]
 	cbPlane := dst[lumaSize : lumaSize+lumaSize/4]
 	crPlane := dst[lumaSize+lumaSize/4:]
-	minX := frame.Bounds().Min.X
-	minY := frame.Bounds().Min.Y
+	pix := frame.Pix
+	stride := frame.Stride
+	baseOffset := frame.PixOffset(bounds.Min.X, bounds.Min.Y)
+	rowBytes := width * 4
 
 	parallelDesktopRows(width*2, height/2, func(cy0, cy1 int) {
 		for cy := cy0; cy < cy1; cy++ {
 			y0 := cy * 2
+			row0 := pix[baseOffset+y0*stride : baseOffset+y0*stride+rowBytes]
+			row1 := pix[baseOffset+(y0+1)*stride : baseOffset+(y0+1)*stride+rowBytes]
+			yRow0 := yPlane[y0*width : (y0+1)*width]
+			yRow1 := yPlane[(y0+1)*width : (y0+2)*width]
+			cbRow := cbPlane[cy*chromaWidth : (cy+1)*chromaWidth]
+			crRow := crPlane[cy*chromaWidth : (cy+1)*chromaWidth]
+
 			for cx := 0; cx < chromaWidth; cx++ {
 				x0 := cx * 2
-				var cbSum, crSum uint16
-				for dy := 0; dy < 2; dy++ {
-					row := y0 + dy
-					for dx := 0; dx < 2; dx++ {
-						column := x0 + dx
-						offset := frame.PixOffset(minX+column, minY+row)
-						r, g, b := unpremultipliedRGBA(frame.Pix, offset)
-						y, cb, cr := color.RGBToYCbCr(r, g, b)
-						yPlane[row*width+column] = y
-						cbSum += uint16(cb)
-						crSum += uint16(cr)
-					}
+				p0 := x0 * 4
+				p1 := p0 + 4
+
+				r00, g00, b00 := row0[p0], row0[p0+1], row0[p0+2]
+				r01, g01, b01 := row0[p1], row0[p1+1], row0[p1+2]
+				r10, g10, b10 := row1[p0], row1[p0+1], row1[p0+2]
+				r11, g11, b11 := row1[p1], row1[p1+1], row1[p1+2]
+				if row0[p0+3]&row0[p1+3]&row1[p0+3]&row1[p1+3] != 255 {
+					r00, g00, b00 = unpremultipliedRGBA(row0, p0)
+					r01, g01, b01 = unpremultipliedRGBA(row0, p1)
+					r10, g10, b10 = unpremultipliedRGBA(row1, p0)
+					r11, g11, b11 = unpremultipliedRGBA(row1, p1)
 				}
-				chromaOffset := cy*chromaWidth + cx
-				cbPlane[chromaOffset] = byte((cbSum + 2) / 4)
-				crPlane[chromaOffset] = byte((crSum + 2) / 4)
+
+				y00, cb00, cr00 := rgbToYCbCr(r00, g00, b00)
+				y01, cb01, cr01 := rgbToYCbCr(r01, g01, b01)
+				y10, cb10, cr10 := rgbToYCbCr(r10, g10, b10)
+				y11, cb11, cr11 := rgbToYCbCr(r11, g11, b11)
+
+				yRow0[x0] = y00
+				yRow0[x0+1] = y01
+				yRow1[x0] = y10
+				yRow1[x0+1] = y11
+				cbRow[cx] = byte((uint16(cb00) + uint16(cb01) + uint16(cb10) + uint16(cb11) + 2) >> 2)
+				crRow[cx] = byte((uint16(cr00) + uint16(cr01) + uint16(cr10) + uint16(cr11) + 2) >> 2)
 			}
 		}
 	})

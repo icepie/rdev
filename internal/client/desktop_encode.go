@@ -107,14 +107,19 @@ func newDesktopFrameSender(encoder desktopEncoder) *desktopFrameSender {
 }
 
 // tick encodes frame and reports the payload to send and whether a send
-// should happen. H.264 always produces a new access unit. Identical MJPEG
-// frames inside the keep-alive window produce (nil, false, nil); outside it,
-// the cached payload is resent without re-encoding.
+// should happen. H.264 feeds every frame so its prediction chain stays valid;
+// a hardware encoder that buffers initial warmup frames may leave out empty
+// and produce (nil, false, nil) until the first access unit arrives. Identical
+// MJPEG frames inside the keep-alive window produce (nil, false, nil); outside
+// it, the cached payload is resent without re-encoding.
 func (s *desktopFrameSender) tick(frame *image.RGBA, now time.Time) (payload []byte, send bool, err error) {
 	if s.encoder.Format() == desktopFormatH264 {
 		s.encodeBuf.Reset()
 		if err := s.encoder.Encode(frame, &s.encodeBuf); err != nil {
 			return nil, false, err
+		}
+		if s.encodeBuf.Len() == 0 {
+			return nil, false, nil
 		}
 		return s.encodeBuf.Bytes(), true, nil
 	}
