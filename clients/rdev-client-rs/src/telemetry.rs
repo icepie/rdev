@@ -288,7 +288,6 @@ pub struct TelemetryCollector {
     sys: System,
     disks: Disks,
     networks: Networks,
-    components: Components,
     net_baselines: HashMap<String, NetBaseline>,
     self_pid: Option<Pid>,
 }
@@ -306,7 +305,6 @@ impl TelemetryCollector {
         sys.refresh_memory();
         let disks = Disks::new_with_refreshed_list();
         let networks = Networks::new_with_refreshed_list();
-        let components = Components::new_with_refreshed_list();
         let now = Instant::now();
         let mut net_baselines = HashMap::new();
         for (name, data) in &networks {
@@ -327,7 +325,6 @@ impl TelemetryCollector {
             sys,
             disks,
             networks,
-            components,
             net_baselines,
             self_pid,
         }
@@ -406,7 +403,6 @@ impl TelemetryCollector {
         self.sys.refresh_memory();
         self.disks.refresh(true);
         self.networks.refresh(true);
-        self.components.refresh(true);
 
         let cpu = two_decimals(clamp_pct(self.sys.global_cpu_usage() as f64));
         let cpu_per_core = if detail {
@@ -559,8 +555,12 @@ impl TelemetryCollector {
             net_ifaces.sort_by(|a, b| a.name.cmp(&b.name));
         }
 
+        // Create Components locally per sample rather than storing it on
+        // TelemetryCollector: on macOS Apple Silicon (aarch64), sysinfo's
+        // Components wraps a !Send IOHIDEventSystemClient handle.
+        let components = Components::new_with_refreshed_list();
         let mut temperatures = BTreeMap::new();
-        for comp in &self.components {
+        for comp in &components {
             if let Some(temp) = comp.temperature() {
                 let t = temp as f64;
                 if t > 0.0 && t < 200.0 {
