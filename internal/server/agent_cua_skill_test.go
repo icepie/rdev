@@ -20,20 +20,23 @@ func TestSkillListsPackagesAndResourcesAndLoadsCUAGuidance(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(files, `"SKILL.md"`) || !strings.Contains(files, `"WORKFLOW.md"`) {
+	if !strings.Contains(files, `"SKILL.md"`) || !strings.Contains(files, `"WORKFLOW.md"`) || !strings.Contains(files, `"CLI.md"`) {
 		t.Fatalf("listed resources = %s", files)
 	}
-	for file, marker := range map[string]string{
-		"SKILL.md":    "version: 0.47.1",
-		"WORKFLOW.md": "Cursor visibility",
+	for file, markers := range map[string][]string{
+		"SKILL.md":    {"version: 0.69.0", "CLI.md"},
+		"WORKFLOW.md": {"Cursor visibility", "CLI.md"},
+		"CLI.md":      {"https://cua.ai/driver/install.sh", "https://cua.ai/driver/install.ps1", "cua-driver doctor"},
 	} {
 		request := json.RawMessage(`{"action":"read","skill":"cua-driver","file":"` + file + `"}`)
 		got, err := tool.Execute(context.Background(), request)
 		if err != nil {
 			t.Fatalf("read %s: %v", file, err)
 		}
-		if !strings.Contains(got, marker) {
-			t.Errorf("%s missing %q", file, marker)
+		for _, marker := range markers {
+			if !strings.Contains(got, marker) {
+				t.Errorf("%s missing %q", file, marker)
+			}
 		}
 	}
 }

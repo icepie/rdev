@@ -8,11 +8,11 @@ import (
 type nativeCuaSession struct{}
 
 func newNativeCuaSession() (*nativeCuaSession, error) {
-	return nil, errors.New("native Cua is unavailable in the Go client; use the Rust GPU client")
+	return nil, errors.New("embedded CUA is unavailable in the Go client; use the official cua-driver CLI (skill cua-driver/CLI.md) or rdev-client-rs")
 }
 
 func (*nativeCuaSession) request(json.RawMessage) (json.RawMessage, error) {
-	return nil, errors.New("native Cua is unavailable in the Go client; use the Rust GPU client")
+	return nil, errors.New("embedded CUA is unavailable in the Go client; use the official cua-driver CLI (skill cua-driver/CLI.md) or rdev-client-rs")
 }
 
 func (*nativeCuaSession) close() {}

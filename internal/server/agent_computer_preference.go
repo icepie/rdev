@@ -9,7 +9,7 @@ import (
 	"rdev/internal/protocol"
 )
 
-// The bridge exposes the SDK's portable input schemas (cua-driver-rs v0.47.1).
+// The bridge exposes the SDK's portable input schemas (cua-driver-rs v0.69.0).
 // Select an adapter before sending any input; errors after selection never retry
 // through the legacy backend, including SDK isError/permission refusals.
 type computerCuaRequest func(context.Context, any) (json.RawMessage, error)

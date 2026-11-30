@@ -2,7 +2,7 @@
 
 ## Discover tools
 
-First call `computer action=status` for the intended device. If `cua=true`, prefer the CUA workflow below over `computer` input. Otherwise use the screenshot-grounded `computer` workflow. When CUA is supported but its discovered tool inventory cannot perform an action, `computer` input is the fallback; permission denials, user takeover, and uncertain outcomes are not reasons to switch input methods.
+First call `computer action=status` for the intended device. If `cua=true`, prefer the embedded CUA workflow below over `computer` input. If `cua=false` (such as the pure-Go `rdev-client`), read `CLI.md` to use the official standalone `cua-driver` CLI over `shell`, or use the screenshot-grounded `computer` workflow. When CUA is supported but its discovered tool inventory cannot perform an action, `computer` input is the fallback; permission denials, user takeover, and uncertain outcomes are not reasons to switch input methods.
 
 1. Use the `cua` Agent tool with `action: "tools"` on the intended device. In joined-device conversations, specify the authorized device explicitly.
 2. Read the compact catalog of names and descriptions, then request `action: "tools", tool: "<exact name>"` for the tool you need. This returns its complete input schema; do not infer arguments from catalog descriptions. Retrieve other schemas on demand rather than repeatedly loading unrelated tools.
