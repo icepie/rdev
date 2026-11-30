@@ -238,10 +238,16 @@ export function TerminalPage() {
         patchMeta(tab.id, { status: "connected" });
       }
       const bytes = new Uint8Array(data);
-      if (hasTerminalImageSequence(bytes)) {
-        tab.imageWriter.write(bytes);
+      const text = tab.decoder.decode(bytes, { stream: true });
+      if (
+        tab.imageWriter.hasPending() ||
+        hasTerminalImageSequence(bytes) ||
+        text.endsWith("\x1b") ||
+        text.endsWith("\x1b_")
+      ) {
+        tab.imageWriter.write(text);
       } else {
-        tab.term.write(tab.decoder.decode(bytes, { stream: true }));
+        tab.term.write(text);
       }
     },
     [patchMeta, removeAuthOverlay],
@@ -257,6 +263,8 @@ export function TerminalPage() {
         tab.ws.close();
         tab.ws = null;
       }
+      tab.decoder = new TextDecoder();
+      tab.imageWriter.reset();
       closeTerminalRTC(tab);
       tab.decoder = new TextDecoder();
       tab.status = "connecting";

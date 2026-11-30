@@ -18,40 +18,151 @@ func DecodeOutput(r io.Reader) io.Reader {
 }
 
 type autoDecodeReader struct {
-	r   io.Reader
-	buf bytes.Buffer
+	r       io.Reader
+	buf     bytes.Buffer
+	pending []byte
+	raw     []byte
+	decBuf  []byte
+	work    []byte
+	eofErr  error
 }
 
 func (r *autoDecodeReader) Read(p []byte) (int, error) {
-	if r.buf.Len() > 0 {
-		return r.buf.Read(p)
-	}
-	raw := make([]byte, max(len(p), 4096))
-	n, err := r.r.Read(raw)
-	if n > 0 {
-		data := raw[:n]
-		if utf8.Valid(data) || endsWithPartialUTF8(data) {
-			r.buf.Write(data)
-		} else if decoded, _, decErr := transform.Bytes(simplifiedchinese.GB18030.NewDecoder(), data); decErr == nil {
-			r.buf.Write(decoded)
-		} else {
-			r.buf.Write(data)
+	for {
+		if r.buf.Len() > 0 {
+			return r.buf.Read(p)
 		}
-		return r.buf.Read(p)
+		if r.eofErr != nil {
+			if len(r.pending) > 0 {
+				r.decodeChunk(r.pending, true)
+				r.pending = r.pending[:0]
+				if r.buf.Len() > 0 {
+					return r.buf.Read(p)
+				}
+			}
+			return 0, r.eofErr
+		}
+
+		need := max(len(p), 4096)
+		if cap(r.raw) < need {
+			r.raw = make([]byte, need)
+		}
+		raw := r.raw[:need]
+		n, err := r.r.Read(raw)
+		if err != nil {
+			r.eofErr = err
+		}
+		if n == 0 && len(r.pending) == 0 {
+			if err != nil {
+				return 0, err
+			}
+			continue
+		}
+
+		var data []byte
+		if len(r.pending) > 0 {
+			r.work = append(r.work[:0], r.pending...)
+			r.work = append(r.work, raw[:n]...)
+			r.pending = r.pending[:0]
+			data = r.work
+		} else {
+			data = raw[:n]
+		}
+		r.decodeChunk(data, err != nil)
+		if r.buf.Len() > 0 {
+			return r.buf.Read(p)
+		}
+		if err != nil {
+			return 0, err
+		}
 	}
-	return 0, err
 }
 
-func endsWithPartialUTF8(data []byte) bool {
-	for i := len(data) - 1; i >= 0 && i >= len(data)-4; i-- {
-		if data[i] < utf8.RuneSelf {
-			return false
-		}
-		if data[i]&0xC0 == 0xC0 {
-			return !utf8.Valid(data[i:])
+func (r *autoDecodeReader) decodeChunk(data []byte, atEOF bool) {
+	if len(data) == 0 {
+		return
+	}
+	if utf8.Valid(data) {
+		r.buf.Write(data)
+		return
+	}
+	if !atEOF {
+		if prefixLen, ok := splitTrailingPartialUTF8(data); ok {
+			if prefixLen > 0 {
+				r.buf.Write(data[:prefixLen])
+			}
+			r.pending = append(r.pending[:0], data[prefixLen:]...)
+			return
 		}
 	}
-	return false
+	need := len(data)*4 + 16
+	if cap(r.decBuf) < need {
+		r.decBuf = make([]byte, need)
+	}
+	dst := r.decBuf[:need]
+	dec := simplifiedchinese.GB18030.NewDecoder()
+	ndst, nsrc, decErr := dec.Transform(dst, data, atEOF)
+	if decErr == nil {
+		r.buf.Write(dst[:ndst])
+		return
+	}
+	if decErr == transform.ErrShortSrc && !atEOF {
+		if ndst > 0 {
+			r.buf.Write(dst[:ndst])
+		}
+		r.pending = append(r.pending[:0], data[nsrc:]...)
+		return
+	}
+	r.buf.Write(data)
+}
+
+// splitTrailingPartialUTF8 returns the prefix length if data is valid UTF-8
+// followed by 1..3 bytes of a truncated multi-byte UTF-8 sequence.
+func splitTrailingPartialUTF8(data []byte) (int, bool) {
+	for i := len(data) - 1; i >= 0 && i >= len(data)-3; i-- {
+		b := data[i]
+		if b < utf8.RuneSelf {
+			return 0, false
+		}
+		if b&0xC0 == 0xC0 {
+			tail := data[i:]
+			if !isPartialUTF8Prefix(tail) {
+				return 0, false
+			}
+			if utf8.Valid(data[:i]) {
+				return i, true
+			}
+			return 0, false
+		}
+	}
+	return 0, false
+}
+
+func isPartialUTF8Prefix(tail []byte) bool {
+	if len(tail) == 0 || len(tail) > 3 {
+		return false
+	}
+	lead := tail[0]
+	var expected int
+	switch {
+	case lead >= 0xC2 && lead <= 0xDF:
+		expected = 2
+	case lead >= 0xE0 && lead <= 0xEF:
+		expected = 3
+	case lead >= 0xF0 && lead <= 0xF4:
+		expected = 4
+	default:
+		return false
+	}
+	if len(tail) >= expected {
+		return false
+	}
+	for _, b := range tail[1:] {
+		if b&0xC0 != 0x80 {
+			return false
+		}
+	}
+	return true
 }
 
 // EncodeInput converts UTF-8 terminal input into the legacy console code page.

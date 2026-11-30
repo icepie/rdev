@@ -122,7 +122,11 @@ func (h *terminalWSHandler) createSession(socket *gws.Conn, deviceID string) {
 		ID: sessionID, ClientID: deviceID, terminal: tc,
 		WriteCh: make(chan []byte, 8192), StderrCh: make(chan []byte, 2048),
 		CloseCh: make(chan struct{}, 1), Done: make(chan struct{}), exitDone: make(chan struct{}),
-		CloseSSH: func() {}, ExitSSH: func(code int) {},
+		CloseSSH: func() {
+			tc.close()
+			tc.closeSocket(1011, nil)
+		},
+		ExitSSH: func(code int) {},
 	}
 	tc.sess = proxySess
 	proxySess.SetSessionMeta(true, "xterm-256color", "", "", 24, 80)
@@ -160,12 +164,12 @@ func (h *terminalWSHandler) startTerminalDeviceSession(tc *terminalConn, client 
 	if tc.timer != nil {
 		tc.timer.Stop()
 	}
+	tc.stateMu.Unlock()
 	err := client.Send(&protocol.Message{
 		Type: protocol.MsgNewSession, ClientID: tc.deviceID, SessionID: tc.sessionID,
 		Pty: true, Term: "xterm-256color", Rows: 24, Cols: 80,
 		Env: terminalSessionEnv(), TerminalRTC: directRTC,
 	})
-	tc.stateMu.Unlock()
 	if err != nil {
 		h.srv.removeSession(tc.sessionID)
 		client.mu.Lock()
@@ -245,6 +249,11 @@ func (h *terminalWSHandler) OnClose(socket *gws.Conn, err error) {
 	tc := tcRaw.(*terminalConn)
 
 	tc.close()
+	if tc.sess != nil {
+		tc.sess.SignalClose()
+		tc.sess.CloseOutput()
+		tc.sess.NotifyObserversClose()
+	}
 	client := tc.client
 	_ = client.Send(&protocol.Message{Type: protocol.MsgTerminalRTCSignal, SessionID: tc.sessionID, RTCType: "close"})
 	_ = client.Send(&protocol.Message{Type: protocol.MsgClose, SessionID: tc.sessionID})
@@ -429,11 +438,28 @@ func (tc *terminalConn) sendControl(msg terminalMsg) {
 func (tc *terminalConn) writeMessage(opcode gws.Opcode, data []byte) bool {
 	tc.writeMu.Lock()
 	defer tc.writeMu.Unlock()
-	if err := tc.socket.WriteMessage(opcode, data); err != nil {
+	_ = tc.socket.SetWriteDeadline(time.Now().Add(10 * time.Second))
+	err := tc.socket.WriteMessage(opcode, data)
+	_ = tc.socket.SetWriteDeadline(time.Time{})
+	if err != nil {
 		log.Printf("terminal write failed: device=%s session=%s opcode=%d bytes=%d err=%v", tc.deviceID, tc.sessionID, opcode, len(data), err)
+		_ = tc.socket.SetWriteDeadline(time.Now().Add(2 * time.Second))
+		_ = tc.socket.WriteClose(1011, nil)
+		_ = tc.socket.SetWriteDeadline(time.Time{})
 		return false
 	}
 	return true
+}
+
+func (tc *terminalConn) closeSocket(code uint16, reason []byte) {
+	if tc.socket == nil {
+		return
+	}
+	tc.writeMu.Lock()
+	defer tc.writeMu.Unlock()
+	_ = tc.socket.SetWriteDeadline(time.Now().Add(2 * time.Second))
+	_ = tc.socket.WriteClose(code, reason)
+	_ = tc.socket.SetWriteDeadline(time.Time{})
 }
 
 // pumpOutput forwards ProxySession output to browser as binary frames, then

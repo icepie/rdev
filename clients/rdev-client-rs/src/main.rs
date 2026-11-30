@@ -681,9 +681,23 @@ async fn handle_text(
         Some(MessageType::NewSession) => {
             let session_id = msg.session_id.clone();
             let direct = msg.terminal_rtc;
-            sessions.start(msg, args.shell.clone(), out_tx.clone())?;
-            if direct {
-                runtime.terminal_rtc.bind_session(&session_id);
+            match sessions.start(msg, args.shell.clone(), out_tx.clone()) {
+                Ok(()) => {
+                    if direct {
+                        runtime.terminal_rtc.bind_session(&session_id);
+                    }
+                }
+                Err(err) => {
+                    warn!("new_session {session_id} rejected: {err:#}");
+                    if !session_id.is_empty() {
+                        runtime.terminal_rtc.remove(&session_id);
+                        let _ = out_tx.try_send(OutboundEvent::Message(Message {
+                            ty: Some(MessageType::Close),
+                            session_id,
+                            ..Default::default()
+                        }));
+                    }
+                }
             }
         }
         Some(MessageType::StdinClose) => sessions.stdin_close(&msg.session_id).await,
@@ -874,7 +888,15 @@ async fn handle_binary(
 ) -> Result<()> {
     let (typ, id, payload) = protocol::decode_bin_frame(raw)?;
     match typ {
-        BIN_DATA => sessions.send_data_nowait(&id, payload),
+        BIN_DATA => {
+            if !sessions.send_data_nowait(&id, payload) {
+                let _ = out_tx.try_send(OutboundEvent::Message(Message {
+                    ty: Some(MessageType::Close),
+                    session_id: id,
+                    ..Default::default()
+                }));
+            }
+        }
         BIN_TCP_DATA => forwards.send_data_nowait(&id, payload),
         protocol::BIN_FILE_UPLOAD_CHUNK => {
             let (_, task_id, offset, data) = protocol::decode_bin_frame_offset(raw)?;

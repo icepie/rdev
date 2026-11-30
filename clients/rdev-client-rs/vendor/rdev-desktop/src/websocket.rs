@@ -329,12 +329,12 @@ impl CuaWorker {
                     let Some(response) = response else {
                         break;
                     };
-                    worker_busy.store(false, std::sync::atomic::Ordering::Release);
                     // WeylusSender may block; never invoke it inside the Tokio runtime.
-                    if sender.send_message(response).is_err() {
+                    let send_ok = sender.send_message(response).is_ok();
+                    worker_busy.store(false, std::sync::atomic::Ordering::Release);
+                    if !send_ok {
                         break;
                     }
-                    worker_busy.store(false, std::sync::atomic::Ordering::Release);
                 }
                 // Session is dropped before its runtime, including cancellation of an active request.
                 drop(session);
@@ -676,13 +676,19 @@ impl<S, R, FnUInput> WeylusClientHandler<S, R, FnUInput> {
                         }
                         MessageInbound::Config(config) => self.update_config(config),
                         MessageInbound::PauseVideo => {
-                            self.video_sender.send(VideoCommands::Pause).unwrap()
+                            if self.video_sender.send(VideoCommands::Pause).is_err() {
+                                warn!("Capture worker stopped before PauseVideo");
+                            }
                         }
                         MessageInbound::ResumeVideo => {
-                            self.video_sender.send(VideoCommands::Resume).unwrap()
+                            if self.video_sender.send(VideoCommands::Resume).is_err() {
+                                warn!("Capture worker stopped before ResumeVideo");
+                            }
                         }
                         MessageInbound::RestartVideo => {
-                            self.video_sender.send(VideoCommands::Restart).unwrap()
+                            if self.video_sender.send(VideoCommands::Restart).is_err() {
+                                warn!("Capture worker stopped before RestartVideo");
+                            }
                         }
                         MessageInbound::ChooseCustomInputAreas => {
                             let (sender, receiver) = std::sync::mpsc::channel();
@@ -1521,16 +1527,15 @@ fn handle_video<S: WeylusSender + Clone + 'static>(
                 }
                 last_frame = Instant::now();
 
-                // The Duration type can not handle infinity, if the frame rate is set to 0 we just
-                // set the duration between two frames to a very long one, which is effectively
-                // infinity.
-                let d = 1.0 / config.frame_rate;
-                frame_duration = if d.is_finite() {
-                    Duration::from_secs_f64(d)
+                // The Duration type can not handle infinity, NaN, or negative values; treat
+                // non-positive/non-finite frame rates as effectively paused.
+                frame_duration = if config.frame_rate.is_finite() && config.frame_rate > 0.0 {
+                    Duration::try_from_secs_f64(1.0 / config.frame_rate)
+                        .unwrap_or(EFFECTIVE_INIFINITY)
+                        .min(EFFECTIVE_INIFINITY)
                 } else {
                     EFFECTIVE_INIFINITY
                 };
-                frame_duration = frame_duration.min(EFFECTIVE_INIFINITY);
             }
             Ok(VideoCommands::Screenshot) => {
                 let result = match recorder.as_mut() {
@@ -1557,7 +1562,6 @@ fn handle_video<S: WeylusSender + Clone + 'static>(
             Ok(VideoCommands::Restart) => {
                 video_encoder = None;
                 encoder_backend = "重启中".to_string();
-                active_encoder_options = encoder_options;
                 drm_prime_enabled = active_encoder_options.try_vaapi;
                 if let Some(recorder) = recorder.as_mut() {
                     recorder.set_preferences(RecorderPreferences {
@@ -1580,6 +1584,10 @@ fn handle_video<S: WeylusSender + Clone + 'static>(
                 let frame = frame.unwrap();
                 let is_drm_prime_frame = frame.is_drm_prime();
                 let (width_in, height_in) = frame.size();
+                if width_in == 0 || height_in == 0 {
+                    warn!("Skipping empty captured frame ({width_in}x{height_in})");
+                    continue;
+                }
                 let scale =
                     (max_width as f64 / width_in as f64).min(max_height as f64 / height_in as f64);
                 // limit video to 4K
@@ -1591,6 +1599,8 @@ fn handle_video<S: WeylusSender + Clone + 'static>(
                     width_out = (width_out as f64 * scale) as usize;
                     height_out = (height_out as f64 * scale) as usize;
                 }
+                width_out = width_out.max(2);
+                height_out = height_out.max(2);
                 let mut disable_drm_prime_after_frame = false;
                 // video encoder is not setup or setup for encoding the wrong size: restart it
                 if video_encoder.is_none()
@@ -1839,28 +1849,31 @@ pub fn weylus_websocket_channel(
                 match msg {
                     WsMessage::Frame(frame) => {
                         if let Err(err) = tx.write_frame(frame).await {
-                            if is_expected_disconnect(&err) {
-                                break;
+                            if !is_expected_disconnect(&err) {
+                                warn!("Failed to send frame: {err}");
                             }
-                            warn!("Failed to send frame: {err}");
+                            break;
                         }
                     }
                     WsMessage::Video(data) => {
                         if let Err(err) = tx.write_frame(Frame::binary(data.into())).await {
-                            if is_expected_disconnect(&err) {
-                                break;
+                            if !is_expected_disconnect(&err) {
+                                warn!("Failed to send video frame: {err}");
                             }
-                            warn!("Failed to send video frame: {err}");
+                            break;
                         }
                     }
                     WsMessage::MessageOutbound(msg) => {
-                        let json_string = serde_json::to_string(&msg).unwrap();
+                        let Ok(json_string) = serde_json::to_string(&msg) else {
+                            warn!("Failed to serialize outbound message");
+                            continue;
+                        };
                         let data = json_string.as_bytes();
                         if let Err(err) = tx.write_frame(Frame::text(data.into())).await {
-                            if is_expected_disconnect(&err) {
-                                break;
+                            if !is_expected_disconnect(&err) {
+                                warn!("Failed to send outbound message: {err}");
                             }
-                            warn!("Failed to send outbound message: {err}");
+                            break;
                         }
                     }
                 }

@@ -134,10 +134,15 @@ export function createTerminalRTC(
         if (message.rtcType === "answer") {
           if (current.remoteDescription) return;
           await current.setRemoteDescription(message.rtcData as RTCSessionDescriptionInit);
-          for (const candidate of pending.splice(0)) await current.addIceCandidate(candidate);
+          for (const candidate of pending.splice(0)) {
+            if (!candidate?.candidate) continue;
+            await current.addIceCandidate(candidate).catch(() => {});
+          }
         } else if (message.rtcType === "candidate") {
-          if (current.remoteDescription) await current.addIceCandidate(message.rtcData as RTCIceCandidateInit);
-          else if (pending.length < 128) pending.push(message.rtcData as RTCIceCandidateInit);
+          const candidate = message.rtcData as RTCIceCandidateInit;
+          if (!candidate?.candidate) return;
+          if (current.remoteDescription) await current.addIceCandidate(candidate).catch(() => {});
+          else if (pending.length < 128) pending.push(candidate);
           else recover();
         }
       }).catch(recover);
@@ -149,7 +154,14 @@ export function createTerminalRTC(
       queuedBytes += data.byteLength;
       flush();
     },
-    ready() { sessionReady = true; if (state !== "recovering") clearTimeout(timer); flush(); },
+    ready() {
+      sessionReady = true;
+      if (state === "direct" || state === "relay") {
+        clearTimeout(timer);
+        timer = undefined;
+      }
+      flush();
+    },
     close,
   };
 }

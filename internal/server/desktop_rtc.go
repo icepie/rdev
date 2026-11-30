@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/lxzan/gws"
 	"github.com/pion/stun/v4"
@@ -234,7 +235,10 @@ func (c *desktopRTCConn) writeJSON(msg desktopMsg) error {
 	}
 	c.writeMu.Lock()
 	defer c.writeMu.Unlock()
-	return c.socket.WriteMessage(gws.OpcodeText, data)
+	_ = c.socket.SetWriteDeadline(time.Now().Add(5 * time.Second))
+	err = c.socket.WriteMessage(gws.OpcodeText, data)
+	_ = c.socket.SetWriteDeadline(time.Time{})
+	return err
 }
 
 func (c *desktopRTCConn) close(notifyDevice bool) {
@@ -250,7 +254,11 @@ func (c *desktopRTCConn) close(notifyDevice bool) {
 			}
 		}
 		c.srv.desktopMu.Unlock()
+		c.writeMu.Lock()
+		_ = c.socket.SetWriteDeadline(time.Now().Add(2 * time.Second))
 		_ = c.socket.WriteClose(1000, nil)
+		_ = c.socket.SetWriteDeadline(time.Time{})
+		c.writeMu.Unlock()
 	})
 }
 

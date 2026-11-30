@@ -7,6 +7,7 @@ import (
 	"image"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"unsafe"
 
@@ -281,58 +282,79 @@ func primaryScreenSource() protocol.DesktopSource {
 	return protocol.DesktopSource{ID: "screen:primary", Label: "Primary screen", Kind: "screen", Backend: "win32-gdi", Width: getSystemMetric(smCXScreen), Height: getSystemMetric(smCYScreen), Primary: true}
 }
 
-func enumerateWindowsMonitors() []windowsCaptureSource {
-	var monitors []windowsCaptureSource
-	callback := syscall.NewCallback(func(hMonitor, hdcMonitor, rectPtr, data uintptr) uintptr {
-		var info monitorInfoEx
-		info.Size = uint32(unsafe.Sizeof(info))
-		ok, _, _ := procGetMonitorInfoW.Call(hMonitor, uintptr(unsafe.Pointer(&info)))
-		if ok == 0 {
-			return 1
-		}
-		idx := len(monitors) + 1
-		device := syscall.UTF16ToString(info.Device[:])
-		label := fmt.Sprintf("Monitor %d", idx)
-		if device != "" {
-			label += " (" + device + ")"
-		}
-		bounds := image.Rect(int(info.Monitor.Left), int(info.Monitor.Top), int(info.Monitor.Right), int(info.Monitor.Bottom))
-		source := protocol.DesktopSource{
-			ID:      fmt.Sprintf("monitor:%d", idx),
-			Label:   label,
-			Kind:    "monitor",
-			Backend: "win32-gdi",
-			X:       bounds.Min.X,
-			Y:       bounds.Min.Y,
-			Width:   bounds.Dx(),
-			Height:  bounds.Dy(),
-			Primary: info.Flags&monitorInfoPrimary != 0,
-		}
-		monitors = append(monitors, windowsCaptureSource{source: source, bounds: bounds})
+var (
+	windowsEnumMu         sync.Mutex
+	windowsMonitorResults []windowsCaptureSource
+	windowsWindowResults  []windowsCaptureSource
+	windowsWindowLimit    int
+	enumMonitorsCallback  = syscall.NewCallback(enumWindowsMonitorsProc)
+	enumWindowsCallback   = syscall.NewCallback(enumWindowsProc)
+)
+
+func enumWindowsMonitorsProc(hMonitor, hdcMonitor, rectPtr, data uintptr) uintptr {
+	var info monitorInfoEx
+	info.Size = uint32(unsafe.Sizeof(info))
+	ok, _, _ := procGetMonitorInfoW.Call(hMonitor, uintptr(unsafe.Pointer(&info)))
+	if ok == 0 {
 		return 1
-	})
-	procEnumDisplayMonitors.Call(0, 0, callback, 0)
+	}
+	idx := len(windowsMonitorResults) + 1
+	device := syscall.UTF16ToString(info.Device[:])
+	label := fmt.Sprintf("Monitor %d", idx)
+	if device != "" {
+		label += " (" + device + ")"
+	}
+	bounds := image.Rect(int(info.Monitor.Left), int(info.Monitor.Top), int(info.Monitor.Right), int(info.Monitor.Bottom))
+	source := protocol.DesktopSource{
+		ID:      fmt.Sprintf("monitor:%d", idx),
+		Label:   label,
+		Kind:    "monitor",
+		Backend: "win32-gdi",
+		X:       bounds.Min.X,
+		Y:       bounds.Min.Y,
+		Width:   bounds.Dx(),
+		Height:  bounds.Dy(),
+		Primary: info.Flags&monitorInfoPrimary != 0,
+	}
+	windowsMonitorResults = append(windowsMonitorResults, windowsCaptureSource{source: source, bounds: bounds})
+	return 1
+}
+
+func enumWindowsProc(hwnd, data uintptr) uintptr {
+	if len(windowsWindowResults) >= windowsWindowLimit {
+		return 0
+	}
+	visible, _, _ := procIsWindowVisible.Call(hwnd)
+	if visible == 0 {
+		return 1
+	}
+	window, err := windowsWindowSource(hwnd)
+	if err != nil || window.source.Label == "" || window.bounds.Dx() < 80 || window.bounds.Dy() < 60 {
+		return 1
+	}
+	windowsWindowResults = append(windowsWindowResults, window)
+	return 1
+}
+
+func enumerateWindowsMonitors() []windowsCaptureSource {
+	windowsEnumMu.Lock()
+	defer windowsEnumMu.Unlock()
+	windowsMonitorResults = nil
+	procEnumDisplayMonitors.Call(0, 0, enumMonitorsCallback, 0)
+	monitors := windowsMonitorResults
+	windowsMonitorResults = nil
 	return monitors
 }
 
 func enumerateWindowsWindows(limit int) []windowsCaptureSource {
-	var windows []windowsCaptureSource
-	callback := syscall.NewCallback(func(hwnd, data uintptr) uintptr {
-		if len(windows) >= limit {
-			return 0
-		}
-		visible, _, _ := procIsWindowVisible.Call(hwnd)
-		if visible == 0 {
-			return 1
-		}
-		window, err := windowsWindowSource(hwnd)
-		if err != nil || window.source.Label == "" || window.bounds.Dx() < 80 || window.bounds.Dy() < 60 {
-			return 1
-		}
-		windows = append(windows, window)
-		return 1
-	})
-	procEnumWindows.Call(callback, 0)
+	windowsEnumMu.Lock()
+	defer windowsEnumMu.Unlock()
+	windowsWindowResults = nil
+	windowsWindowLimit = limit
+	procEnumWindows.Call(enumWindowsCallback, 0)
+	windows := windowsWindowResults
+	windowsWindowResults = nil
+	windowsWindowLimit = 0
 	return windows
 }
 

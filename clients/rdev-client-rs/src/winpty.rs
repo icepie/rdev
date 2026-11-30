@@ -21,13 +21,17 @@ use windows_sys::Win32::{
 };
 
 const STILL_ACTIVE: u32 = 259;
+// ConPTY (CreatePseudoConsole) was introduced in Windows 10 1809 (build 17763).
+const CONPTY_MIN_BUILD: u32 = 17763;
 
 pub fn is_legacy_windows() -> bool {
     let version = rtl_windows_version().or_else(get_version_ex_windows_version);
-    version.is_some_and(|(major, _minor)| major < 10)
+    version.is_some_and(|(major, _minor, build)| {
+        major < 10 || (major == 10 && build > 0 && build < CONPTY_MIN_BUILD)
+    })
 }
 
-fn rtl_windows_version() -> Option<(u32, u32)> {
+fn rtl_windows_version() -> Option<(u32, u32, u32)> {
     type RtlGetVersion = unsafe extern "system" fn(*mut OSVERSIONINFOW) -> i32;
 
     let lib = unsafe { Library::new("ntdll.dll") }.ok()?;
@@ -36,20 +40,20 @@ fn rtl_windows_version() -> Option<(u32, u32)> {
     info.dwOSVersionInfoSize = std::mem::size_of::<OSVERSIONINFOW>() as u32;
     let status = unsafe { rtl_get_version(&mut info) };
     if status >= 0 {
-        Some((info.dwMajorVersion, info.dwMinorVersion))
+        Some((info.dwMajorVersion, info.dwMinorVersion, info.dwBuildNumber))
     } else {
         None
     }
 }
 
-fn get_version_ex_windows_version() -> Option<(u32, u32)> {
+fn get_version_ex_windows_version() -> Option<(u32, u32, u32)> {
     unsafe {
         let mut info = std::mem::zeroed::<OSVERSIONINFOW>();
         info.dwOSVersionInfoSize = std::mem::size_of::<OSVERSIONINFOW>() as u32;
         if GetVersionExW(&mut info) == 0 {
             None
         } else {
-            Some((info.dwMajorVersion, info.dwMinorVersion))
+            Some((info.dwMajorVersion, info.dwMinorVersion, info.dwBuildNumber))
         }
     }
 }
@@ -258,7 +262,68 @@ impl WinptySession {
     }
 }
 
-pub fn spawn(shell: &str, command: Option<&str>, cols: i32, rows: i32) -> Result<WinptySession> {
+struct WinptyHandleGuard {
+    api: Arc<WinptyApi>,
+    pty: *mut Winpty,
+}
+
+impl WinptyHandleGuard {
+    fn into_raw(mut self) -> *mut Winpty {
+        let pty = self.pty;
+        self.pty = ptr::null_mut();
+        pty
+    }
+}
+
+impl Drop for WinptyHandleGuard {
+    fn drop(&mut self) {
+        if !self.pty.is_null() {
+            unsafe { (self.api.free)(self.pty) };
+            self.pty = ptr::null_mut();
+        }
+    }
+}
+
+fn quote_windows_arg(arg: &str) -> String {
+    if arg.is_empty() {
+        return "\"\"".to_string();
+    }
+    if !arg.chars().any(|c| c == ' ' || c == '\t' || c == '"') {
+        return arg.to_string();
+    }
+    format!("\"{}\"", arg.replace('"', "\\\""))
+}
+
+fn build_windows_env_block(extra: &[(String, String)]) -> Option<Vec<u16>> {
+    if extra.is_empty() {
+        return None;
+    }
+    let mut merged: std::collections::BTreeMap<String, (String, String)> =
+        std::collections::BTreeMap::new();
+    for (k, v) in std::env::vars() {
+        merged.insert(k.to_ascii_uppercase(), (k, v));
+    }
+    for (k, v) in extra {
+        merged.insert(k.to_ascii_uppercase(), (k.clone(), v.clone()));
+    }
+    let mut block = Vec::new();
+    for (_, (k, v)) in merged {
+        block.extend(OsStr::new(&k).encode_wide());
+        block.push(b'=' as u16);
+        block.extend(OsStr::new(&v).encode_wide());
+        block.push(0);
+    }
+    block.push(0);
+    Some(block)
+}
+
+pub fn spawn(
+    shell: &str,
+    command: Option<&str>,
+    env: &[(String, String)],
+    cols: i32,
+    rows: i32,
+) -> Result<WinptySession> {
     const WINPTY_FLAG_COLOR_ESCAPES: u64 = 0x4;
     const WINPTY_SPAWN_FLAG_AUTO_SHUTDOWN: u64 = 0x1;
 
@@ -274,31 +339,39 @@ pub fn spawn(shell: &str, command: Option<&str>, cols: i32, rows: i32) -> Result
         (api.config_set_agent_timeout)(cfg, 10000);
     }
 
-    let pty = unsafe { (api.open)(cfg, &mut err) };
+    let pty_raw = unsafe { (api.open)(cfg, &mut err) };
     unsafe { (api.config_free)(cfg) };
-    if pty.is_null() {
+    if pty_raw.is_null() {
         return Err(anyhow!(unsafe { api.take_error(&mut err) }));
     }
+    let pty_guard = WinptyHandleGuard {
+        api: api.clone(),
+        pty: pty_raw,
+    };
 
-    let conin = unsafe { open_pipe((api.conin_name)(pty), FILE_GENERIC_WRITE) }
+    let conin = unsafe { open_pipe((api.conin_name)(pty_guard.pty), FILE_GENERIC_WRITE) }
         .context("open winpty input pipe")?;
-    let conout = unsafe { open_pipe((api.conout_name)(pty), FILE_GENERIC_READ) }
+    let conout = unsafe { open_pipe((api.conout_name)(pty_guard.pty), FILE_GENERIC_READ) }
         .context("open winpty output pipe")?;
 
-    let app = wide_null(shell);
-    let cmdline = command.map(|cmd| wide_null(&format!("/c {cmd}")));
+    let quoted_shell = quote_windows_arg(shell);
+    let full_cmdline = match command {
+        Some(cmd) if !cmd.is_empty() => format!("{quoted_shell} /c {cmd}"),
+        _ => quoted_shell,
+    };
+    let cmdline = wide_null(&full_cmdline);
+    let env_block = build_windows_env_block(env);
     let spawn_cfg = unsafe {
         (api.spawn_config_new)(
             WINPTY_SPAWN_FLAG_AUTO_SHUTDOWN,
-            app.as_ptr(),
-            cmdline.as_ref().map_or(ptr::null(), |v| v.as_ptr()),
             ptr::null(),
+            cmdline.as_ptr(),
             ptr::null(),
+            env_block.as_ref().map_or(ptr::null(), |v| v.as_ptr()),
             &mut err,
         )
     };
     if spawn_cfg.is_null() {
-        unsafe { (api.free)(pty) };
         return Err(anyhow!(unsafe { api.take_error(&mut err) }));
     }
 
@@ -307,7 +380,7 @@ pub fn spawn(shell: &str, command: Option<&str>, cols: i32, rows: i32) -> Result
     let mut create_process_error = 0u32;
     let ok = unsafe {
         (api.spawn)(
-            pty,
+            pty_guard.pty,
             spawn_cfg,
             &mut process,
             &mut thread,
@@ -320,13 +393,13 @@ pub fn spawn(shell: &str, command: Option<&str>, cols: i32, rows: i32) -> Result
         unsafe { CloseHandle(thread) };
     }
     if !ok {
-        unsafe { (api.free)(pty) };
         return Err(anyhow!(
             "{}; CreateProcess error={create_process_error}",
             unsafe { api.take_error(&mut err) }
         ));
     }
 
+    let pty = pty_guard.into_raw();
     Ok(WinptySession {
         inner: Arc::new(WinptyInner { api, pty, process }),
         input: Mutex::new(conin),

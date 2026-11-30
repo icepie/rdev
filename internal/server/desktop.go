@@ -7,6 +7,7 @@ import (
 	"runtime"
 	"strconv"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/lxzan/gws"
@@ -77,6 +78,7 @@ type desktopBrowserConn struct {
 	client         *ClientConn
 	request        protocol.Message
 	authOK         bool
+	formatMode     atomic.Int32 // 0=unset (use request.Format), 1=mjpeg, 2=h264
 	writeMu        sync.Mutex
 	frameCh        chan []byte
 	frameOnce      sync.Once
@@ -111,7 +113,7 @@ func (h *desktopWSHandler) OnOpen(socket *gws.Conn) {
 		return
 	}
 
-	bc := &desktopBrowserConn{srv: h.srv, socket: socket, deviceID: client.ID, client: client, request: desktopRequestFromSession(socket), frameCh: make(chan []byte, 1), done: make(chan struct{})}
+	bc := &desktopBrowserConn{srv: h.srv, socket: socket, deviceID: client.ID, client: client, request: desktopRequestFromSession(socket), frameCh: make(chan []byte, 60), done: make(chan struct{})}
 	socket.Session().Store("desktopConn", bc)
 	if client.Password != "" && !h.adminBypass {
 		h.sendJSON(socket, desktopMsg{Op: "auth", Device: client.ID, Message: "device password required"})
@@ -143,10 +145,10 @@ func (h *desktopWSHandler) OnMessage(socket *gws.Conn, message *gws.Message) {
 	}
 	switch msg.Op {
 	case "auth", "start":
-		bc.request = mergeDesktopRequest(bc.request, msg)
 		if bc.authOK {
 			return
 		}
+		bc.request = mergeDesktopRequest(bc.request, msg)
 		if msg.Op == "start" && bc.client.Password != "" {
 			bc.writeJSON(desktopMsg{Op: "auth", Device: bc.deviceID, Message: "device password required"})
 			return
@@ -186,6 +188,7 @@ func (h *desktopWSHandler) start(bc *desktopBrowserConn) {
 		return
 	}
 	bc.authOK = true
+	bc.setFormatH264(bc.request.Format == "h264")
 	bc.session = generateID()
 	bc.srv.desktopMu.Lock()
 	bc.srv.desktops[bc.session] = &desktopRoute{id: bc.session, clientID: bc.deviceID, conn: bc}
@@ -370,32 +373,54 @@ func (bc *desktopBrowserConn) startFrameWriter() {
 	})
 }
 
+func (bc *desktopBrowserConn) setFormatH264(h264 bool) {
+	if h264 {
+		bc.formatMode.Store(2)
+		return
+	}
+	bc.formatMode.Store(1)
+}
+
+func (bc *desktopBrowserConn) isH264Format() bool {
+	switch bc.formatMode.Load() {
+	case 2:
+		return true
+	case 1:
+		return false
+	default:
+		return bc.request.Format == "h264"
+	}
+}
+
 func (bc *desktopBrowserConn) enqueueFrame(data []byte) {
 	if len(data) == 0 {
 		return
 	}
 	frame := append([]byte(nil), data...)
-	// H.264 P-frames depend on every earlier frame. Dropping a queued H.264
-	// frame corrupts the decoder chain until the next IDR, unlike MJPEG where
-	// retaining only the latest image bounds latency safely.
-	if bc.request.Format == "h264" {
+	// H.264 P-frames depend on every earlier frame. Never block the shared
+	// device read loop for a stalled browser: if the H.264 queue overflows,
+	// disconnect only this browser so other sessions keep running.
+	if bc.isH264Format() {
 		select {
 		case <-bc.done:
 			return
 		case bc.frameCh <- frame:
+			return
+		default:
+			go bc.close()
+			return
 		}
-		return
 	}
-	select {
-	case bc.frameCh <- frame:
-		return
-	default:
+	for {
+		select {
+		case <-bc.frameCh:
+		default:
+			goto sendLatest
+		}
 	}
+sendLatest:
 	select {
-	case <-bc.frameCh:
-	default:
-	}
-	select {
+	case <-bc.done:
 	case bc.frameCh <- frame:
 	default:
 	}
@@ -515,7 +540,7 @@ func (bc *desktopBrowserConn) inputError(message string) {
 func (bc *desktopBrowserConn) close() {
 	bc.once.Do(func() {
 		close(bc.done)
-		if bc.session != "" {
+		if bc.session != "" && bc.srv != nil {
 			bc.srv.desktopMu.Lock()
 			route := bc.srv.desktops[bc.session]
 			var rtc *desktopRTCConn
@@ -531,13 +556,17 @@ func (bc *desktopBrowserConn) close() {
 			if rtc != nil {
 				rtc.close(true)
 			}
-			bc.client.Send(&protocol.Message{Type: protocol.MsgDesktopClose, SessionID: bc.session})
+			if bc.client != nil {
+				bc.client.Send(&protocol.Message{Type: protocol.MsgDesktopClose, SessionID: bc.session})
+			}
 		}
-		bc.writeMu.Lock()
-		_ = bc.socket.SetWriteDeadline(time.Now().Add(2 * time.Second))
-		_ = bc.socket.WriteClose(1000, nil)
-		_ = bc.socket.SetWriteDeadline(time.Time{})
-		bc.writeMu.Unlock()
+		if bc.socket != nil {
+			bc.writeMu.Lock()
+			_ = bc.socket.SetWriteDeadline(time.Now().Add(2 * time.Second))
+			_ = bc.socket.WriteClose(1000, nil)
+			_ = bc.socket.SetWriteDeadline(time.Time{})
+			bc.writeMu.Unlock()
+		}
 	})
 }
 
@@ -547,88 +576,116 @@ func (s *Server) handleDesktopMessage(msg *protocol.Message) {
 	}
 	s.desktopMu.RLock()
 	route := s.desktops[msg.SessionID]
+	var (
+		automation *automationDesktop
+		vnc        *vncConn
+		stream     *vncDesktopStream
+		conn       *desktopBrowserConn
+	)
+	if route != nil {
+		automation = route.automation
+		vnc = route.vnc
+		stream = route.stream
+		conn = route.conn
+	}
 	s.desktopMu.RUnlock()
 	if route == nil {
 		return
 	}
-	if route.automation != nil {
-		route.automation.message(msg)
+	if automation != nil {
+		automation.message(msg)
 		return
 	}
 	switch msg.Type {
 	case protocol.MsgDesktopReady:
-		if route.vnc != nil {
-			route.vnc.handleReady(msg)
+		if vnc != nil {
+			vnc.handleReady(msg)
 			return
 		}
-		if route.stream != nil {
-			route.stream.handleReady(msg)
+		if stream != nil {
+			stream.handleReady(msg)
 			return
 		}
-		if route.conn == nil {
+		if conn == nil {
 			return
 		}
 		op := "ready"
 		if msg.Error != "" {
 			op = "error"
 		}
-		route.conn.inputMu.Lock()
-		route.conn.frameWidth = msg.Width
-		route.conn.frameHeight = msg.Height
+		conn.inputMu.Lock()
+		conn.frameWidth = msg.Width
+		conn.frameHeight = msg.Height
 		if msg.Error == "" {
-			route.conn.request.Format = msg.Format
+			conn.request.Format = msg.Format
+			conn.setFormatH264(msg.Format == "h264")
 		}
-		route.conn.inputMu.Unlock()
-		route.conn.writeJSON(desktopMsg{Op: op, Session: msg.SessionID, Width: msg.Width, Height: msg.Height, Format: msg.Format, Codec: msg.Codec, Description: msg.Description, EncoderBackend: msg.EncoderBackend, EncoderAcceleration: msg.EncoderAcceleration, Source: msg.Source, FPS: msg.FPS, InputBackend: msg.InputBackend, Desktop: msg.DesktopCapabilities, Message: msg.Error})
+		conn.inputMu.Unlock()
+		conn.writeJSON(desktopMsg{Op: op, Session: msg.SessionID, Width: msg.Width, Height: msg.Height, Format: msg.Format, Codec: msg.Codec, Description: msg.Description, EncoderBackend: msg.EncoderBackend, EncoderAcceleration: msg.EncoderAcceleration, Source: msg.Source, FPS: msg.FPS, InputBackend: msg.InputBackend, Desktop: msg.DesktopCapabilities, Message: msg.Error})
 	case protocol.MsgDesktopClipboard:
-		if route.conn == nil {
+		if conn == nil {
 			return
 		}
 		op := "clipboard_content"
 		if msg.ClipboardAction == "error" || msg.Error != "" {
 			op = "clipboard_error"
 		}
-		route.conn.writeJSON(desktopMsg{Op: op, Session: msg.SessionID, ClipboardItems: msg.ClipboardItems, Text: msg.Text, Message: msg.Error})
+		conn.writeJSON(desktopMsg{Op: op, Session: msg.SessionID, ClipboardItems: msg.ClipboardItems, Text: msg.Text, Message: msg.Error})
 	case protocol.MsgDesktopClose:
-		if route.vnc != nil {
-			route.vnc.handleClose(msg)
+		if vnc != nil {
+			vnc.handleClose(msg)
 			return
 		}
-		if route.stream != nil {
-			route.stream.handleClose(msg)
+		if stream != nil {
+			stream.handleClose(msg)
 			return
 		}
-		if route.conn == nil {
+		if conn == nil {
 			return
 		}
-		route.conn.writeJSON(desktopMsg{Op: "closed", Session: msg.SessionID, Format: msg.Format, EncoderBackend: msg.EncoderBackend, Message: msg.Error})
-		route.conn.close()
+		conn.writeJSON(desktopMsg{Op: "closed", Session: msg.SessionID, Format: msg.Format, EncoderBackend: msg.EncoderBackend, Message: msg.Error})
+		conn.close()
 	}
 }
 
 func (s *Server) handleDesktopFrame(sessionID string, data []byte) {
+	if len(data) == 0 {
+		return
+	}
 	s.desktopMu.RLock()
 	route := s.desktops[sessionID]
+	var (
+		automation *automationDesktop
+		vnc        *vncConn
+		stream     *vncDesktopStream
+		conn       *desktopBrowserConn
+	)
+	if route != nil {
+		automation = route.automation
+		vnc = route.vnc
+		stream = route.stream
+		conn = route.conn
+	}
 	s.desktopMu.RUnlock()
-	if route == nil || len(data) == 0 {
+	if route == nil {
 		return
 	}
-	if route.automation != nil {
-		route.automation.frame(data)
+	if automation != nil {
+		automation.frame(data)
 		return
 	}
-	if route.vnc != nil {
-		route.vnc.enqueueFrame(data)
+	if vnc != nil {
+		vnc.enqueueFrame(data)
 		return
 	}
-	if route.stream != nil {
-		route.stream.enqueueFrame(data)
+	if stream != nil {
+		stream.enqueueFrame(data)
 		return
 	}
-	if route.conn == nil {
+	if conn == nil {
 		return
 	}
-	route.conn.enqueueFrame(data)
+	conn.enqueueFrame(data)
 }
 
 func (s *Server) closeDesktopForClient(clientID string) {
@@ -686,11 +743,7 @@ func (s *Server) HandleDesktopWS(w http.ResponseWriter, r *http.Request) {
 			return true
 		},
 		PermessageDeflate: gws.PermessageDeflate{
-			Enabled:               true,
-			ServerContextTakeover: true,
-			ClientContextTakeover: true,
-			ClientMaxWindowBits:   15, // Do not impose client_max_window_bits on OkHttp.
-			Threshold:             256,
+			Enabled: false,
 		},
 	})
 	socket, err := upgrader.Upgrade(w, r)

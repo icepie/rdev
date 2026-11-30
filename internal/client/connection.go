@@ -120,7 +120,7 @@ type wsEventHandler struct {
 }
 
 func (h *wsEventHandler) OnOpen(socket *gws.Conn) {
-	_ = socket.SetDeadline(time.Now().Add(clientReadWait))
+	_ = socket.SetReadDeadline(time.Now().Add(clientReadWait))
 	h.client.mu.Lock()
 	h.client.conn = socket
 	h.client.transport = &wsClientTransport{conn: socket}
@@ -154,14 +154,16 @@ func (h *wsEventHandler) OnClose(socket *gws.Conn, err error) {
 }
 
 func (h *wsEventHandler) OnPing(socket *gws.Conn, payload []byte) {
-	_ = socket.SetDeadline(time.Now().Add(clientReadWait))
+	_ = socket.SetReadDeadline(time.Now().Add(clientReadWait))
 	h.client.writeMu.Lock()
+	_ = socket.SetWriteDeadline(time.Now().Add(clientWriteWait))
 	_ = socket.WritePong(payload)
+	_ = socket.SetWriteDeadline(time.Time{})
 	h.client.writeMu.Unlock()
 }
 
 func (h *wsEventHandler) OnPong(socket *gws.Conn, payload []byte) {
-	_ = socket.SetDeadline(time.Now().Add(clientReadWait))
+	_ = socket.SetReadDeadline(time.Now().Add(clientReadWait))
 }
 
 func (h *wsEventHandler) OnMessage(socket *gws.Conn, message *gws.Message) {
@@ -169,7 +171,7 @@ func (h *wsEventHandler) OnMessage(socket *gws.Conn, message *gws.Message) {
 	if !h.client.isCurrentConn(socket) {
 		return
 	}
-	_ = socket.SetDeadline(time.Now().Add(clientReadWait))
+	_ = socket.SetReadDeadline(time.Now().Add(clientReadWait))
 
 	if message.Opcode == gws.OpcodeBinary {
 		h.handleBinaryMessage(message.Bytes())
@@ -682,7 +684,7 @@ func (c *Client) handleMessage(msg *protocol.Message) {
 	case protocol.MsgDesktopCua:
 		go c.handleDesktopCua(msg)
 	case protocol.MsgDesktopClipboard:
-		c.handleDesktopClipboard(msg)
+		go c.handleDesktopClipboard(msg)
 	case protocol.MsgDesktopClose:
 		c.handleDesktopClose(msg.SessionID)
 	case protocol.MsgMetricsSubscribe:

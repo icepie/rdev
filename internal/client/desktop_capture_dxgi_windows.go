@@ -364,15 +364,18 @@ func (c *dxgiDesktopCapturer) releaseHandles() {
 // of the failed pipeline is released first: reusing a device or duplication
 // that the driver invalidated produces frames that cannot be read.
 func (c *dxgiDesktopCapturer) rebind() error {
+	// Release the failed pipeline before recreating OutputDuplication: DXGI
+	// allows only one active duplication per output in the same process.
+	c.releaseHandles()
 	fresh, err := newDXGICapturer(c.source.ID)
 	if err != nil {
 		return err
 	}
 	next, ok := fresh.(*dxgiDesktopCapturer)
 	if !ok {
+		_ = fresh.Close()
 		return errors.New("DXGI capturer returned an unexpected type")
 	}
-	c.releaseHandles()
 	c.adapter, c.output, c.output1 = next.adapter, next.output, next.output1
 	c.device, c.context, c.duplication = next.device, next.context, next.duplication
 	c.bounds, c.source = next.bounds, next.source
@@ -386,6 +389,9 @@ func (c *dxgiDesktopCapturer) Capture() (image.Image, error) {
 	defer c.mu.Unlock()
 	if c.unavailable != nil {
 		return nil, c.unavailable
+	}
+	if c.duplication == 0 {
+		return nil, errDesktopCapturerUnavailable
 	}
 	img, err := c.captureOnce()
 	if err == nil {
@@ -471,31 +477,33 @@ func (c *dxgiDesktopCapturer) captureOnce() (image.Image, error) {
 	width := int(desc.Width)
 	height := int(desc.Height)
 	img := reusableDesktopRGBA(c.lastFrame, width, height)
-	for y := 0; y < height; y++ {
-		src := unsafe.Slice((*byte)(unsafe.Pointer(mapped.Data+uintptr(y)*uintptr(mapped.RowPitch))), width*bytesPerPixel)
-		dst := img.Pix[y*img.Stride : y*img.Stride+width*4]
-		if desc.Format == dxgiFormatR16G16B16A16Float {
-			desktopScRGBRow(dst, src)
-			continue
-		}
-		if desc.Format == dxgiFormatB8G8R8A8 {
+	parallelDesktopRows(width, height, func(y0, y1 int) {
+		for y := y0; y < y1; y++ {
+			src := unsafe.Slice((*byte)(unsafe.Pointer(mapped.Data+uintptr(y)*uintptr(mapped.RowPitch))), width*bytesPerPixel)
+			dst := img.Pix[y*img.Stride : y*img.Stride+width*4]
+			if desc.Format == dxgiFormatR16G16B16A16Float {
+				desktopScRGBRow(dst, src)
+				continue
+			}
+			if desc.Format == dxgiFormatB8G8R8A8 {
+				for x := 0; x < width; x++ {
+					off := x * 4
+					dst[off] = src[off+2]
+					dst[off+1] = src[off+1]
+					dst[off+2] = src[off]
+					dst[off+3] = 255
+				}
+				continue
+			}
 			for x := 0; x < width; x++ {
 				off := x * 4
-				dst[off] = src[off+2]
+				dst[off] = src[off]
 				dst[off+1] = src[off+1]
-				dst[off+2] = src[off]
+				dst[off+2] = src[off+2]
 				dst[off+3] = 255
 			}
-			continue
 		}
-		for x := 0; x < width; x++ {
-			off := x * 4
-			dst[off] = src[off]
-			dst[off+1] = src[off+1]
-			dst[off+2] = src[off+2]
-			dst[off+3] = 255
-		}
-	}
+	})
 	c.lastFrame = img
 	return img, nil
 }
@@ -503,12 +511,19 @@ func (c *dxgiDesktopCapturer) captureOnce() (image.Image, error) {
 func (c *dxgiDesktopCapturer) acquireFrame() (uintptr, error) {
 	var frameInfo dxgiOutduplFrameInfo
 	var resource uintptr
-	hr := dxgiOutputDuplicationAcquireNextFrame(c.duplication, dxgiAcquireTimeoutMS, &frameInfo, &resource)
+	timeoutMS := uint32(dxgiAcquireTimeoutMS)
+	if c.lastFrame != nil {
+		timeoutMS = 33
+	}
+	hr := dxgiOutputDuplicationAcquireNextFrame(c.duplication, timeoutMS, &frameInfo, &resource)
 	if hr == 0 && resource != 0 {
 		return resource, nil
 	}
 	if hr == dxgiErrorWaitTimeout {
 		return 0, errDXGIFrameTimeout
+	}
+	if dxgiDeviceLost(hr) {
+		return 0, fmt.Errorf("%w: DXGI AcquireNextFrame failed: %s", errDXGIDeviceLost, formatHRESULT(hr))
 	}
 	return 0, fmt.Errorf("DXGI AcquireNextFrame failed: %s", formatHRESULT(hr))
 }

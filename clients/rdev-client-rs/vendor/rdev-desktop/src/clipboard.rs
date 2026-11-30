@@ -110,30 +110,48 @@ where
         }
     };
     let mut last_fingerprint = None;
+    let mut last_raw_fingerprint = None;
 
     loop {
         match receiver.recv_timeout(Duration::from_millis(500)) {
             Ok(Command::Get(reply)) => {
-                let result = read_clipboard(&mut clipboard);
-                if let Ok(event) = &result {
-                    last_fingerprint = Some(fingerprint(event));
-                }
-                let _ = reply.send(result);
+                let result = read_clipboard_snapshot(&mut clipboard).and_then(|snapshot| {
+                    let raw_fp = snapshot.raw_fingerprint();
+                    let event = snapshot.into_event()?;
+                    Ok((raw_fp, event))
+                });
+                let reply_result = match result {
+                    Ok((raw_fp, event)) => {
+                        last_raw_fingerprint = Some(raw_fp);
+                        last_fingerprint = Some(fingerprint(&event));
+                        Ok(event)
+                    }
+                    Err(err) => Err(err),
+                };
+                let _ = reply.send(reply_result);
             }
             Ok(Command::Set(event, reply)) => {
                 let result = write_clipboard(&mut clipboard, event);
                 if let Ok(event) = &result {
                     last_fingerprint = Some(fingerprint(event));
+                    last_raw_fingerprint = None;
                 }
                 let _ = reply.send(result);
             }
             Ok(Command::Stop) | Err(mpsc::RecvTimeoutError::Disconnected) => return,
             Err(mpsc::RecvTimeoutError::Timeout) => {
-                if let Ok(event) = read_clipboard(&mut clipboard) {
-                    let current = fingerprint(&event);
-                    if last_fingerprint != Some(current) {
-                        last_fingerprint = Some(current);
-                        let _ = sender.send_message(MessageOutbound::ClipboardContent(event));
+                if let Ok(snapshot) = read_clipboard_snapshot(&mut clipboard) {
+                    let raw_fp = snapshot.raw_fingerprint();
+                    if last_raw_fingerprint == Some(raw_fp) {
+                        continue;
+                    }
+                    last_raw_fingerprint = Some(raw_fp);
+                    if let Ok(event) = snapshot.into_event() {
+                        let current = fingerprint(&event);
+                        if last_fingerprint != Some(current) {
+                            last_fingerprint = Some(current);
+                            let _ = sender.send_message(MessageOutbound::ClipboardContent(event));
+                        }
                     }
                 }
             }
@@ -141,32 +159,70 @@ where
     }
 }
 
-fn read_clipboard(clipboard: &mut Clipboard) -> Result<ClipboardEvent, String> {
-    let mut items = Vec::new();
-    if let Ok(text) = clipboard.get_text() {
-        push_text_item(&mut items, "text/plain", text)?;
-    }
-    if let Ok(image) = clipboard.get_image() {
-        let png = encode_png(&image)?;
-        push_binary_item(&mut items, "image/png", &png)?;
-    }
-    if let Ok(files) = clipboard.get().file_list() {
-        if !files.is_empty() {
-            let uris = files
-                .iter()
-                .map(|path| path_to_file_uri(path))
-                .collect::<Vec<_>>()
-                .join("\r\n");
-            push_text_item(&mut items, "text/uri-list", uris)?;
+struct RawClipboardSnapshot {
+    text: Option<String>,
+    image: Option<ImageData<'static>>,
+    uris: Option<String>,
+}
+
+impl RawClipboardSnapshot {
+    fn raw_fingerprint(&self) -> u64 {
+        let mut hasher = DefaultHasher::new();
+        self.text.hash(&mut hasher);
+        if let Some(image) = &self.image {
+            true.hash(&mut hasher);
+            image.width.hash(&mut hasher);
+            image.height.hash(&mut hasher);
+            image.bytes.as_ref().hash(&mut hasher);
+        } else {
+            false.hash(&mut hasher);
         }
+        self.uris.hash(&mut hasher);
+        hasher.finish()
     }
-    if items.is_empty() {
+
+    fn into_event(self) -> Result<ClipboardEvent, String> {
+        let mut items = Vec::new();
+        let mut total_bytes = 0usize;
+        if let Some(text) = self.text {
+            push_text_item(&mut items, &mut total_bytes, "text/plain", text)?;
+        }
+        if let Some(image) = self.image {
+            let png = encode_png(&image)?;
+            push_binary_item(&mut items, &mut total_bytes, "image/png", &png)?;
+        }
+        if let Some(uris) = self.uris {
+            push_text_item(&mut items, &mut total_bytes, "text/uri-list", uris)?;
+        }
+        if items.is_empty() {
+            return Err("clipboard has no supported content".to_string());
+        }
+        Ok(ClipboardEvent {
+            text: plain_text(&items).unwrap_or_default(),
+            items,
+        })
+    }
+}
+
+fn read_clipboard_snapshot(clipboard: &mut Clipboard) -> Result<RawClipboardSnapshot, String> {
+    let text = clipboard.get_text().ok();
+    let image = clipboard.get_image().ok();
+    let uris = clipboard
+        .get()
+        .file_list()
+        .ok()
+        .filter(|files| !files.is_empty())
+        .map(|files| {
+            files
+                .iter()
+                .map(path_to_file_uri)
+                .collect::<Vec<_>>()
+                .join("\r\n")
+        });
+    if text.is_none() && image.is_none() && uris.is_none() {
         return Err("clipboard has no supported content".to_string());
     }
-    Ok(ClipboardEvent {
-        text: plain_text(&items).unwrap_or_default(),
-        items,
-    })
+    Ok(RawClipboardSnapshot { text, image, uris })
 }
 
 fn write_clipboard(
@@ -259,22 +315,22 @@ fn decode_binary(item: &ClipboardItem) -> Result<Vec<u8>, String> {
         .map_err(|err| format!("invalid base64 clipboard payload: {err}"))
 }
 
-fn push_text_item(items: &mut Vec<ClipboardItem>, mime: &str, text: String) -> Result<(), String> {
-    push_binary_item(items, mime, text.as_bytes())
+fn push_text_item(
+    items: &mut Vec<ClipboardItem>,
+    total_bytes: &mut usize,
+    mime: &str,
+    text: String,
+) -> Result<(), String> {
+    push_binary_item(items, total_bytes, mime, text.as_bytes())
 }
 
 fn push_binary_item(
     items: &mut Vec<ClipboardItem>,
+    total_bytes: &mut usize,
     mime: &str,
     bytes: &[u8],
 ) -> Result<(), String> {
-    let existing = items.iter().try_fold(0usize, |sum, item| {
-        BASE64
-            .decode(&item.data)
-            .map(|data| sum.saturating_add(data.len()))
-            .map_err(|err| format!("invalid base64 clipboard payload: {err}"))
-    })?;
-    let total = existing
+    let total = total_bytes
         .checked_add(bytes.len())
         .ok_or_else(|| "clipboard payload is too large".to_string())?;
     if total > MAX_CLIPBOARD_BYTES {
@@ -282,6 +338,7 @@ fn push_binary_item(
             "clipboard payload exceeds {MAX_CLIPBOARD_BYTES} bytes"
         ));
     }
+    *total_bytes = total;
     items.push(ClipboardItem {
         mime: mime.to_string(),
         data: BASE64.encode(bytes),

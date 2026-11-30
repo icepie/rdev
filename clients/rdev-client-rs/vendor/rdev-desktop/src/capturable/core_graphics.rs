@@ -147,7 +147,7 @@ impl Recorder for RecorderCGDisplay {
 pub struct CGWindowCapturable {
     id: CGWindowID,
     name: String,
-    cursor_id: CGWindowID,
+    cursor_id: Option<CGWindowID>,
     bounds: CGRect,
     geometry_relative: (f64, f64, f64, f64),
     last_geometry_update: Instant,
@@ -217,13 +217,12 @@ impl Recorder for RecorderCGWindow {
         self.win.update_geometry()?;
         let img = CGDisplay::screenshot_from_windows(
             self.win.bounds,
-            if self.capture_cursor {
-                CFArray::from_copyable(&[
-                    self.win.cursor_id as *const c_void,
+            match (self.capture_cursor, self.win.cursor_id) {
+                (true, Some(cursor_id)) => CFArray::from_copyable(&[
+                    cursor_id as *const c_void,
                     self.win.id as *const c_void,
-                ])
-            } else {
-                CFArray::from_copyable(&[self.win.id as *const c_void])
+                ]),
+                _ => CFArray::from_copyable(&[self.win.id as *const c_void]),
             },
             0,
         );
@@ -265,18 +264,26 @@ fn get_window_infos() -> Vec<WindowInfo> {
         for w in wins.iter() {
             let w: CFDictionary<*const c_void, *const c_void> =
                 unsafe { CFDictionary::wrap_under_get_rule(*w as CFDictionaryRef) };
-            let id = w.get(unsafe { window::kCGWindowNumber }.to_void());
-            let id = unsafe { CFNumber::wrap_under_get_rule(*id as CFNumberRef) }
-                .to_i64()
-                .unwrap() as CGWindowID;
+            let Some(id_ptr) = w.find(unsafe { window::kCGWindowNumber }.to_void()) else {
+                continue;
+            };
+            let Some(id) =
+                unsafe { CFNumber::wrap_under_get_rule(*id_ptr as CFNumberRef) }.to_i64()
+            else {
+                continue;
+            };
+            let id = id as CGWindowID;
 
-            let bounds = w.get(unsafe { window::kCGWindowBounds }.to_void());
-            let bounds = unsafe { CFDictionary::wrap_under_get_rule(*bounds as CFDictionaryRef) };
-            let bounds = CGRect::from_dict_representation(&bounds).unwrap();
+            let Some(bounds_ptr) = w.find(unsafe { window::kCGWindowBounds }.to_void()) else {
+                continue;
+            };
+            let bounds = unsafe { CFDictionary::wrap_under_get_rule(*bounds_ptr as CFDictionaryRef) };
+            let Some(bounds) = CGRect::from_dict_representation(&bounds) else {
+                continue;
+            };
 
-            let name = match w.find(unsafe { window::kCGWindowName }.to_void()) {
-                Some(n) => n,
-                None => continue,
+            let Some(name) = w.find(unsafe { window::kCGWindowName }.to_void()) else {
+                continue;
             };
 
             let name = unsafe { CFString::wrap_under_get_rule(*name as CFStringRef) };
@@ -297,11 +304,14 @@ pub fn screen_coordsys() -> Result<(f64, f64, f64, f64), Box<dyn Error>> {
         .iter()
         .map(|id| CGDisplay::new(*id).bounds())
         .collect();
-    let mut x0 = 0.0;
-    let mut x1 = 0.0;
-    let mut y0 = 0.0;
-    let mut y1 = 0.0;
-    for r in rects.iter() {
+    let Some(first) = rects.first() else {
+        return Err(Box::new(CGError("No active displays found".into())));
+    };
+    let mut x0 = first.origin.x;
+    let mut x1 = first.origin.x + first.size.width;
+    let mut y0 = first.origin.y;
+    let mut y1 = first.origin.y + first.size.height;
+    for r in rects.iter().skip(1) {
         let r_x0 = r.origin.x;
         let r_x1 = r_x0 + r.size.width;
         let r_y0 = r.origin.y;
@@ -311,7 +321,14 @@ pub fn screen_coordsys() -> Result<(f64, f64, f64, f64), Box<dyn Error>> {
         y0 = f64::min(y0, r_y0);
         y1 = f64::max(y1, r_y1);
     }
-    Ok((x0, y0, x1 - x0, y1 - y0))
+    let width = x1 - x0;
+    let height = y1 - y0;
+    if width <= 0.0 || height <= 0.0 {
+        return Err(Box::new(CGError(format!(
+            "Invalid display bounds: {width}x{height}"
+        ))));
+    }
+    Ok((x0, y0, width, height))
 }
 
 pub fn get_displays() -> Result<Vec<CGDisplayCapturable>, Box<dyn Error>> {
@@ -328,11 +345,10 @@ pub fn get_windows() -> Result<Vec<CGWindowCapturable>, Box<dyn Error>> {
     let cursor_id = window_infos
         .iter()
         .find(|w| w.name == "Cursor")
-        .ok_or_else(|| CGError("No Cursor found!".into()))?
-        .id;
+        .map(|w| w.id);
     Ok(window_infos
         .iter()
-        .filter(|w| w.id != cursor_id)
+        .filter(|w| Some(w.id) != cursor_id)
         .map(|w| CGWindowCapturable {
             id: w.id,
             name: w.name.clone(),

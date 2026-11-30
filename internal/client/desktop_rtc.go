@@ -2,14 +2,19 @@ package client
 
 import (
 	"encoding/json"
+	"log"
+	"strings"
 
 	"github.com/pion/webrtc/v4"
 	"rdev/internal/protocol"
 )
 
+const desktopRTCMaxBufferedBytes = 4 << 20
+
 type desktopRTCSession struct {
 	rtcPeer
 	client    *Client
+	session   *desktopSession
 	sessionID string
 	closed    bool
 }
@@ -49,11 +54,11 @@ func (c *Client) handleDesktopRTCSignal(msg *protocol.Message) {
 	}
 	rtc := session.rtc
 	if msg.RTCType == "offer" {
-		if rtc != nil {
+		if rtc != nil && !rtc.isClosed() {
 			session.rtcMu.Unlock()
 			return
 		}
-		rtc = &desktopRTCSession{client: c, sessionID: msg.SessionID}
+		rtc = &desktopRTCSession{client: c, session: session, sessionID: msg.SessionID}
 		session.rtc = rtc
 	}
 	session.rtcMu.Unlock()
@@ -67,7 +72,13 @@ func (c *Client) handleDesktopRTCSignal(msg *protocol.Message) {
 
 	switch msg.RTCType {
 	case "offer":
-		rtc.acceptOffer(msg.RTCData, msg.IceServers)
+		raw := append(json.RawMessage(nil), msg.RTCData...)
+		var servers *[]protocol.IceServer
+		if msg.IceServers != nil {
+			copied := append([]protocol.IceServer(nil), (*msg.IceServers)...)
+			servers = &copied
+		}
+		go rtc.acceptOffer(raw, servers)
 	case "candidate":
 		var candidate webrtc.ICECandidateInit
 		if len(msg.RTCData) == 0 || json.Unmarshal(msg.RTCData, &candidate) != nil {
@@ -75,6 +86,13 @@ func (c *Client) handleDesktopRTCSignal(msg *protocol.Message) {
 		}
 		rtc.addCandidate(candidate)
 	}
+}
+
+func (r *desktopRTCSession) isClosed() bool {
+	r.mu.Lock()
+	closed := r.closed
+	r.mu.Unlock()
+	return closed
 }
 
 func (r *desktopRTCSession) acceptOffer(raw json.RawMessage, iceServers *[]protocol.IceServer) {
@@ -123,6 +141,9 @@ func (r *desktopRTCSession) acceptChannel(channel *webrtc.DataChannel) {
 }
 
 func (r *desktopRTCSession) addCandidate(candidate webrtc.ICECandidateInit) {
+	if strings.TrimSpace(candidate.Candidate) == "" {
+		return
+	}
 	r.mu.Lock()
 	if r.closed {
 		r.mu.Unlock()
@@ -132,7 +153,7 @@ func (r *desktopRTCSession) addCandidate(candidate webrtc.ICECandidateInit) {
 	r.mu.Unlock()
 	if peer != nil {
 		if err := peer.AddICECandidate(candidate); err != nil {
-			r.close()
+			log.Printf("desktop rtc ICE candidate ignored: %v", err)
 		}
 	}
 }
@@ -156,7 +177,12 @@ func (r *desktopRTCSession) send(payload []byte) bool {
 	if closed || channel == nil || channel.ReadyState() != webrtc.DataChannelStateOpen {
 		return false
 	}
+	if channel.BufferedAmount() > desktopRTCMaxBufferedBytes {
+		r.close()
+		return false
+	}
 	if err := channel.Send(payload); err != nil {
+		r.close()
 		return false
 	}
 	return true
@@ -175,6 +201,13 @@ func (r *desktopRTCSession) close() {
 	r.channel = nil
 	r.pending = nil
 	r.mu.Unlock()
+	if r.session != nil {
+		r.session.rtcMu.Lock()
+		if r.session.rtc == r {
+			r.session.rtc = nil
+		}
+		r.session.rtcMu.Unlock()
+	}
 	if channel != nil {
 		_ = channel.Close()
 	}

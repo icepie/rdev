@@ -24,6 +24,17 @@ impl CError {
         }
     }
 
+    pub fn from_message(msg: &str) -> Self {
+        let mut err = Self::new();
+        err.code = 1;
+        let bytes = msg.as_bytes();
+        let len = bytes.len().min(err.error_str.len() - 1);
+        for (dst, &src) in err.error_str.iter_mut().take(len).zip(bytes.iter()) {
+            *dst = src as c_char;
+        }
+        err
+    }
+
     pub fn is_err(&self) -> bool {
         self.code != 0
     }

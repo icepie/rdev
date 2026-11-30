@@ -12,7 +12,7 @@ use std::{
 use tokio::{
     io::{AsyncRead, AsyncReadExt, AsyncWriteExt},
     process::Command,
-    sync::mpsc,
+    sync::{mpsc, watch},
 };
 use tracing::warn;
 
@@ -47,9 +47,15 @@ pub enum SessionInput {
     Close,
 }
 
+#[derive(Clone)]
+struct SessionEntry {
+    tx: mpsc::Sender<SessionInput>,
+    close: watch::Sender<bool>,
+}
+
 #[derive(Clone, Default)]
 pub struct SessionManager {
-    sessions: Arc<Mutex<HashMap<String, mpsc::Sender<SessionInput>>>>,
+    sessions: Arc<Mutex<HashMap<String, SessionEntry>>>,
 }
 
 impl SessionManager {
@@ -68,21 +74,28 @@ impl SessionManager {
             return Err(anyhow!("new_session missing sessionId"));
         }
         let (tx, rx) = mpsc::channel(1024);
+        let (close_tx, close_rx) = watch::channel(false);
         {
             let mut sessions = self.sessions.lock().unwrap();
             if sessions.contains_key(&session_id) {
                 return Err(anyhow!("session already exists"));
             }
-            sessions.insert(session_id.clone(), tx);
+            sessions.insert(
+                session_id.clone(),
+                SessionEntry {
+                    tx,
+                    close: close_tx,
+                },
+            );
         }
         let manager = self.clone();
         spawn_tokio_thread(format!("rdev-session-{session_id}"), async move {
             let result = if msg.subsystem == "sftp" {
                 run_sftp(msg, rx, outbound.clone()).await
             } else if msg.pty {
-                run_pty(msg, shell, rx, outbound.clone()).await
+                run_pty(msg, shell, rx, close_rx, outbound.clone()).await
             } else {
-                run_exec(msg, shell, rx, outbound.clone()).await
+                run_exec(msg, shell, rx, close_rx, outbound.clone()).await
             };
             if let Err(err) = result {
                 warn!("session {session_id} failed: {err:#}");
@@ -100,70 +113,77 @@ impl SessionManager {
         Ok(())
     }
 
-    pub fn send_data_nowait(&self, session_id: &str, data: Vec<u8>) {
-        let tx = self.sessions.lock().unwrap().get(session_id).cloned();
-        if let Some(tx) = tx {
-            let _ = tx.try_send(SessionInput::Data(data));
+    /// Returns false when the session's input queue overflowed and the session
+    /// was torn down so callers can also release auxiliary state and notify peer.
+    pub fn send_data_nowait(&self, session_id: &str, data: Vec<u8>) -> bool {
+        let entry = self.sessions.lock().unwrap().get(session_id).cloned();
+        if let Some(entry) = entry {
+            match entry.tx.try_send(SessionInput::Data(data)) {
+                Ok(()) => return true,
+                Err(mpsc::error::TrySendError::Full(_)) => {
+                    warn!("session {session_id} stdin queue full; closing stalled session");
+                    self.close_nowait(session_id);
+                    return false;
+                }
+                Err(mpsc::error::TrySendError::Closed(_)) => return true,
+            }
         }
+        true
     }
 
     pub async fn send_data(&self, session_id: &str, data: Vec<u8>) {
-        self.send_data_nowait(session_id, data);
+        let _ = self.send_data_nowait(session_id, data);
     }
+
     pub async fn send_data_reliable(&self, session_id: &str, data: Vec<u8>) -> Result<()> {
         let tx = self
             .sessions
             .lock()
             .unwrap()
             .get(session_id)
-            .cloned()
+            .map(|entry| entry.tx.clone())
             .ok_or_else(|| anyhow!("session is closed"))?;
         tx.send(SessionInput::Data(data))
             .await
             .map_err(|_| anyhow!("session is closed"))
     }
 
+    pub fn close_nowait(&self, session_id: &str) {
+        let entry = self.sessions.lock().unwrap().remove(session_id);
+        if let Some(entry) = entry {
+            let _ = entry.close.send(true);
+            let _ = entry.tx.try_send(SessionInput::Close);
+        }
+    }
+
     pub fn close_all_nowait(&self) {
         let sessions = std::mem::take(&mut *self.sessions.lock().unwrap());
-        for (_, tx) in sessions {
-            tokio::spawn(async move {
-                let _ = tx.send(SessionInput::Close).await;
-            });
+        for (_, entry) in sessions {
+            let _ = entry.close.send(true);
+            let _ = entry.tx.try_send(SessionInput::Close);
         }
     }
 
     pub async fn stdin_close(&self, session_id: &str) {
-        let tx = self.sessions.lock().unwrap().get(session_id).cloned();
-        if let Some(tx) = tx {
-            let _ = tx.send(SessionInput::StdinClose).await;
+        let entry = self.sessions.lock().unwrap().get(session_id).cloned();
+        if let Some(entry) = entry {
+            let _ = entry.tx.try_send(SessionInput::StdinClose);
         }
     }
 
     pub async fn resize(&self, session_id: &str, rows: u16, cols: u16) {
-        let tx = self.sessions.lock().unwrap().get(session_id).cloned();
-        if let Some(tx) = tx {
-            let _ = tx.send(SessionInput::Resize { rows, cols }).await;
+        let entry = self.sessions.lock().unwrap().get(session_id).cloned();
+        if let Some(entry) = entry {
+            let _ = entry.tx.try_send(SessionInput::Resize { rows, cols });
         }
     }
 
     pub async fn close(&self, session_id: &str) {
-        let tx = self.sessions.lock().unwrap().remove(session_id);
-        if let Some(tx) = tx {
-            let _ = tx.send(SessionInput::Close).await;
-        }
+        self.close_nowait(session_id);
     }
 
     pub async fn close_all(&self) {
-        let sessions: Vec<_> = self
-            .sessions
-            .lock()
-            .unwrap()
-            .drain()
-            .map(|(_, tx)| tx)
-            .collect();
-        for tx in sessions {
-            let _ = tx.send(SessionInput::Close).await;
-        }
+        self.close_all_nowait();
     }
 
     fn remove(&self, session_id: &str) {
@@ -175,6 +195,7 @@ async fn run_exec(
     msg: Message,
     shell: Option<String>,
     mut rx: mpsc::Receiver<SessionInput>,
+    mut close_rx: watch::Receiver<bool>,
     outbound: mpsc::Sender<OutboundEvent>,
 ) -> Result<()> {
     let session_id = msg.session_id.clone();
@@ -191,14 +212,14 @@ async fn run_exec(
     let stderr = child.stderr.take().context("child stderr unavailable")?;
     let decode_terminal_output = cfg!(windows) && msg.pty;
 
-    pipe_async_reader(
+    let stdout_task = pipe_async_reader(
         session_id.clone(),
         BIN_DATA,
         &outbound,
         stdout,
         decode_terminal_output,
     );
-    pipe_async_reader(
+    let stderr_task = pipe_async_reader(
         session_id.clone(),
         BIN_STDERR,
         &outbound,
@@ -206,15 +227,27 @@ async fn run_exec(
         decode_terminal_output,
     );
 
-    let mut tick = tokio::time::interval(std::time::Duration::from_millis(100));
-    loop {
+    let exit_code = loop {
+        if *close_rx.borrow() {
+            let _ = child.kill().await;
+            drop(stdin.take());
+            break child
+                .wait()
+                .await
+                .ok()
+                .and_then(|s| s.code())
+                .unwrap_or(-1);
+        }
         tokio::select! {
-            _ = tick.tick() => {
-                if let Some(status) = child.try_wait()? {
-                    drop(stdin.take());
-                    send_exit_and_close(&outbound, &session_id, status.code().unwrap_or(-1)).await;
-                    return Ok(());
-                }
+            biased;
+            _ = close_rx.changed() => {
+                let _ = child.kill().await;
+                drop(stdin.take());
+                break child.wait().await.ok().and_then(|s| s.code()).unwrap_or(-1);
+            }
+            status = child.wait() => {
+                drop(stdin.take());
+                break status?.code().unwrap_or(-1);
             }
             input = rx.recv() => {
                 match input {
@@ -232,20 +265,23 @@ async fn run_exec(
                         drop(stdin.take());
                     }
                     Some(SessionInput::Resize { .. }) => {}
-                    Some(SessionInput::Close) => {
+                    Some(SessionInput::Close) | None => {
                         let _ = child.kill().await;
                         drop(stdin.take());
-                        let status = child.wait().await?;
-                        send_exit_and_close(&outbound, &session_id, status.code().unwrap_or(-1)).await;
-                        return Ok(());
-                    }
-                    None => {
-                        drop(stdin.take());
+                        break child.wait().await.ok().and_then(|s| s.code()).unwrap_or(-1);
                     }
                 }
             }
         }
-    }
+    };
+
+    let _ = tokio::time::timeout(std::time::Duration::from_secs(2), async {
+        let _ = stdout_task.await;
+        let _ = stderr_task.await;
+    })
+    .await;
+    send_exit_and_close(&outbound, &session_id, exit_code).await;
+    Ok(())
 }
 
 fn pipe_async_reader<R>(
@@ -254,21 +290,52 @@ fn pipe_async_reader<R>(
     outbound: &mpsc::Sender<OutboundEvent>,
     mut reader: R,
     decode_terminal_output: bool,
-) where
+) -> tokio::task::JoinHandle<()>
+where
     R: AsyncRead + Unpin + Send + 'static,
 {
     let outbound = outbound.clone();
     tokio::spawn(async move {
         let mut buf = vec![0u8; 32 * 1024];
+        let mut pending: Vec<u8> = Vec::new();
         loop {
             match reader.read(&mut buf).await {
-                Ok(0) => break,
+                Ok(0) => {
+                    if !pending.is_empty() {
+                        let payload = terminal_output_payload(&pending, decode_terminal_output);
+                        let _ = outbound
+                            .send(OutboundEvent::Binary {
+                                typ,
+                                id: session_id.clone(),
+                                payload,
+                            })
+                            .await;
+                    }
+                    break;
+                }
                 Ok(n) => {
+                    let payload = if decode_terminal_output {
+                        pending.extend_from_slice(&buf[..n]);
+                        let split = split_trailing_incomplete_utf8(&pending);
+                        let chunk = &pending[..split];
+                        let out = if chunk.is_empty() {
+                            Vec::new()
+                        } else {
+                            terminal_output_payload(chunk, true)
+                        };
+                        pending.drain(..split);
+                        out
+                    } else {
+                        buf[..n].to_vec()
+                    };
+                    if payload.is_empty() {
+                        continue;
+                    }
                     if outbound
                         .send(OutboundEvent::Binary {
                             typ,
                             id: session_id.clone(),
-                            payload: terminal_output_payload(&buf[..n], decode_terminal_output),
+                            payload,
                         })
                         .await
                         .is_err()
@@ -279,7 +346,18 @@ fn pipe_async_reader<R>(
                 Err(_) => break,
             }
         }
-    });
+    })
+}
+
+/// If `bytes` is valid UTF-8 followed by 1..3 bytes of an incomplete UTF-8
+/// sequence at the end, returns the index where the incomplete tail starts so
+/// it can be carried over to the next read.
+fn split_trailing_incomplete_utf8(bytes: &[u8]) -> usize {
+    match std::str::from_utf8(bytes) {
+        Ok(_) => bytes.len(),
+        Err(err) if err.error_len().is_none() => err.valid_up_to(),
+        Err(_) => bytes.len(),
+    }
 }
 
 fn terminal_output_payload(bytes: &[u8], decode_terminal_output: bool) -> Vec<u8> {
@@ -347,9 +425,10 @@ async fn run_pty(
     msg: Message,
     shell: Option<String>,
     rx: mpsc::Receiver<SessionInput>,
+    close_rx: watch::Receiver<bool>,
     outbound: mpsc::Sender<OutboundEvent>,
 ) -> Result<()> {
-    run_pty_platform(msg, shell, rx, outbound).await
+    run_pty_platform(msg, shell, rx, close_rx, outbound).await
 }
 
 #[cfg(windows)]
@@ -357,23 +436,33 @@ async fn run_pty_platform(
     msg: Message,
     shell: Option<String>,
     rx: mpsc::Receiver<SessionInput>,
+    close_rx: watch::Receiver<bool>,
     outbound: mpsc::Sender<OutboundEvent>,
 ) -> Result<()> {
-    let shell_for_fallback = shell.clone();
+    let shell_for_winpty = shell.clone();
+    let shell_for_pipe = shell.clone();
     if crate::winpty::is_legacy_windows() {
-        match run_winpty_pty(msg.clone(), shell, rx, outbound.clone()).await {
+        match run_winpty_pty(msg.clone(), shell, rx, close_rx.clone(), outbound.clone()).await {
             Ok(()) => Ok(()),
             Err((msg, rx, err)) => {
                 warn!("WinPTY terminal start failed, falling back to pipe shell: {err:#}");
-                run_exec(msg, shell_for_fallback, rx, outbound).await
+                run_exec(msg, shell_for_pipe, rx, close_rx, outbound).await
             }
         }
     } else {
-        match run_conpty_pty(msg.clone(), shell, rx, outbound.clone()).await {
+        match run_conpty_pty(msg.clone(), shell, rx, close_rx.clone(), outbound.clone()).await {
             Ok(()) => Ok(()),
             Err((msg, rx, err)) => {
-                warn!("ConPTY terminal start failed, falling back to pipe shell: {err:#}");
-                run_exec(msg, shell_for_fallback, rx, outbound).await
+                warn!("ConPTY terminal start failed ({err:#}), trying WinPTY fallback");
+                match run_winpty_pty(msg, shell_for_winpty, rx, close_rx.clone(), outbound.clone())
+                    .await
+                {
+                    Ok(()) => Ok(()),
+                    Err((msg, rx, winpty_err)) => {
+                        warn!("WinPTY fallback failed ({winpty_err:#}), falling back to pipe shell");
+                        run_exec(msg, shell_for_pipe, rx, close_rx, outbound).await
+                    }
+                }
             }
         }
     }
@@ -384,6 +473,7 @@ async fn run_conpty_pty(
     msg: Message,
     shell: Option<String>,
     mut rx: mpsc::Receiver<SessionInput>,
+    mut close_rx: watch::Receiver<bool>,
     outbound: mpsc::Sender<OutboundEvent>,
 ) -> std::result::Result<(), (Message, mpsc::Receiver<SessionInput>, anyhow::Error)> {
     use portable_pty::{native_pty_system, CommandBuilder, PtySize};
@@ -424,36 +514,51 @@ async fn run_conpty_pty(
         Err(err) => return Err((msg, rx, err)),
     };
     tracing::info!("Windows PTY started via ConPTY/portable-pty");
-    pipe_blocking_reader(session_id.clone(), BIN_DATA, &outbound, reader);
+    let read_done = pipe_blocking_reader(session_id.clone(), BIN_DATA, &outbound, reader);
+    let (write_tx, write_rx) = std::sync::mpsc::sync_channel::<Vec<u8>>(64);
+    std::thread::spawn(move || {
+        while let Ok(data) = write_rx.recv() {
+            if writer.write_all(&data).is_err() || writer.flush().is_err() {
+                break;
+            }
+        }
+    });
 
     let mut tick = tokio::time::interval(std::time::Duration::from_millis(100));
-    loop {
+    let exit_code = loop {
+        if *close_rx.borrow() {
+            let _ = child.kill();
+            break -1;
+        }
         tokio::select! {
+            biased;
+            _ = close_rx.changed() => {
+                let _ = child.kill();
+                break -1;
+            }
             _ = tick.tick() => {
                 match child.try_wait() {
-                    Ok(Some(status)) => {
-                        send_exit_and_close(&outbound, &session_id, status.exit_code() as i32).await;
-                        return Ok(());
-                    }
+                    Ok(Some(status)) => break status.exit_code() as i32,
                     Ok(None) => {}
                     Err(err) => {
                         warn!("ConPTY exit status failed: {err:#}");
-                        send_exit_and_close(&outbound, &session_id, -1).await;
-                        return Ok(());
+                        break -1;
                     }
                 }
             }
             input = rx.recv() => {
                 match input {
                     Some(SessionInput::Data(data)) => {
-                        let _ = writer.write_all(&data);
-                        let _ = writer.flush();
+                        if write_tx.try_send(data).is_err() {
+                            warn!("ConPTY stdin writer stalled for {session_id}; closing session");
+                            let _ = child.kill();
+                            break -1;
+                        }
                     }
                     Some(SessionInput::StdinClose) => {}
-                    Some(SessionInput::Close) => {
+                    Some(SessionInput::Close) | None => {
                         let _ = child.kill();
-                        send_exit_and_close(&outbound, &session_id, -1).await;
-                        return Ok(());
+                        break -1;
                     }
                     Some(SessionInput::Resize { rows, cols }) => {
                         let _ = master.resize(PtySize {
@@ -463,11 +568,15 @@ async fn run_conpty_pty(
                             pixel_height: 0,
                         });
                     }
-                    None => return Ok(()),
                 }
             }
         }
-    }
+    };
+    drop(write_tx);
+    drop(master);
+    let _ = tokio::time::timeout(std::time::Duration::from_millis(500), read_done).await;
+    send_exit_and_close(&outbound, &session_id, exit_code).await;
+    Ok(())
 }
 
 #[cfg(windows)]
@@ -475,6 +584,7 @@ async fn run_winpty_pty(
     msg: Message,
     shell: Option<String>,
     mut rx: mpsc::Receiver<SessionInput>,
+    mut close_rx: watch::Receiver<bool>,
     outbound: mpsc::Sender<OutboundEvent>,
 ) -> std::result::Result<(), (Message, mpsc::Receiver<SessionInput>, anyhow::Error)> {
     let session_id = msg.session_id.clone();
@@ -484,9 +594,14 @@ async fn run_winpty_pty(
     } else {
         Some(msg.command.clone())
     };
+    let mut env = parse_env(&msg.env);
+    if !msg.term.is_empty() {
+        env.push(("TERM".to_string(), msg.term.clone()));
+    }
     let pty = match crate::winpty::spawn(
         &shell,
         command.as_deref(),
+        &env,
         nonzero(msg.cols, 80) as i32,
         nonzero(msg.rows, 24) as i32,
     ) {
@@ -500,44 +615,64 @@ async fn run_winpty_pty(
         Some(output) => output,
         None => return Err((msg, rx, anyhow!("winpty output pipe unavailable"))),
     };
-    pipe_blocking_reader(session_id.clone(), BIN_DATA, &outbound, output);
+    let read_done = pipe_blocking_reader(session_id.clone(), BIN_DATA, &outbound, output);
+    let (write_tx, write_rx) = std::sync::mpsc::sync_channel::<Vec<u8>>(64);
+    let writer_pty = pty.clone();
+    std::thread::spawn(move || {
+        while let Ok(data) = write_rx.recv() {
+            if writer_pty.write(&data).is_err() {
+                break;
+            }
+        }
+    });
 
     let mut tick = tokio::time::interval(std::time::Duration::from_millis(100));
-    loop {
+    let exit_code = loop {
+        if *close_rx.borrow() {
+            pty.terminate();
+            break -1;
+        }
         tokio::select! {
+            biased;
+            _ = close_rx.changed() => {
+                pty.terminate();
+                break -1;
+            }
             _ = tick.tick() => {
                 match pty.exit_status() {
-                    Ok(Some(code)) => {
-                        send_exit_and_close(&outbound, &session_id, code).await;
-                        return Ok(());
-                    }
+                    Ok(Some(code)) => break code,
                     Ok(None) => {}
                     Err(err) => {
                         warn!("winpty exit status failed: {err:#}");
-                        send_exit_and_close(&outbound, &session_id, -1).await;
-                        return Ok(());
+                        break -1;
                     }
                 }
             }
             input = rx.recv() => {
                 match input {
                     Some(SessionInput::Data(data)) => {
-                        let _ = pty.write(&data);
+                        if write_tx.try_send(data).is_err() {
+                            warn!("winpty stdin writer stalled for {session_id}; closing session");
+                            pty.terminate();
+                            break -1;
+                        }
                     }
                     Some(SessionInput::StdinClose) => {}
-                    Some(SessionInput::Close) => {
+                    Some(SessionInput::Close) | None => {
                         pty.terminate();
-                        send_exit_and_close(&outbound, &session_id, -1).await;
-                        return Ok(());
+                        break -1;
                     }
                     Some(SessionInput::Resize { rows, cols }) => {
                         let _ = pty.resize(nonzero(cols, 80) as i32, nonzero(rows, 24) as i32);
                     }
-                    None => return Ok(()),
                 }
             }
         }
-    }
+    };
+    drop(write_tx);
+    let _ = tokio::time::timeout(std::time::Duration::from_millis(500), read_done).await;
+    send_exit_and_close(&outbound, &session_id, exit_code).await;
+    Ok(())
 }
 
 #[cfg(windows)]
@@ -546,10 +681,12 @@ fn pipe_blocking_reader<R>(
     typ: u8,
     outbound: &mpsc::Sender<OutboundEvent>,
     mut reader: R,
-) where
+) -> tokio::sync::oneshot::Receiver<()>
+where
     R: std::io::Read + Send + 'static,
 {
     let outbound = outbound.clone();
+    let (done_tx, done_rx) = tokio::sync::oneshot::channel();
     std::thread::spawn(move || {
         let mut buf = vec![0u8; 32 * 1024];
         loop {
@@ -570,7 +707,9 @@ fn pipe_blocking_reader<R>(
                 Err(_) => break,
             }
         }
+        let _ = done_tx.send(());
     });
+    done_rx
 }
 
 #[cfg(not(windows))]
@@ -578,43 +717,87 @@ async fn run_pty_platform(
     msg: Message,
     shell: Option<String>,
     mut rx: mpsc::Receiver<SessionInput>,
+    mut close_rx: watch::Receiver<bool>,
     outbound: mpsc::Sender<OutboundEvent>,
 ) -> Result<()> {
     let session_id = msg.session_id.clone();
-    let (control_tx, control_rx) = std::sync::mpsc::channel::<SessionInput>();
+    let (control_tx, control_rx) = std::sync::mpsc::sync_channel::<SessionInput>(256);
+    let closed_flag = Arc::new(std::sync::atomic::AtomicBool::new(false));
     let (done_tx, done_rx) = tokio::sync::oneshot::channel::<i32>();
     let outbound_for_thread = outbound.clone();
+    let closed_for_thread = closed_flag.clone();
 
     thread::spawn(move || {
-        let code =
-            run_pty_blocking(msg, shell, control_rx, outbound_for_thread).unwrap_or_else(|err| {
-                warn!("pty session failed: {err:#}");
-                -1
-            });
+        let code = run_pty_blocking(
+            msg,
+            shell,
+            control_rx,
+            closed_for_thread,
+            outbound_for_thread,
+        )
+        .unwrap_or_else(|err| {
+            warn!("pty session failed: {err:#}");
+            -1
+        });
         let _ = done_tx.send(code);
     });
 
     let mut done_rx = done_rx;
     loop {
+        if *close_rx.borrow() {
+            closed_flag.store(true, std::sync::atomic::Ordering::Release);
+            let _ = control_tx.try_send(SessionInput::Close);
+            break;
+        }
         tokio::select! {
             biased;
+            _ = close_rx.changed() => {
+                closed_flag.store(true, std::sync::atomic::Ordering::Release);
+                let _ = control_tx.try_send(SessionInput::Close);
+                break;
+            }
             code = &mut done_rx => {
                 send_exit_and_close(&outbound, &session_id, code.unwrap_or(-1)).await;
-                break;
+                return Ok(());
             }
             input = rx.recv() => {
                 match input {
-                    Some(input) => {
-                        let is_close = matches!(input, SessionInput::Close);
-                        let _ = control_tx.send(input);
-                        if is_close { break; }
+                    Some(SessionInput::Close) | None => {
+                        closed_flag.store(true, std::sync::atomic::Ordering::Release);
+                        let _ = control_tx.try_send(SessionInput::Close);
+                        break;
                     }
-                    None => break,
+                    Some(input) => {
+                        if control_tx.try_send(input).is_err() {
+                            warn!("pty control queue full for {session_id}; closing session");
+                            closed_flag.store(true, std::sync::atomic::Ordering::Release);
+                            break;
+                        }
+                    }
                 }
             }
         }
     }
+    drop(control_tx);
+    let code = tokio::time::timeout(std::time::Duration::from_secs(2), done_rx)
+        .await
+        .ok()
+        .and_then(|res| res.ok())
+        .unwrap_or(-1);
+    send_exit_and_close(&outbound, &session_id, code).await;
     Ok(())
+}
+
+#[cfg(not(windows))]
+fn kill_pty_child_group(child: &mut Box<dyn portable_pty::Child + Send + Sync>) {
+    if let Some(pid) = child.process_id() {
+        if pid > 0 {
+            unsafe {
+                let _ = libc::kill(-(pid as libc::pid_t), libc::SIGKILL);
+            }
+        }
+    }
+    let _ = child.kill();
 }
 
 #[cfg(not(windows))]
@@ -622,6 +805,7 @@ fn run_pty_blocking(
     msg: Message,
     shell: Option<String>,
     control_rx: std::sync::mpsc::Receiver<SessionInput>,
+    closed_flag: Arc<std::sync::atomic::AtomicBool>,
     outbound: mpsc::Sender<OutboundEvent>,
 ) -> Result<i32> {
     use portable_pty::{native_pty_system, CommandBuilder, PtySize};
@@ -636,11 +820,7 @@ fn run_pty_blocking(
         CommandBuilder::new(default_shell(shell))
     } else {
         let mut b = CommandBuilder::new(default_shell(shell));
-        if cfg!(windows) {
-            b.arg("/c");
-        } else {
-            b.arg("-c");
-        }
+        b.arg("-c");
         b.arg(&msg.command);
         b
     };
@@ -658,6 +838,7 @@ fn run_pty_blocking(
     let master = pair.master;
     let session_id = msg.session_id.clone();
     let outbound_read = outbound.clone();
+    let (read_done_tx, read_done_rx) = std::sync::mpsc::channel::<()>();
     thread::spawn(move || {
         let mut buf = vec![0u8; 32 * 1024];
         loop {
@@ -678,18 +859,39 @@ fn run_pty_blocking(
                 Err(_) => break,
             }
         }
+        let _ = read_done_tx.send(());
+    });
+
+    // Dedicated writer thread prevents a stopped child from blocking Resize/Close.
+    let (write_tx, write_rx) = std::sync::mpsc::sync_channel::<Vec<u8>>(64);
+    thread::spawn(move || {
+        while let Ok(data) = write_rx.recv() {
+            if writer.write_all(&data).is_err() || writer.flush().is_err() {
+                break;
+            }
+        }
     });
 
     use std::sync::mpsc::RecvTimeoutError;
+    let mut exit_code: Option<i32> = None;
     loop {
+        if closed_flag.load(std::sync::atomic::Ordering::Acquire) {
+            kill_pty_child_group(&mut child);
+            break;
+        }
         match control_rx.recv_timeout(std::time::Duration::from_millis(50)) {
             Ok(SessionInput::Data(data)) => {
-                let _ = writer.write_all(&data);
-                let _ = writer.flush();
+                if write_tx.try_send(data).is_err() {
+                    warn!("pty stdin writer stalled for {}; closing session", msg.session_id);
+                    kill_pty_child_group(&mut child);
+                    break;
+                }
             }
-            Ok(SessionInput::StdinClose) => break,
+            Ok(SessionInput::StdinClose) => {
+                // Interactive PTYs do not close on half-close stdin; keep running.
+            }
             Ok(SessionInput::Close) => {
-                let _ = child.kill();
+                kill_pty_child_group(&mut child);
                 break;
             }
             Ok(SessionInput::Resize { rows, cols }) => {
@@ -702,13 +904,25 @@ fn run_pty_blocking(
             }
             Err(RecvTimeoutError::Timeout) => {
                 if let Some(status) = child.try_wait()? {
-                    return Ok(status.exit_code() as i32);
+                    exit_code = Some(status.exit_code() as i32);
+                    break;
                 }
             }
-            Err(RecvTimeoutError::Disconnected) => break,
+            Err(RecvTimeoutError::Disconnected) => {
+                kill_pty_child_group(&mut child);
+                break;
+            }
         }
     }
-    Ok(child.wait()?.exit_code() as i32)
+
+    drop(write_tx);
+    let code = match exit_code {
+        Some(code) => code,
+        None => child.wait().map(|s| s.exit_code() as i32).unwrap_or(-1),
+    };
+    let _ = read_done_rx.recv_timeout(std::time::Duration::from_millis(500));
+    drop(master);
+    Ok(code)
 }
 
 fn shell_command(shell: Option<String>, command: &str) -> Command {

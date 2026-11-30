@@ -10,6 +10,7 @@ import (
 	"log"
 	"os"
 	"runtime"
+	"sync"
 	"sync/atomic"
 	"syscall"
 
@@ -33,7 +34,8 @@ type Process struct {
 	pty    pty.Pty
 	cmd    *pty.Cmd
 
-	closed int32 // atomic: 1 = closed, prevents use-after-close
+	mu     sync.RWMutex // guards handle control ops (Resize/CloseInput) vs Close
+	closed int32        // atomic: 1 = closed, prevents use-after-close
 }
 
 // Config for creating a PTY process
@@ -144,6 +146,7 @@ func Start(cfg *Config) (proc *Process, err error) {
 		pseudo.Close()
 		return nil, fmt.Errorf("pty start: %w", err)
 	}
+	closeChildPTYSlave(pseudo)
 
 	return &Process{
 		pty: pseudo,
@@ -189,6 +192,8 @@ var errPtyClosed = errors.New("pty: closed")
 // stdin is gone and helps the ConPTY host drain and close the output pipe,
 // which in turn unblocks a blocked Read call. On other backends this is a no-op.
 func (p *Process) CloseInput() {
+	p.mu.RLock()
+	defer p.mu.RUnlock()
 	if atomic.LoadInt32(&p.closed) == 1 {
 		return
 	}
@@ -228,6 +233,8 @@ func (p *Process) Write(b []byte) (int, error) {
 
 // Resize the terminal window
 func (p *Process) Resize(rows, cols uint16) error {
+	p.mu.RLock()
+	defer p.mu.RUnlock()
 	if atomic.LoadInt32(&p.closed) == 1 {
 		return errPtyClosed // avoid ResizePseudoConsole on freed handle
 	}
@@ -239,12 +246,15 @@ func (p *Process) Resize(rows, cols uint16) error {
 
 // Close the PTY. Safe to call multiple times.
 func (p *Process) Close() error {
+	p.mu.Lock()
+	defer p.mu.Unlock()
 	if !atomic.CompareAndSwapInt32(&p.closed, 0, 1) {
 		return nil // already closed
 	}
 	if p.legacy != nil {
 		return p.legacy.Close()
 	}
+	killPTYProcess(p.cmd)
 	return p.pty.Close()
 }
 

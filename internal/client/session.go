@@ -246,19 +246,35 @@ func (c *Client) failSessionInput(sess *clientSession, reason string) {
 
 // --- Session handling ---
 
+func (c *Client) registerSession(sessionID string, sess *clientSession) {
+	c.mu.Lock()
+	prev := c.sessions[sessionID]
+	c.sessions[sessionID] = sess
+	c.mu.Unlock()
+	if prev != nil && prev != sess {
+		prev.close()
+	}
+}
+
+func (c *Client) unregisterSession(sess *clientSession) {
+	c.mu.Lock()
+	if c.sessions[sess.id] == sess {
+		delete(c.sessions, sess.id)
+	}
+	c.mu.Unlock()
+}
+
 func (c *Client) handleNewSession(msg *protocol.Message) {
 	sessionID := msg.SessionID
 	log.Printf("new session: id=%s subsystem=%q command=%q pty=%v",
 		sessionID, msg.Subsystem, msg.Command, msg.Pty)
 
-	var sess *clientSession
 	var err error
-
 	switch msg.Subsystem {
 	case "sftp":
-		sess, err = c.startSFTPSession(sessionID)
+		_, err = c.startSFTPSession(sessionID)
 	default:
-		sess, err = c.startShellExecSession(msg)
+		_, err = c.startShellExecSession(msg)
 	}
 
 	if err != nil {
@@ -266,10 +282,6 @@ func (c *Client) handleNewSession(msg *protocol.Message) {
 		c.sendClose(sessionID)
 		return
 	}
-
-	c.mu.Lock()
-	c.sessions[sessionID] = sess
-	c.mu.Unlock()
 }
 
 func (c *Client) startShellExecSession(msg *protocol.Message) (*clientSession, error) {
@@ -295,6 +307,7 @@ func (c *Client) startShellExecSession(msg *protocol.Message) (*clientSession, e
 			log.Printf("session %s: PTY unavailable (%v), falling back to exec mode", msg.SessionID, ptyErr)
 		} else {
 			sess.ptyProc = proc
+			c.registerSession(msg.SessionID, sess)
 
 			// Read PTY output -> coalesced binary send to server.
 			// WinPTY on legacy Windows emits many tiny chunks; a slightly longer
@@ -327,6 +340,12 @@ func (c *Client) startShellExecSession(msg *protocol.Message) (*clientSession, e
 				}
 
 				proc.Close()
+				select {
+				case <-readDone:
+				case <-time.After(250 * time.Millisecond):
+				}
+				cw.flush()
+				c.unregisterSession(sess)
 				c.sendExitCode(msg.SessionID, exitCode)
 				c.sendClose(msg.SessionID)
 				sess.close()
@@ -340,8 +359,15 @@ func (c *Client) startShellExecSession(msg *protocol.Message) (*clientSession, e
 
 	if msg.Command != "" {
 		if gitCmd, ok := parseGitSmartSSHCommand(msg.Command); ok && !hasSystemGitCommand(gitCmd.Name) {
+			c.registerSession(msg.SessionID, sess)
 			go sess.runInput(c)
-			return c.startGitFallbackSession(sess, gitCmd)
+			startedSess, err := c.startGitFallbackSession(sess, gitCmd)
+			if err != nil {
+				c.unregisterSession(sess)
+				sess.close()
+				return nil, err
+			}
+			return startedSess, nil
 		}
 	}
 
@@ -458,9 +484,12 @@ func (c *Client) startShellExecSession(msg *protocol.Message) (*clientSession, e
 		cw.flush()
 	}()
 
+	c.registerSession(msg.SessionID, sess)
+
 	go func() {
 		exitCode, _ := sess.cmdWaitFn()
 		ioWg.Wait()
+		c.unregisterSession(sess)
 		c.sendExitCode(msg.SessionID, exitCode)
 		c.sendClose(msg.SessionID)
 		sess.close()
@@ -485,15 +514,31 @@ func (c *Client) startSFTPSession(sessionID string) (*clientSession, error) {
 		input:      newSessionInput(clientSessionInputBytes),
 		done:       make(chan struct{}),
 	}
+	c.registerSession(sessionID, sess)
+
+	outDone := make(chan struct{})
+	// SFTP output → binary frames (coalesced)
+	go func() {
+		defer close(outDone)
+		defer pr2.Close()
+		cw := newCoalescingWriter(c, sessionID, protocol.BinData)
+		io.Copy(cw, pr2)
+		cw.flush()
+	}()
 
 	go func() {
-		defer pw2.Close()
-		defer pr1.Close()
+		defer func() {
+			pw2.Close()
+			pr1.Close()
+			<-outDone
+			c.unregisterSession(sess)
+			c.sendClose(sessionID)
+			sess.close()
+		}()
 
 		server, err := sftp.NewServer(rwc)
 		if err != nil {
 			log.Printf("session %s: sftp init error: %v", sessionID, err)
-			c.sendClose(sessionID)
 			return
 		}
 		defer server.Close()
@@ -501,14 +546,6 @@ func (c *Client) startSFTPSession(sessionID string) (*clientSession, error) {
 		if err := server.Serve(); err != nil && err != io.EOF {
 			log.Printf("session %s: sftp error: %v", sessionID, err)
 		}
-		c.sendClose(sessionID)
-	}()
-
-	// SFTP output → binary frames (coalesced)
-	go func() {
-		cw := newCoalescingWriter(c, sessionID, protocol.BinData)
-		io.Copy(cw, pr2)
-		cw.flush()
 	}()
 
 	log.Printf("session %s: SFTP server started", sessionID)

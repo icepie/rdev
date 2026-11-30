@@ -177,4 +177,25 @@ describe('createKittyImageWriter', () => {
     expect(parseParams('a=T,f=102,c=3')).toEqual({ a: 'T', f: '102', c: '3' });
     expect(mimeFor({ f: '102' })).toBe('image/gif');
   });
+
+  it('tracks pending state, enforces chunked maxSequence, and clears state on reset()', () => {
+    const term = fakeTerm();
+    const writer = createKittyImageWriter(term, { maxSequence: 48, maxStorage: 2 });
+
+    expect(writer.hasPending()).toBe(false);
+    writer.write(`${ESC}_Ga=T,f=100,i=7,m=1;12345678901234567890`);
+    expect(writer.hasPending()).toBe(true);
+    writer.write(`${ST}`);
+    expect(writer.hasPending()).toBe(true);
+
+    // Second chunk pushes accumulated payload over maxSequence (48 bytes)
+    writer.write(`${ESC}_Gm=1,i=7;123456789012345678901234567890${ST}`);
+    expect(term.writes.join('')).toContain('too large');
+    expect(writer.hasPending()).toBe(false);
+
+    writer.write(`${ESC}_Ga=T,f=100,i=9;${PNG_1X1.slice(0, 16)}`);
+    expect(writer.hasPending()).toBe(true);
+    writer.reset();
+    expect(writer.hasPending()).toBe(false);
+  });
 });

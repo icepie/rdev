@@ -79,6 +79,8 @@ export function PanelTerminal({
     decoderRef.current = new TextDecoder();
     pendingPwRef.current = "";
     needAuthRef.current = false;
+    decoderRef.current = new TextDecoder();
+    imageRef.current?.reset?.();
     term.reset();
     setStatus("connecting");
     setAuthOpen(false);
@@ -95,10 +97,18 @@ export function PanelTerminal({
       setAuthOpen(false);
       if (statusRef.current !== "connected") setStatus("connected");
       const bytes = new Uint8Array(buf);
-      if (hasTerminalImageSequence(bytes)) {
-        imageRef.current?.write(bytes);
+      const text = decoderRef.current.decode(bytes, { stream: true });
+      const writer = imageRef.current;
+      if (
+        writer &&
+        (writer.hasPending?.() ||
+          hasTerminalImageSequence(bytes) ||
+          text.endsWith("\x1b") ||
+          text.endsWith("\x1b_"))
+      ) {
+        writer.write(text);
       } else {
-        term.write(decoderRef.current.decode(bytes, { stream: true }));
+        term.write(text);
       }
     };
 

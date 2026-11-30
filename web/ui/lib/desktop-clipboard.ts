@@ -43,6 +43,8 @@ export type DesktopClipboard = {
 };
 
 const POLL_MS = 1000;
+const READ_PENDING_TIMEOUT_MS = 10_000;
+const PENDING_ECHO_TIMEOUT_MS = 5_000;
 
 /** Builds the state machine once per component; all inputs are getters so the
  * instance never captures stale refs. */
@@ -51,11 +53,13 @@ function createDesktopClipboard(deps: DesktopClipboardDeps): DesktopClipboard {
   let generation = 0;
   let pollTimer: number | undefined;
   let readPending = false;
+  let readPendingSince = 0;
   let localReadPending = false;
   let remoteWritePending = false;
   let lastLocalFp: string | null = null;
   let lastRemoteFp: string | null = null;
   let pendingRemoteFp: string | null = null;
+  let pendingRemoteUntil = 0;
 
   const syncsRemoteToLocal = () =>
     (deps.mode() === "remote-to-local" || deps.mode() === "bidirectional") &&
@@ -71,21 +75,29 @@ function createDesktopClipboard(deps: DesktopClipboardDeps): DesktopClipboard {
     clearInterval(pollTimer);
     pollTimer = undefined;
     readPending = false;
+    readPendingSince = 0;
     localReadPending = false;
   };
 
   const requestRemoteClipboard = () => {
-    if (!caps || !syncsRemoteToLocal() || readPending) return;
+    if (!caps || !syncsRemoteToLocal()) return;
+    if (readPending && Date.now() - readPendingSince < READ_PENDING_TIMEOUT_MS) return;
     readPending = true;
+    readPendingSince = Date.now();
     if (deps.connMode() === "gpu") deps.gpuSend("GetClipboard");
     else if (deps.socket()?.readyState === WebSocket.OPEN) deps.send({ op: "clipboard_get" });
-    else readPending = false;
+    else {
+      readPending = false;
+      readPendingSince = 0;
+    }
   };
 
   const readBrowserClipboardItems = async (): Promise<ClipItem[]> => {
     const allowed: Record<string, boolean> = Object.fromEntries(
       (caps?.formats || ["text/plain"]).map((format) => [format, true]),
     );
+    const maxBytes = caps?.maxBytes && caps.maxBytes > 0 ? caps.maxBytes : 16 * 1024 * 1024;
+    let totalBytes = 0;
     const result: ClipItem[] = [];
     if (navigator.clipboard?.read) {
       for (const clipboardItem of await navigator.clipboard.read()) {
@@ -93,17 +105,25 @@ function createDesktopClipboard(deps: DesktopClipboardDeps): DesktopClipboard {
           const mime = type.split(";", 1)[0].toLowerCase();
           if (!allowed[mime]) continue;
           const blob = await clipboardItem.getType(type);
+          if (blob.size > maxBytes || totalBytes + blob.size > maxBytes) continue;
+          const bytes = new Uint8Array(await blob.arrayBuffer());
+          if (totalBytes + bytes.byteLength > maxBytes) continue;
+          totalBytes += bytes.byteLength;
           result.push({
             mime,
-            data: bytesToBase64(new Uint8Array(await blob.arrayBuffer())),
+            data: bytesToBase64(bytes),
           });
         }
       }
     }
     if (!result.length && navigator.clipboard?.readText && allowed["text/plain"]) {
       const text = await navigator.clipboard.readText();
-      if (text)
-        result.push({ mime: "text/plain", data: bytesToBase64(new TextEncoder().encode(text)) });
+      if (text) {
+        const bytes = new TextEncoder().encode(text);
+        if (bytes.byteLength <= maxBytes) {
+          result.push({ mime: "text/plain", data: bytesToBase64(bytes) });
+        }
+      }
     }
     return result;
   };
@@ -151,6 +171,7 @@ function createDesktopClipboard(deps: DesktopClipboardDeps): DesktopClipboard {
         lastLocalFp = fingerprint;
       }
       pendingRemoteFp = fingerprint;
+      pendingRemoteUntil = Date.now() + PENDING_ECHO_TIMEOUT_MS;
       if (deps.connMode() === "gpu") deps.gpuSend({ SetClipboard: { items } });
       else if (deps.socket()?.readyState === WebSocket.OPEN)
         deps.send({ op: "clipboard_set", clipboardItems: items });
@@ -196,6 +217,7 @@ function createDesktopClipboard(deps: DesktopClipboardDeps): DesktopClipboard {
 
   const handleRemote = (event: { items?: ClipItem[]; text?: string }) => {
     readPending = false;
+    readPendingSince = 0;
     const items = clipboardItems(event);
     if (!deps.active() || !syncsRemoteToLocal() || !items.length) return;
     const fingerprint = clipboardFingerprint(items);
@@ -203,8 +225,14 @@ function createDesktopClipboard(deps: DesktopClipboardDeps): DesktopClipboard {
       if (fingerprint === pendingRemoteFp) {
         lastRemoteFp = fingerprint;
         pendingRemoteFp = null;
+        pendingRemoteUntil = 0;
+        return;
       }
-      return;
+      if (Date.now() < pendingRemoteUntil) {
+        return;
+      }
+      pendingRemoteFp = null;
+      pendingRemoteUntil = 0;
     }
     if (lastRemoteFp === null && deps.mode() === "bidirectional") {
       lastRemoteFp = fingerprint;
@@ -229,7 +257,9 @@ function createDesktopClipboard(deps: DesktopClipboardDeps): DesktopClipboard {
 
   const failRemote = (message: string) => {
     readPending = false;
+    readPendingSince = 0;
     pendingRemoteFp = null;
+    pendingRemoteUntil = 0;
     deps.setClipStatus(message);
   };
 

@@ -18,7 +18,7 @@ use crate::{
 use anyhow::{anyhow, Result};
 use bytes::Bytes;
 use serde_json::Value;
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, Notify};
 use webrtc::{
     api::APIBuilder,
     data_channel::{data_channel_state::RTCDataChannelState, RTCDataChannel},
@@ -34,6 +34,7 @@ use webrtc::{
 const MAX_SIGNAL: usize = 512 * 1024;
 const MAX_INPUT: usize = 16 * 1024;
 const HIGH_WATER: usize = 512 * 1024;
+const OUTPUT_QUEUE: usize = 64;
 
 #[derive(Clone)]
 pub struct TerminalRtcManager {
@@ -46,8 +47,10 @@ struct TerminalSession {
     out: mpsc::Sender<OutboundEvent>,
     peer: Mutex<Option<Arc<RTCPeerConnection>>>,
     channel: Mutex<Option<Arc<RTCDataChannel>>>,
+    output_tx: Mutex<Option<mpsc::Sender<Vec<u8>>>>,
     candidates: tokio::sync::Mutex<Candidates>,
     input: tokio::sync::Mutex<()>,
+    bound_notify: Notify,
     opened: AtomicBool,
     bound: AtomicBool,
     disabled: AtomicBool,
@@ -85,6 +88,7 @@ impl TerminalRtcManager {
     pub fn bind_session(&self, id: &str) {
         if let Some(session) = self.state.lock().unwrap().get(id) {
             session.bound.store(true, Ordering::Release);
+            session.bound_notify.notify_waiters();
         }
     }
 
@@ -126,11 +130,13 @@ impl TerminalRtcManager {
                 out,
                 peer: Mutex::new(None),
                 channel: Mutex::new(None),
+                output_tx: Mutex::new(None),
                 candidates: tokio::sync::Mutex::new(Candidates {
                     ready: false,
                     pending: Vec::new(),
                 }),
                 input: tokio::sync::Mutex::new(()),
+                bound_notify: Notify::new(),
                 opened: AtomicBool::new(false),
                 bound: AtomicBool::new(false),
                 disabled: AtomicBool::new(false),
@@ -164,23 +170,23 @@ impl TerminalRtcManager {
                 return;
             }
             let Ok(candidate) = serde_json::from_value::<RTCIceCandidateInit>(msg.rtc_data) else {
-                session.fail();
                 return;
             };
+            if candidate.candidate.trim().is_empty() {
+                return;
+            }
             tokio::spawn(async move {
                 let mut candidates = session.candidates.lock().await;
                 if !candidates.ready {
-                    if candidates.pending.len() >= 128 {
-                        session.fail();
-                    } else {
+                    if candidates.pending.len() < 128 {
                         candidates.pending.push(candidate);
                     }
                     return;
                 }
                 let peer = session.peer.lock().unwrap().clone();
                 if let Some(peer) = peer {
-                    if peer.add_ice_candidate(candidate).await.is_err() {
-                        session.fail();
+                    if let Err(err) = peer.add_ice_candidate(candidate).await {
+                        tracing::debug!("terminal RTC ICE candidate ignored: {err}");
                     }
                 }
             });
@@ -189,33 +195,21 @@ impl TerminalRtcManager {
 
     /// True means consumed by RTC, including a failed send with uncertain
     /// delivery. Replaying that payload over WS could duplicate terminal output.
+    /// Non-blocking so a stalled peer never freezes the shared control loop.
     pub async fn send_output(&self, id: &str, payload: &mut Vec<u8>) -> bool {
         let session = self.state.lock().unwrap().get(id).cloned();
         let Some(session) = session else { return false };
         if !session.bound.load(Ordering::Acquire) || session.disabled.load(Ordering::Acquire) {
             return false;
         }
-        let channel = session.channel.lock().unwrap().clone();
-        let Some(channel) = channel else {
+        let tx = session.output_tx.lock().unwrap().clone();
+        let Some(tx) = tx else {
             session.fail();
             return false;
         };
-        if channel.ready_state() != RTCDataChannelState::Open
-            || channel.buffered_amount().await > HIGH_WATER
-        {
+        let data = std::mem::take(payload);
+        if tx.try_send(data).is_err() {
             session.fail();
-            return false;
-        }
-        let mut bytes = Bytes::from(std::mem::take(payload));
-        while !bytes.is_empty() {
-            let chunk = bytes.split_to(bytes.len().min(MAX_INPUT));
-            if !matches!(
-                tokio::time::timeout(Duration::from_secs(2), channel.send(&chunk)).await,
-                Ok(Ok(_))
-            ) {
-                session.fail();
-                break;
-            }
         }
         true
     }
@@ -224,8 +218,10 @@ impl TerminalRtcManager {
 impl TerminalSession {
     fn disable(&self) {
         self.disabled.store(true, Ordering::Release);
+        self.bound_notify.notify_waiters();
         let peer = self.peer.lock().unwrap().take();
         self.channel.lock().unwrap().take();
+        self.output_tx.lock().unwrap().take();
         if let Some(peer) = peer {
             tokio::spawn(async move {
                 let _ = peer.close().await;
@@ -355,6 +351,40 @@ impl TerminalSession {
                     session.fail();
                     return;
                 }
+                let (out_tx, mut out_rx) = mpsc::channel::<Vec<u8>>(OUTPUT_QUEUE);
+                *session.output_tx.lock().unwrap() = Some(out_tx);
+                let writer_channel = channel.clone();
+                let writer_weak = weak.clone();
+                tokio::spawn(async move {
+                    while let Some(data) = out_rx.recv().await {
+                        let Some(session) = writer_weak.upgrade() else {
+                            break;
+                        };
+                        if session.disabled.load(Ordering::Acquire)
+                            || writer_channel.ready_state() != RTCDataChannelState::Open
+                            || writer_channel.buffered_amount().await > HIGH_WATER
+                        {
+                            session.fail();
+                            break;
+                        }
+                        let mut bytes = Bytes::from(data);
+                        while !bytes.is_empty() {
+                            let chunk = bytes.split_to(bytes.len().min(MAX_INPUT));
+                            if !matches!(
+                                tokio::time::timeout(
+                                    Duration::from_secs(2),
+                                    writer_channel.send(&chunk),
+                                )
+                                .await,
+                                Ok(Ok(_))
+                            ) {
+                                session.fail();
+                                return;
+                            }
+                        }
+                    }
+                });
+
                 let input_weak = weak.clone();
                 channel.on_message(Box::new(move |message| {
                     let weak = input_weak.clone();
@@ -367,10 +397,21 @@ impl TerminalSession {
                         if session.disabled.load(Ordering::Acquire) {
                             return;
                         }
-                        if message.is_string
-                            || message.data.len() > MAX_INPUT
-                            || !session.bound.load(Ordering::Acquire)
-                        {
+                        if message.is_string || message.data.len() > MAX_INPUT {
+                            session.fail();
+                            return;
+                        }
+                        if !session.bound.load(Ordering::Acquire) {
+                            let _ = tokio::time::timeout(
+                                Duration::from_millis(500),
+                                session.bound_notify.notified(),
+                            )
+                            .await;
+                        }
+                        if session.disabled.load(Ordering::Acquire) {
+                            return;
+                        }
+                        if !session.bound.load(Ordering::Acquire) {
                             session.fail();
                             return;
                         }
@@ -395,7 +436,9 @@ impl TerminalSession {
                         }
                     })
                 }));
+                let open_weak = weak.clone();
                 channel.on_open(Box::new(move || {
+                    let weak = open_weak.clone();
                     Box::pin(async move {
                         let Some(session) = weak.upgrade() else {
                             return;
@@ -407,13 +450,24 @@ impl TerminalSession {
                         }
                     })
                 }));
+                if channel.ready_state() == RTCDataChannelState::Open
+                    && !session.disabled.load(Ordering::Acquire)
+                    && !session.opened.swap(true, Ordering::AcqRel)
+                {
+                    send_signal(&session.out, &session.id, "ready", Value::Null).await;
+                }
             })
         }));
         peer.set_remote_description(offer).await?;
         {
             let mut candidates = self.candidates.lock().await;
             for candidate in candidates.pending.drain(..) {
-                peer.add_ice_candidate(candidate).await?;
+                if candidate.candidate.trim().is_empty() {
+                    continue;
+                }
+                if let Err(err) = peer.add_ice_candidate(candidate).await {
+                    tracing::debug!("terminal RTC buffered ICE candidate ignored: {err}");
+                }
             }
             candidates.ready = true;
         }
@@ -465,11 +519,13 @@ mod tests {
             out: out.clone(),
             peer: Mutex::new(None),
             channel: Mutex::new(None),
+            output_tx: Mutex::new(None),
             candidates: tokio::sync::Mutex::new(Candidates {
                 ready: false,
                 pending: Vec::new(),
             }),
             input: tokio::sync::Mutex::new(()),
+            bound_notify: Notify::new(),
             opened: AtomicBool::new(true),
             bound: AtomicBool::new(true),
             disabled: AtomicBool::new(false),

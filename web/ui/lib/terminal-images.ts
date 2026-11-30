@@ -31,6 +31,8 @@ type KittyImage = HTMLImageElement & {
 export interface KittyImageWriter {
   write(data: string | ArrayBuffer | ArrayBufferView): void;
   flush(): void;
+  hasPending(): boolean;
+  reset(): void;
 }
 
 export function parseParams(raw: string): Params {
@@ -170,7 +172,8 @@ export function createKittyImageWriter(
 ): KittyImageWriter {
   const maxSequence = options.maxSequence || DEFAULT_MAX_SEQUENCE;
   const maxStorage = options.maxStorage || DEFAULT_MAX_STORAGE;
-  const decoder = new TextDecoder();
+  const csiRe = /\x1b\[([0-9;?]*)([@-~])/y;
+  let decoder = new TextDecoder();
   let pending = "";
   let chunks = new Map<string, { params: Params; payload: string }>();
   let currentChunkKey = "_default";
@@ -209,7 +212,8 @@ export function createKittyImageWriter(
     let idx = 0;
     while (idx < text.length) {
       if (text.charCodeAt(idx) === 0x1b && text[idx + 1] === "[") {
-        const match = /^\x1b\[([0-9;?]*)([@-~])/.exec(text.slice(idx));
+        csiRe.lastIndex = idx;
+        const match = csiRe.exec(text);
         if (match) {
           const args = match[1]
             .replace(/^\?/, "")
@@ -348,6 +352,18 @@ export function createKittyImageWriter(
     if (params.a && params.a !== "T" && params.a !== "t") return;
     if (params.m === "1") {
       const existing = chunks.get(key) || { params: {}, payload: "" };
+      if (existing.payload.length + payload.length > maxSequence) {
+        chunks.delete(key);
+        if (currentChunkKey === key) currentChunkKey = "_default";
+        writePlain(
+          "\r\n\x1b[31m[RDev: kitty image sequence too large]\x1b[0m\r\n",
+        );
+        return;
+      }
+      if (!chunks.has(key) && chunks.size >= maxStorage) {
+        const oldestKey = chunks.keys().next().value;
+        if (oldestKey !== undefined) chunks.delete(oldestKey);
+      }
       chunks.set(key, {
         params: { ...existing.params, ...params },
         payload: existing.payload + payload,
@@ -361,6 +377,12 @@ export function createKittyImageWriter(
     chunks.delete(key);
     if (chunks.size === 0 || key === currentChunkKey)
       currentChunkKey = "_default";
+    if (existing && fullPayload.length > maxSequence) {
+      writePlain(
+        "\r\n\x1b[31m[RDev: kitty image sequence too large]\x1b[0m\r\n",
+      );
+      return;
+    }
     render(fullParams, fullPayload);
   }
 
@@ -419,6 +441,19 @@ export function createKittyImageWriter(
     flush() {
       writePlain(pending + decoder.decode());
       pending = "";
+    },
+    hasPending() {
+      return pending.length > 0 || chunks.size > 0;
+    },
+    reset() {
+      decoder = new TextDecoder();
+      pending = "";
+      chunks.clear();
+      currentChunkKey = "_default";
+      rendered.forEach(removeNode);
+      rendered = [];
+      activePlaceholderImage = null;
+      virtualCursor = { row: 0, col: 0 };
     },
   };
 }

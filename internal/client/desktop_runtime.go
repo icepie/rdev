@@ -221,7 +221,7 @@ func (c *Client) runDesktop(msg *protocol.Message, session *desktopSession) {
 	if msg.OnDemand {
 		c.send(&protocol.Message{Type: protocol.MsgDesktopReady, SessionID: msg.SessionID,
 			DesktopCapabilities: caps, Width: size.X, Height: size.Y, Format: "mjpeg", Source: sourceID})
-		c.runDesktopSnapshots(msg.SessionID, session, capturer, size, quality)
+		capturer = c.runDesktopSnapshots(msg.SessionID, session, capturer, size, quality)
 		return
 	}
 	requestedFormat := normalizeDesktopFormat(msg.Format)
@@ -522,25 +522,25 @@ func (c *Client) handleDesktopClose(sessionID string) {
 
 // Each native capturer remains on its owning OS thread. Input uses the existing
 // lightweight control path; screenshots neither start a ticker nor a video codec.
-func (c *Client) runDesktopSnapshots(id string, session *desktopSession, capturer desktopCapturer, size image.Point, quality int) {
-	defer func() { _ = capturer.Close() }()
+// Returns the final active capturer so runDesktop closes it once.
+func (c *Client) runDesktopSnapshots(id string, session *desktopSession, capturer desktopCapturer, size image.Point, quality int) desktopCapturer {
 	idle := time.NewTimer(2 * time.Minute)
 	defer idle.Stop()
 	var scratch *image.RGBA
 	for {
 		select {
 		case <-session.stop:
-			return
+			return capturer
 		case <-idle.C:
 			c.send(&protocol.Message{Type: protocol.MsgDesktopClose, SessionID: id})
-			return
+			return capturer
 		case <-session.snapshot:
 			idle.Reset(2 * time.Minute)
 			img, err := capturer.Capture()
 			if errors.Is(err, errDesktopCapturerUnavailable) {
 				if next, ok := switchDesktopCapturer(capturer, id, err); ok {
 					capturer = next
-					continue
+					img, err = capturer.Capture()
 				}
 			}
 			if err == nil {
@@ -560,7 +560,7 @@ func (c *Client) runDesktopSnapshots(id string, session *desktopSession, capture
 			}
 			if err != nil {
 				c.send(&protocol.Message{Type: protocol.MsgDesktopClose, SessionID: id, Error: err.Error()})
-				return
+				return capturer
 			}
 		}
 	}

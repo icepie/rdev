@@ -344,22 +344,39 @@ func (s *SSHServer) handleSession(sess ssh.Session) {
 		}
 	}()
 
+	var outputWg sync.WaitGroup
 	// Client device stdout -> SSH client
+	outputWg.Add(1)
 	go func() {
+		defer outputWg.Done()
 		for data := range proxySess.WriteCh {
-			sess.Write(data)
+			if _, err := sess.Write(data); err != nil {
+				cleanup()
+				return
+			}
 		}
-		sess.Exit(proxySess.WaitExitCode(500 * time.Millisecond))
-		cleanup()
 	}()
 
 	// Client device stderr -> SSH client
+	outputWg.Add(1)
 	go func() {
+		defer outputWg.Done()
 		if stderr := sess.Stderr(); stderr != nil {
 			for data := range proxySess.StderrCh {
-				stderr.Write(data)
+				if _, err := stderr.Write(data); err != nil {
+					return
+				}
+			}
+		} else {
+			for range proxySess.StderrCh {
 			}
 		}
+	}()
+
+	go func() {
+		outputWg.Wait()
+		sess.Exit(proxySess.WaitExitCode(500 * time.Millisecond))
+		cleanup()
 	}()
 
 	// When client device says Close, drain channels and exit
@@ -370,7 +387,9 @@ func (s *SSHServer) handleSession(sess ssh.Session) {
 	}()
 
 	<-proxySess.Done
+	proxySess.SignalClose()
 	proxySess.NotifyObserversClose() // ensure observers are notified on any exit path
+	proxySess.CloseOutput()
 }
 
 // --- Port forwarding: -L (local/direct-tcpip) ---

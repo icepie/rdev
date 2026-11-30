@@ -1,6 +1,8 @@
 package client
 
 import (
+	"log"
+	"strings"
 	"sync"
 
 	"github.com/pion/webrtc/v4"
@@ -76,8 +78,11 @@ func (p *rtcPeer) acceptRemote(offer webrtc.SessionDescription) (webrtc.SessionD
 	p.pending = nil
 	p.mu.Unlock()
 	for _, candidate := range pending {
+		if strings.TrimSpace(candidate.Candidate) == "" {
+			continue
+		}
 		if err := p.peer.AddICECandidate(candidate); err != nil {
-			return webrtc.SessionDescription{}, err
+			log.Printf("rtc buffered ICE candidate ignored: %v", err)
 		}
 	}
 	answer, err := p.peer.CreateAnswer(nil)

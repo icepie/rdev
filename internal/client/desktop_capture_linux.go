@@ -309,7 +309,11 @@ func (c *x11DesktopCapturer) CursorPosition() (image.Point, bool) {
 }
 
 func (c *x11DesktopCapturer) Close() error {
-	c.conn.Close()
+	if c.conn != nil {
+		conn := c.conn
+		c.conn = nil
+		conn.Close()
+	}
 	return nil
 }
 

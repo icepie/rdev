@@ -9,6 +9,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"unsafe"
 
 	"github.com/ebitengine/purego"
@@ -71,8 +72,8 @@ var (
 	cfDataGetBytePtr                       func(uintptr) uintptr
 	cfDataGetLength                        func(uintptr) uintptr
 	cfRelease                              func(uintptr)
-	quartzCaptureInitErr                   error
-	quartzCaptureInitDone                  bool
+	quartzCaptureInitErr  error
+	quartzCaptureInitOnce sync.Once
 )
 
 func desktopSources() []protocol.DesktopSource {
@@ -191,41 +192,39 @@ func resolveQuartzSource(source string) (quartzCaptureSource, error) {
 }
 
 func initQuartzCapture() error {
-	if quartzCaptureInitDone {
-		return quartzCaptureInitErr
-	}
-	quartzCaptureInitDone = true
-	appServices, err := purego.Dlopen("/System/Library/Frameworks/ApplicationServices.framework/ApplicationServices", purego.RTLD_NOW|purego.RTLD_GLOBAL)
-	if err != nil {
-		quartzCaptureInitErr = fmt.Errorf("open ApplicationServices: %w", err)
-		return quartzCaptureInitErr
-	}
-	purego.RegisterLibFunc(&cgMainDisplayID, appServices, "CGMainDisplayID")
-	purego.RegisterLibFunc(&cgGetActiveDisplayList, appServices, "CGGetActiveDisplayList")
-	purego.RegisterLibFunc(&cgDisplayBounds, appServices, "CGDisplayBounds")
-	purego.RegisterLibFunc(&cgDisplayCreateImage, appServices, "CGDisplayCreateImage")
-	purego.RegisterLibFunc(&cgWindowListCopyWindowInfo, appServices, "CGWindowListCopyWindowInfo")
-	purego.RegisterLibFunc(&cgWindowListCreateImage, appServices, "CGWindowListCreateImage")
-	purego.RegisterLibFunc(&cgRectMakeWithDictionaryRepresentation, appServices, "CGRectMakeWithDictionaryRepresentation")
-	purego.RegisterLibFunc(&cgEventCreate, appServices, "CGEventCreate")
-	purego.RegisterLibFunc(&cgEventGetLocation, appServices, "CGEventGetLocation")
-	purego.RegisterLibFunc(&cgImageGetWidth, appServices, "CGImageGetWidth")
-	purego.RegisterLibFunc(&cgImageGetHeight, appServices, "CGImageGetHeight")
-	purego.RegisterLibFunc(&cgImageGetBytesPerRow, appServices, "CGImageGetBytesPerRow")
-	purego.RegisterLibFunc(&cgImageGetBitsPerPixel, appServices, "CGImageGetBitsPerPixel")
-	purego.RegisterLibFunc(&cgImageGetBitmapInfo, appServices, "CGImageGetBitmapInfo")
-	purego.RegisterLibFunc(&cgImageGetDataProvider, appServices, "CGImageGetDataProvider")
-	purego.RegisterLibFunc(&cgDataProviderCopyData, appServices, "CGDataProviderCopyData")
-	purego.RegisterLibFunc(&cfArrayGetCount, appServices, "CFArrayGetCount")
-	purego.RegisterLibFunc(&cfArrayGetValueAtIndex, appServices, "CFArrayGetValueAtIndex")
-	purego.RegisterLibFunc(&cfDictionaryGetValue, appServices, "CFDictionaryGetValue")
-	purego.RegisterLibFunc(&cfNumberGetValue, appServices, "CFNumberGetValue")
-	purego.RegisterLibFunc(&cfStringCreateWithCString, appServices, "CFStringCreateWithCString")
-	purego.RegisterLibFunc(&cfStringGetCString, appServices, "CFStringGetCString")
-	purego.RegisterLibFunc(&cfDataGetBytePtr, appServices, "CFDataGetBytePtr")
-	purego.RegisterLibFunc(&cfDataGetLength, appServices, "CFDataGetLength")
-	purego.RegisterLibFunc(&cfRelease, appServices, "CFRelease")
-	return nil
+	quartzCaptureInitOnce.Do(func() {
+		appServices, err := purego.Dlopen("/System/Library/Frameworks/ApplicationServices.framework/ApplicationServices", purego.RTLD_NOW|purego.RTLD_GLOBAL)
+		if err != nil {
+			quartzCaptureInitErr = fmt.Errorf("open ApplicationServices: %w", err)
+			return
+		}
+		purego.RegisterLibFunc(&cgMainDisplayID, appServices, "CGMainDisplayID")
+		purego.RegisterLibFunc(&cgGetActiveDisplayList, appServices, "CGGetActiveDisplayList")
+		purego.RegisterLibFunc(&cgDisplayBounds, appServices, "CGDisplayBounds")
+		purego.RegisterLibFunc(&cgDisplayCreateImage, appServices, "CGDisplayCreateImage")
+		purego.RegisterLibFunc(&cgWindowListCopyWindowInfo, appServices, "CGWindowListCopyWindowInfo")
+		purego.RegisterLibFunc(&cgWindowListCreateImage, appServices, "CGWindowListCreateImage")
+		purego.RegisterLibFunc(&cgRectMakeWithDictionaryRepresentation, appServices, "CGRectMakeWithDictionaryRepresentation")
+		purego.RegisterLibFunc(&cgEventCreate, appServices, "CGEventCreate")
+		purego.RegisterLibFunc(&cgEventGetLocation, appServices, "CGEventGetLocation")
+		purego.RegisterLibFunc(&cgImageGetWidth, appServices, "CGImageGetWidth")
+		purego.RegisterLibFunc(&cgImageGetHeight, appServices, "CGImageGetHeight")
+		purego.RegisterLibFunc(&cgImageGetBytesPerRow, appServices, "CGImageGetBytesPerRow")
+		purego.RegisterLibFunc(&cgImageGetBitsPerPixel, appServices, "CGImageGetBitsPerPixel")
+		purego.RegisterLibFunc(&cgImageGetBitmapInfo, appServices, "CGImageGetBitmapInfo")
+		purego.RegisterLibFunc(&cgImageGetDataProvider, appServices, "CGImageGetDataProvider")
+		purego.RegisterLibFunc(&cgDataProviderCopyData, appServices, "CGDataProviderCopyData")
+		purego.RegisterLibFunc(&cfArrayGetCount, appServices, "CFArrayGetCount")
+		purego.RegisterLibFunc(&cfArrayGetValueAtIndex, appServices, "CFArrayGetValueAtIndex")
+		purego.RegisterLibFunc(&cfDictionaryGetValue, appServices, "CFDictionaryGetValue")
+		purego.RegisterLibFunc(&cfNumberGetValue, appServices, "CFNumberGetValue")
+		purego.RegisterLibFunc(&cfStringCreateWithCString, appServices, "CFStringCreateWithCString")
+		purego.RegisterLibFunc(&cfStringGetCString, appServices, "CFStringGetCString")
+		purego.RegisterLibFunc(&cfDataGetBytePtr, appServices, "CFDataGetBytePtr")
+		purego.RegisterLibFunc(&cfDataGetLength, appServices, "CFDataGetLength")
+		purego.RegisterLibFunc(&cfRelease, appServices, "CFRelease")
+	})
+	return quartzCaptureInitErr
 }
 
 func quartzDisplayIDs() []uint32 {

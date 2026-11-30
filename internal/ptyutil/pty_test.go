@@ -1,13 +1,16 @@
 package ptyutil
 
 import (
+	"bytes"
 	"errors"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"runtime"
 	"syscall"
 	"testing"
+	"time"
 )
 
 func TestInitialSizeDefaults(t *testing.T) {
@@ -97,5 +100,39 @@ func TestShellCandidatesStartWithDetectShellAndAvoidDuplicates(t *testing.T) {
 			t.Fatalf("duplicate candidate %q in %v", shell, candidates)
 		}
 		seen[shell] = true
+	}
+}
+
+func TestUnixPTYReadReachesEOFPromptlyOnExit(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("unix PTY slave close test")
+	}
+	proc, err := Start(&Config{Command: "echo hello-pty", Rows: 24, Cols: 80})
+	if err != nil {
+		t.Skipf("pty unavailable in test environment: %v", err)
+	}
+	defer proc.Close()
+
+	readDone := make(chan []byte, 1)
+	go func() {
+		out, _ := io.ReadAll(proc)
+		readDone <- out
+	}()
+
+	code, err := proc.Wait()
+	if err != nil || code != 0 {
+		t.Fatalf("Wait() = (%d, %v), want (0, nil)", code, err)
+	}
+
+	// Previously, keeping the parent's slave FD open caused Read to hang until
+	// the 5-second fallback forced Close. With the slave closed after Start,
+	// Read must see EOF/EIO promptly without calling Close.
+	select {
+	case out := <-readDone:
+		if !bytes.Contains(out, []byte("hello-pty")) {
+			t.Fatalf("PTY output = %q, want hello-pty", string(out))
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("PTY Read did not finish promptly after child exit (slave FD leaked)")
 	}
 }

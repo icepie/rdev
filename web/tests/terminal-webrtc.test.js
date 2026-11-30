@@ -93,3 +93,15 @@ it("falls back when WebRTC is unavailable, retaining input until shell readiness
   rtc.ready();
   expect(binaries(ws)).toEqual([[7]]);
 });
+
+it("keeps negotiation timeout active if ready() arrives while still negotiating", async () => {
+  const { ws, rtc } = setup();
+  // Calling ready() before ICE connects must not cancel the 5s fallback timer.
+  rtc.ready();
+  await vi.advanceTimersByTimeAsync(5000);
+  const controls = ws.send.mock.calls
+    .map(([data]) => data)
+    .filter((data) => typeof data === "string")
+    .map((data) => JSON.parse(data));
+  expect(controls).toContainEqual({ op: "rtc_fallback", sessionId: "session" });
+});

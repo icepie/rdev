@@ -82,7 +82,7 @@ typedef struct VideoContext
 	int height_in;
 	void* buf;
 	void* rust_ctx;
-	int pts;
+	int64_t pts;
 	int initialized;
 	int frame_allocated;
 	int try_vaapi;
@@ -1303,16 +1303,30 @@ void open_video(VideoContext* ctx, Error* err)
 
 void destroy_video_encoder(VideoContext* ctx)
 {
-	if (ctx->initialized)
+	if (!ctx)
+		return;
+	if (ctx->initialized && ctx->oc)
 	{
 		av_write_trailer(ctx->oc);
-		avio_context_free(&ctx->oc->pb);
-		avformat_free_context(ctx->oc);
-		avcodec_free_context(&ctx->c);
-		av_packet_free(&ctx->pkt);
-		av_free(ctx->buf);
-		destroy_scalers(&ctx->scalers);
 	}
+	if (ctx->oc)
+	{
+		if (ctx->oc->pb)
+		{
+			av_freep(&ctx->oc->pb->buffer);
+			ctx->buf = NULL;
+			avio_context_free(&ctx->oc->pb);
+		}
+		avformat_free_context(ctx->oc);
+		ctx->oc = NULL;
+	}
+	if (ctx->buf)
+		av_freep(&ctx->buf);
+	if (ctx->c)
+		avcodec_free_context(&ctx->c);
+	if (ctx->pkt)
+		av_packet_free(&ctx->pkt);
+	destroy_scalers(&ctx->scalers);
 	if (ctx->hw_device_ctx)
 		av_buffer_unref(&ctx->hw_device_ctx);
 	free(ctx);
@@ -1335,13 +1349,16 @@ int video_encoder_supports_drm_prime(VideoContext* ctx)
 	return ctx && ctx->c && ctx->c->pix_fmt == AV_PIX_FMT_VAAPI && ctx->hw_device_ctx != NULL;
 }
 
-void encode_video_frame(VideoContext* ctx, int millis, Error* err)
+void encode_video_frame(VideoContext* ctx, int64_t millis, Error* err)
 {
 	int ret;
 	AVFrame* frame = ctx->frame;
 	if (!frame)
 		ERROR(err, 1, "Frame not initialized!");
 
+	if (millis <= ctx->pts)
+		millis = ctx->pts + 1;
+	ctx->pts = millis;
 	frame->pts = millis;
 
 	ret = avcodec_send_frame(ctx->c, frame);
@@ -1399,7 +1416,9 @@ VideoContext* init_video_encoder(
 	int try_videotoolbox,
 	int try_mediafoundation)
 {
-	VideoContext* ctx = malloc(sizeof(VideoContext));
+	VideoContext* ctx = calloc(1, sizeof(VideoContext));
+	if (!ctx)
+		return NULL;
 	ctx->rust_ctx = rust_ctx;
 	log_info(
 		"Video encoder init: try_vaapi=%d try_nvenc=%d try_vulkan_video=%d try_videotoolbox=%d try_mediafoundation=%d",
@@ -1412,7 +1431,7 @@ VideoContext* init_video_encoder(
 	ctx->height_out = height_out - height_out % 2;
 	ctx->width_in = width_in;
 	ctx->height_in = height_in;
-	ctx->pts = 0;
+	ctx->pts = -1;
 	ctx->initialized = 0;
 	ctx->frame_allocated = 0;
 	ctx->try_vaapi = try_vaapi;

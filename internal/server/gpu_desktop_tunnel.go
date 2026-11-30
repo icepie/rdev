@@ -131,7 +131,7 @@ func (s *Server) HandleGPUDesktopTunnel(w http.ResponseWriter, r *http.Request) 
 }
 
 func (h *gpuDesktopTunnelHandler) OnOpen(socket *gws.Conn) {
-	_ = socket.SetDeadline(time.Now().Add(gpuDesktopTunnelReadWait))
+	_ = socket.SetReadDeadline(time.Now().Add(gpuDesktopTunnelReadWait))
 	tunnel := newGPUDesktopTunnel(h.deviceID, socket)
 	if !h.srv.registerGPUDesktopTunnel(tunnel, h.client, h.proof) {
 		tunnel.close()
@@ -163,12 +163,13 @@ func (h *gpuDesktopTunnelHandler) OnMessage(socket *gws.Conn, message *gws.Messa
 }
 
 func (h *gpuDesktopTunnelHandler) OnPing(socket *gws.Conn, payload []byte) {
-	_ = socket.SetDeadline(time.Now().Add(gpuDesktopTunnelReadWait))
+	_ = socket.SetReadDeadline(time.Now().Add(gpuDesktopTunnelReadWait))
+	_ = socket.SetWriteDeadline(time.Now().Add(gpuDesktopTunnelWriteWait))
 	_ = socket.WritePong(payload)
 }
 
 func (h *gpuDesktopTunnelHandler) OnPong(socket *gws.Conn, payload []byte) {
-	_ = socket.SetDeadline(time.Now().Add(gpuDesktopTunnelReadWait))
+	_ = socket.SetReadDeadline(time.Now().Add(gpuDesktopTunnelReadWait))
 }
 
 func (h *gpuDesktopTunnelHandler) OnClose(socket *gws.Conn, err error) {
@@ -395,7 +396,7 @@ func (t *gpuDesktopTunnel) sendData(streamID uint64, data []byte) bool {
 		if n > gpuDesktopTunnelChunkSize {
 			n = gpuDesktopTunnelChunkSize
 		}
-		if !t.sendFrame(gpuDesktopTunnelFrameData, streamID, data[:n]) {
+		if !t.sendFrameWait(gpuDesktopTunnelFrameData, streamID, data[:n], gpuDesktopTunnelWriteWait) {
 			return false
 		}
 		data = data[n:]
@@ -404,22 +405,51 @@ func (t *gpuDesktopTunnel) sendData(streamID uint64, data []byte) bool {
 }
 
 func (t *gpuDesktopTunnel) sendClose(streamID uint64) {
-	_ = t.sendFrame(gpuDesktopTunnelFrameClose, streamID, nil)
+	if !t.sendFrame(gpuDesktopTunnelFrameClose, streamID, nil) {
+		go t.sendFrameWait(gpuDesktopTunnelFrameClose, streamID, nil, 2*time.Second)
+	}
 	t.closeStream(streamID)
 }
 
-func (t *gpuDesktopTunnel) sendFrame(frameType byte, streamID uint64, body []byte) bool {
+func encodeGPUDesktopTunnelFrame(frameType byte, streamID uint64, body []byte) []byte {
 	frame := make([]byte, 9+len(body))
 	frame[0] = frameType
 	binary.BigEndian.PutUint64(frame[1:9], streamID)
 	copy(frame[9:], body)
+	return frame
+}
+
+func (t *gpuDesktopTunnel) sendFrame(frameType byte, streamID uint64, body []byte) bool {
+	frame := encodeGPUDesktopTunnelFrame(frameType, streamID, body)
 	select {
+	case <-t.closed:
+		return false
 	case t.send <- frame:
 		return true
 	default:
 		log.Printf("gpu desktop tunnel send queue full: device=%s stream=%d frame=%d bytes=%d", t.deviceID, streamID, frameType, len(body))
 		return false
+	}
+}
+
+func (t *gpuDesktopTunnel) sendFrameWait(frameType byte, streamID uint64, body []byte, timeout time.Duration) bool {
+	frame := encodeGPUDesktopTunnelFrame(frameType, streamID, body)
+	select {
 	case <-t.closed:
+		return false
+	case t.send <- frame:
+		return true
+	default:
+	}
+	timer := time.NewTimer(timeout)
+	defer timer.Stop()
+	select {
+	case <-t.closed:
+		return false
+	case t.send <- frame:
+		return true
+	case <-timer.C:
+		log.Printf("gpu desktop tunnel send timed out: device=%s stream=%d frame=%d bytes=%d", t.deviceID, streamID, frameType, len(body))
 		return false
 	}
 }
@@ -428,6 +458,7 @@ func (t *gpuDesktopTunnel) close() {
 	t.once.Do(func() {
 		close(t.closed)
 		if t.conn != nil {
+			_ = t.conn.SetWriteDeadline(time.Now().Add(2 * time.Second))
 			_ = t.conn.WriteClose(1000, []byte("gpu desktop tunnel closed"))
 		}
 		if t.stream != nil {
@@ -498,6 +529,7 @@ func (s *Server) handleGPUDesktopStreamTunnel(conn net.Conn, msg *protocol.Messa
 			}
 		case tframe.KindPing:
 			tunnel.streamMu.Lock()
+			_ = conn.SetWriteDeadline(time.Now().Add(gpuDesktopTunnelWriteWait))
 			_ = tframe.WriteFrame(conn, tframe.KindPong, frame.Payload)
 			tunnel.streamMu.Unlock()
 		case tframe.KindClose:

@@ -9,6 +9,7 @@ import (
 	"image/color"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"syscall"
@@ -442,8 +443,10 @@ func (c *drmKMSCapturer) refresh() error {
 	if c.mappedFBID != crtc.FBID {
 		c.unmap()
 		if legacyFB {
+			// mapFBLegacy re-opens the framebuffer handle via drmFB, so release the
+			// temporary handle returned by our probe first to avoid leaking a GEM handle.
+			_ = drmGemCloseHandle(c.file, fb.Handles[0])
 			if err := c.mapFBLegacy(crtc.FBID, fmt.Errorf("DRM/KMS GETFB2 unavailable")); err != nil {
-				_ = drmGemCloseHandle(c.file, fb.Handles[0])
 				return err
 			}
 		} else if err := c.mapFB(fb); err != nil {
@@ -678,7 +681,12 @@ func drmResources(file *os.File) (drmModeCardRes, []uint32, error) {
 	if len(fbs) > 0 {
 		res.FBIDPtr = uint64(uintptr(unsafe.Pointer(&fbs[0])))
 	}
-	if err := drmIoctl(file, drmIOWR(0xA0, unsafe.Sizeof(res)), unsafe.Pointer(&res)); err != nil {
+	err := drmIoctl(file, drmIOWR(0xA0, unsafe.Sizeof(res)), unsafe.Pointer(&res))
+	runtime.KeepAlive(connectors)
+	runtime.KeepAlive(crtcs)
+	runtime.KeepAlive(encoders)
+	runtime.KeepAlive(fbs)
+	if err != nil {
 		return drmModeCardRes{}, nil, err
 	}
 	return res, connectors, nil
@@ -705,7 +713,12 @@ func drmConnector(file *os.File, connectorID uint32) (drmModeGetConnector, []uin
 	if len(propValues) > 0 {
 		conn.PropValuesPtr = uint64(uintptr(unsafe.Pointer(&propValues[0])))
 	}
-	if err := drmIoctl(file, drmIOWR(0xA7, unsafe.Sizeof(conn)), unsafe.Pointer(&conn)); err != nil {
+	err := drmIoctl(file, drmIOWR(0xA7, unsafe.Sizeof(conn)), unsafe.Pointer(&conn))
+	runtime.KeepAlive(encoders)
+	runtime.KeepAlive(modes)
+	runtime.KeepAlive(props)
+	runtime.KeepAlive(propValues)
+	if err != nil {
 		return drmModeGetConnector{}, nil, err
 	}
 	return conn, encoders, nil
@@ -811,10 +824,12 @@ func drmPixel(format uint32, data []byte) color.RGBA {
 	switch format {
 	case drmFormatXRGB8888, drmFormatARGB8888:
 		return color.RGBA{R: data[2], G: data[1], B: data[0], A: 255}
-	case drmFormatXBGR8888, drmFormatABGR8888, drmFormatRGBX8888, drmFormatRGBA8888:
+	case drmFormatXBGR8888, drmFormatABGR8888:
 		return color.RGBA{R: data[0], G: data[1], B: data[2], A: 255}
+	case drmFormatRGBX8888, drmFormatRGBA8888:
+		return color.RGBA{R: data[3], G: data[2], B: data[1], A: 255}
 	case drmFormatBGRX8888, drmFormatBGRA8888:
-		return color.RGBA{R: data[2], G: data[1], B: data[0], A: 255}
+		return color.RGBA{R: data[1], G: data[2], B: data[3], A: 255}
 	case drmFormatRGB565:
 		value := binary.LittleEndian.Uint16(data)
 		return color.RGBA{R: uint8(((uint32(value) >> 11) & 0x1f) * 255 / 31), G: uint8(((uint32(value) >> 5) & 0x3f) * 255 / 63), B: uint8((uint32(value) & 0x1f) * 255 / 31), A: 255}

@@ -20,6 +20,7 @@ type ProxySession struct {
 	outputOnce sync.Once
 	exitCode   int
 	exitDone   chan struct{} // closed when exit code is set
+	exitOnce   sync.Once
 	exitMu     sync.Mutex
 	CloseSSH   func()
 	ExitSSH    func(code int)
@@ -40,6 +41,7 @@ type ProxySession struct {
 
 	// Observers for session attach.
 	obsMu     sync.RWMutex
+	obsClosed bool
 	observers map[string]*sessionObserver // id -> observer
 
 	// Guards the output channels against CloseOutput while a producer enqueues.
@@ -109,13 +111,7 @@ func (s *ProxySession) SetExitCode(code int) {
 	s.exitMu.Lock()
 	s.exitCode = code
 	s.exitMu.Unlock()
-	// Signal that exit code is available
-	select {
-	case <-s.exitDone:
-		// already closed
-	default:
-		close(s.exitDone)
-	}
+	s.exitOnce.Do(func() { close(s.exitDone) })
 }
 
 func (s *ProxySession) GetExitCode() int {
@@ -145,20 +141,24 @@ func (s *ProxySession) AddObserver(id string) (history [][]byte, writeCh, stderr
 	defer s.historyMu.Unlock()
 	s.obsMu.Lock()
 	defer s.obsMu.Unlock()
-	if s.observers == nil {
-		s.observers = make(map[string]*sessionObserver)
-	}
 	obs := &sessionObserver{
 		id:       id,
 		writeCh:  make(chan []byte, 4096),
 		stderrCh: make(chan []byte, 1024),
 		done:     make(chan struct{}),
 	}
-	s.observers[id] = obs
 	if len(s.history) > 0 {
 		history = make([][]byte, len(s.history))
 		copy(history, s.history)
 	}
+	if s.obsClosed {
+		obs.close()
+		return history, obs.writeCh, obs.stderrCh, obs.done
+	}
+	if s.observers == nil {
+		s.observers = make(map[string]*sessionObserver)
+	}
+	s.observers[id] = obs
 	return history, obs.writeCh, obs.stderrCh, obs.done
 }
 
@@ -238,11 +238,12 @@ func (s *ProxySession) BroadcastStderr(data []byte) {
 
 // NotifyObserversClose signals all observers that the session is closing.
 func (s *ProxySession) NotifyObserversClose() {
-	s.obsMu.RLock()
-	defer s.obsMu.RUnlock()
+	s.obsMu.Lock()
+	s.obsClosed = true
 	for _, obs := range s.observers {
 		obs.close()
 	}
+	s.obsMu.Unlock()
 }
 
 // ObserverCount returns the number of observers.

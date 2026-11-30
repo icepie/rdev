@@ -15,7 +15,10 @@ use anyhow::{anyhow, Result};
 use bytes::Bytes;
 use futures_util::{SinkExt, StreamExt};
 use serde_json::Value;
-use tokio::{sync::mpsc, task::JoinHandle};
+use tokio::{
+    sync::{mpsc, watch},
+    task::JoinHandle,
+};
 use tokio_tungstenite::{connect_async, tungstenite::Message as WsMessage};
 use webrtc::{
     api::{media_engine::MediaEngine, APIBuilder},
@@ -32,7 +35,8 @@ const MAX_SIGNAL_BYTES: usize = 512 * 1024;
 const MAX_BROWSER_TEXT: usize = 64 * 1024;
 const MAX_LOGICAL_FRAME: usize = 16 * 1024 * 1024;
 const FRAME_CHUNK: usize = 16 * 1024 - 13;
-const BRIDGE_QUEUE: usize = 2;
+const BRIDGE_QUEUE: usize = 64;
+const TO_PEER_QUEUE: usize = 32;
 const MAX_PENDING_CANDIDATES: usize = 128;
 const DATA_CHANNEL_HIGH_WATER: usize = 512 * 1024;
 const FRAME_MAGIC: &[u8; 4] = b"RDG1";
@@ -265,6 +269,7 @@ impl DesktopRtcManager {
                     return;
                 }
                 let (local_tx, local_rx) = mpsc::channel::<WsMessage>(BRIDGE_QUEUE);
+                let (close_tx, close_rx) = watch::channel(false);
                 let channel_weak = Arc::downgrade(&channel);
                 let tx = local_tx.clone();
                 channel.on_message(Box::new(move |message| {
@@ -286,29 +291,52 @@ impl DesktopRtcManager {
                         }
                     })
                 }));
-                let close_tx = local_tx.clone();
+                let close_signal = close_tx.clone();
                 channel.on_close(Box::new(move || {
-                    let tx = close_tx.clone();
+                    let close_signal = close_signal.clone();
                     Box::pin(async move {
-                        let _ = tx.try_send(WsMessage::Close(None));
+                        let _ = close_signal.send(true);
                     })
                 }));
-                let channel_weak: Weak<RTCDataChannel> = Arc::downgrade(&channel);
-                channel.on_open(Box::new(move || {
-                    let channel = channel_weak.clone();
+                let pending_bridge = Arc::new(Mutex::new(Some((local_rx, close_rx))));
+                let start_if_ready = {
+                    let pending_bridge = pending_bridge.clone();
                     let addr = addr.clone();
                     let session = session.clone();
-                    Box::pin(async move {
-                        if let (Some(channel), Some(session)) =
-                            (channel.upgrade(), session.upgrade())
-                        {
-                            let mut bridge = session.bridge.lock().unwrap();
-                            if !session.closed.load(Ordering::Acquire) && bridge.is_none() {
-                                *bridge = Some(tokio::spawn(start_bridge(channel, addr, local_rx)));
+                    let channel_weak: Weak<RTCDataChannel> = Arc::downgrade(&channel);
+                    move || {
+                        let (Some(channel), Some(session)) =
+                            (channel_weak.upgrade(), session.upgrade())
+                        else {
+                            return;
+                        };
+                        let mut bridge = session.bridge.lock().unwrap();
+                        if !session.closed.load(Ordering::Acquire) && bridge.is_none() {
+                            if let Some((local_rx, close_rx)) =
+                                pending_bridge.lock().unwrap().take()
+                            {
+                                *bridge = Some(tokio::spawn(start_bridge(
+                                    channel,
+                                    addr.clone(),
+                                    local_rx,
+                                    close_rx,
+                                )));
                             }
                         }
+                    }
+                };
+                let on_open_start = start_if_ready.clone();
+                channel.on_open(Box::new(move || {
+                    let on_open_start = on_open_start.clone();
+                    Box::pin(async move {
+                        on_open_start();
                     })
                 }));
+                // Avoid missing the open transition if the channel is already open
+                // when on_open is registered.
+                if channel.ready_state() == RTCDataChannelState::Open {
+                    start_if_ready();
+                }
             })
         }));
         peer.set_remote_description(offer).await?;
@@ -318,7 +346,12 @@ impl DesktopRtcManager {
             std::mem::take(&mut candidates.pending)
         };
         for candidate in pending {
-            peer.add_ice_candidate(candidate).await?;
+            if candidate.candidate.trim().is_empty() {
+                continue;
+            }
+            if let Err(err) = peer.add_ice_candidate(candidate).await {
+                tracing::debug!("desktop RTC buffered ICE candidate ignored: {err}");
+            }
         }
         let answer = peer.create_answer(None).await?;
         peer.set_local_description(answer).await?;
@@ -338,10 +371,13 @@ impl DesktopRtcManager {
     }
     async fn add_candidate(
         &self,
-        id: String,
+        _id: String,
         session: Arc<RtcSession>,
         candidate: RTCIceCandidateInit,
     ) {
+        if candidate.candidate.trim().is_empty() {
+            return;
+        }
         let ready = {
             let mut candidates = session.candidates.lock().unwrap();
             if !candidates.ready {
@@ -352,8 +388,10 @@ impl DesktopRtcManager {
             }
             true
         };
-        if ready && session.peer.add_ice_candidate(candidate).await.is_err() {
-            self.remove(&id);
+        if ready {
+            if let Err(err) = session.peer.add_ice_candidate(candidate).await {
+                tracing::debug!("desktop RTC ICE candidate ignored: {err}");
+            }
         }
     }
 }
@@ -421,21 +459,32 @@ async fn start_bridge(
     channel: Arc<RTCDataChannel>,
     local_addr: String,
     mut to_local_rx: mpsc::Receiver<WsMessage>,
+    mut close_rx: watch::Receiver<bool>,
 ) {
     let Ok(addr) = local_addr.parse::<std::net::SocketAddr>() else {
         tracing::warn!("invalid local desktop websocket address");
         return;
     };
-    let (socket, _) = match connect_async(format!("ws://{addr}/ws")).await {
-        Ok(value) => value,
-        Err(err) => {
+    let (socket, _) = match tokio::time::timeout(
+        Duration::from_secs(5),
+        connect_async(format!("ws://{addr}/ws")),
+    )
+    .await
+    {
+        Ok(Ok(value)) => value,
+        Ok(Err(err)) => {
             tracing::warn!("connecting local desktop websocket: {err}");
+            let _ = channel.close().await;
+            return;
+        }
+        Err(_) => {
+            tracing::warn!("connecting local desktop websocket timed out");
             let _ = channel.close().await;
             return;
         }
     };
     let (mut sink, mut stream) = socket.split();
-    let (to_peer_tx, mut to_peer_rx) = mpsc::channel::<(bool, Bytes)>(2);
+    let (to_peer_tx, mut to_peer_rx) = mpsc::channel::<(bool, Bytes)>(TO_PEER_QUEUE);
     let sender = channel.clone();
     let mut outbound = tokio::task::JoinSet::new();
     outbound.spawn(async move {
@@ -466,16 +515,43 @@ async fn start_bridge(
         }
     });
     loop {
+        if *close_rx.borrow() {
+            break;
+        }
         tokio::select! {
+            biased;
+            _ = close_rx.changed() => break,
             _ = outbound.join_next() => break,
+            frame = to_local_rx.recv() => match frame {
+                Some(frame) => if sink.send(frame).await.is_err() { break; },
+                None => break,
+            },
             local = stream.next() => match local {
-                Some(Ok(WsMessage::Text(text))) => { if text.len() > MAX_LOGICAL_FRAME || to_peer_tx.send((true, Bytes::copy_from_slice(text.as_bytes()))).await.is_err() { break; } }
-                Some(Ok(WsMessage::Binary(data))) => { if data.len() > MAX_LOGICAL_FRAME || to_peer_tx.send((false, data)).await.is_err() { break; } }
+                Some(Ok(WsMessage::Text(text))) => {
+                    if text.len() > MAX_LOGICAL_FRAME {
+                        break;
+                    }
+                    let msg = (true, Bytes::copy_from_slice(text.as_bytes()));
+                    tokio::select! {
+                        biased;
+                        _ = close_rx.changed() => break,
+                        res = to_peer_tx.send(msg) => if res.is_err() { break; },
+                    }
+                }
+                Some(Ok(WsMessage::Binary(data))) => {
+                    if data.len() > MAX_LOGICAL_FRAME {
+                        break;
+                    }
+                    tokio::select! {
+                        biased;
+                        _ = close_rx.changed() => break,
+                        res = to_peer_tx.send((false, data)) => if res.is_err() { break; },
+                    }
+                }
                 Some(Ok(WsMessage::Ping(data))) => { if sink.send(WsMessage::Pong(data)).await.is_err() { break; } }
                 Some(Ok(WsMessage::Close(_))) | None | Some(Err(_)) => break,
                 _ => {}
             },
-            frame = to_local_rx.recv() => match frame { Some(frame) => if sink.send(frame).await.is_err() { break; }, None => break }
         }
     }
     let _ = sink.send(WsMessage::Close(None)).await;

@@ -300,6 +300,28 @@ func TestDesktopH264QueueRetainsDependentFrames(t *testing.T) {
 	}
 }
 
+func TestDesktopH264QueueOverflowClosesWithoutBlocking(t *testing.T) {
+	bc := &desktopBrowserConn{request: protocol.Message{Format: "h264"}, frameCh: make(chan []byte, 1), done: make(chan struct{})}
+	bc.enqueueFrame([]byte{1})
+	// Second frame overflows a stalled browser queue: must return immediately
+	// and close only this browser connection.
+	done := make(chan struct{})
+	go func() {
+		bc.enqueueFrame([]byte{2})
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(time.Second):
+		t.Fatal("enqueueFrame blocked on full H.264 queue")
+	}
+	select {
+	case <-bc.done:
+	case <-time.After(time.Second):
+		t.Fatal("stalled H.264 browser connection was not closed on overflow")
+	}
+}
+
 func TestRegisterClientReplacesAuthenticatedReconnect(t *testing.T) {
 	s := NewServer()
 	oldConn := &gws.Conn{}

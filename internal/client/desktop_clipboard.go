@@ -5,12 +5,16 @@ import (
 	"encoding/base64"
 	"fmt"
 	"strings"
+	"time"
 
 	"golang.design/x/clipboard"
 	"rdev/internal/protocol"
 )
 
-const maxDesktopClipboardBytes = 16 * 1024 * 1024
+const (
+	maxDesktopClipboardBytes = 16 * 1024 * 1024
+	desktopClipboardTimeout  = 5 * time.Second
+)
 
 var desktopClipboardFormats = []string{"text/plain", "text/html", "image/png", "text/uri-list"}
 
@@ -29,7 +33,8 @@ func newDesktopClipboard() (desktopClipboard, error) {
 }
 
 func (systemDesktopClipboard) Get() ([]protocol.ClipboardItem, error) {
-	ctx := context.Background()
+	ctx, cancel := context.WithTimeout(context.Background(), desktopClipboardTimeout)
+	defer cancel()
 	formats, err := clipboard.Formats(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("list clipboard formats: %w", err)
@@ -75,7 +80,10 @@ func (systemDesktopClipboard) Set(items []protocol.ClipboardItem) error {
 			case "text/html", "text/uri-list":
 				format = clipboard.Register(mime)
 			}
-			if _, err := clipboard.Write(context.Background(), format, data); err != nil {
+			ctx, cancel := context.WithTimeout(context.Background(), desktopClipboardTimeout)
+			_, err := clipboard.Write(ctx, format, data)
+			cancel()
+			if err != nil {
 				return fmt.Errorf("clipboard write failed for %s: %w", mime, err)
 			}
 			return nil

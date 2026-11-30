@@ -34,9 +34,12 @@ const FRAME_DATA: u8 = 2;
 const FRAME_CLOSE: u8 = 3;
 const CHUNK_SIZE: usize = 64 * 1024;
 const TUNNEL_CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
+const TUNNEL_WRITE_TIMEOUT: Duration = Duration::from_secs(10);
+const LOCAL_CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
 const TUNNEL_PING_PERIOD: Duration = Duration::from_secs(25);
 const TUNNEL_READ_WAIT: Duration = Duration::from_secs(75);
 const TUNNEL_OUTBOUND_QUEUE: usize = 256;
+const TUNNEL_STABLE_RESET: Duration = Duration::from_secs(30);
 
 #[derive(Debug, Clone)]
 struct ReconnectBackoff {
@@ -121,8 +124,12 @@ pub fn spawn(args: Args, instance_id: String, local_desktop_ready: bool) -> Opti
             if *stop_rx.borrow() {
                 break;
             }
+            let started = Instant::now();
             tokio::select! {
                 result = run_once(&args, &instance_id) => {
+                    if started.elapsed() >= TUNNEL_STABLE_RESET {
+                        backoff.reset();
+                    }
                     match result {
                         Ok(()) => backoff.reset(),
                         Err(err) if is_expected_disconnect(&err) => {
@@ -238,13 +245,26 @@ async fn run_once(args: &Args, instance_id: &str) -> Result<()> {
         tokio::select! {
             outbound = out_rx.recv() => {
                 let Some(frame) = outbound else { break; };
-                ws_write.send(WsMessage::Binary(encode_frame(frame.typ, frame.stream_id, &frame.payload).into())).await?;
+                if frame.typ == FRAME_CLOSE {
+                    streams.remove(&frame.stream_id);
+                }
+                tokio::time::timeout(
+                    TUNNEL_WRITE_TIMEOUT,
+                    ws_write.send(WsMessage::Binary(encode_frame(frame.typ, frame.stream_id, &frame.payload).into())),
+                )
+                .await
+                .context("gpu desktop tunnel websocket write timed out")??;
             }
             _ = ping_interval.tick() => {
                 if last_control.elapsed() > TUNNEL_READ_WAIT {
                     return Err(anyhow!("gpu desktop tunnel pong timeout"));
                 }
-                ws_write.send(WsMessage::Ping(b"rdev".to_vec().into())).await?;
+                tokio::time::timeout(
+                    TUNNEL_WRITE_TIMEOUT,
+                    ws_write.send(WsMessage::Ping(b"rdev".to_vec().into())),
+                )
+                .await
+                .context("gpu desktop tunnel websocket ping timed out")??;
             }
             inbound = ws_read.next() => {
                 match inbound {
@@ -260,8 +280,18 @@ async fn run_once(args: &Args, instance_id: &str) -> Result<()> {
                                 tokio::spawn(proxy_stream(stream_id, local_addr, stream_rx, out_tx.clone()));
                             }
                             FRAME_DATA => {
-                                if let Some(stream) = streams.get(&frame.stream_id) {
-                                    let _ = stream.send(frame.payload).await;
+                                let failed = match streams.get(&frame.stream_id) {
+                                    Some(stream) => stream.try_send(frame.payload).is_err(),
+                                    None => false,
+                                };
+                                if failed {
+                                    warn!("gpu desktop tunnel stream {} inbound queue full or closed; dropping stream", frame.stream_id);
+                                    streams.remove(&frame.stream_id);
+                                    let _ = out_tx.try_send(TunnelFrame {
+                                        typ: FRAME_CLOSE,
+                                        stream_id: frame.stream_id,
+                                        payload: Vec::new(),
+                                    });
                                 }
                             }
                             FRAME_CLOSE => {
@@ -272,7 +302,9 @@ async fn run_once(args: &Args, instance_id: &str) -> Result<()> {
                     }
                     Some(Ok(WsMessage::Ping(payload))) => {
                         last_control = Instant::now();
-                        ws_write.send(WsMessage::Pong(payload)).await?;
+                        tokio::time::timeout(TUNNEL_WRITE_TIMEOUT, ws_write.send(WsMessage::Pong(payload)))
+                            .await
+                            .context("gpu desktop tunnel websocket pong timed out")??;
                     }
                     Some(Ok(WsMessage::Pong(_))) => {
                         last_control = Instant::now();
@@ -306,16 +338,28 @@ async fn run_once_stream_tunnel(args: &Args, instance_id: &str, endpoint: &str) 
     info!("connecting gpu desktop tcp tunnel to {endpoint}; local={local_addr}");
     let stream: Box<dyn AsyncReadWrite + Unpin + Send> =
         if endpoint.starts_with("kcp://") || endpoint.starts_with("udp://") {
-            let address = tokio::net::lookup_host(&addr)
+            let address = tokio::time::timeout(
+                TUNNEL_CONNECT_TIMEOUT,
+                tokio::net::lookup_host(&addr),
+            )
+            .await
+            .context("resolve KCP endpoint timed out")?
+            .with_context(|| format!("resolve KCP endpoint {addr}"))?
+            .next()
+            .ok_or_else(|| anyhow!("KCP endpoint {addr} resolved to no addresses"))?;
+            Box::new(
+                tokio::time::timeout(
+                    TUNNEL_CONNECT_TIMEOUT,
+                    KcpStream::connect(&kcp_config(), address),
+                )
                 .await
-                .with_context(|| format!("resolve KCP endpoint {addr}"))?
-                .next()
-                .ok_or_else(|| anyhow!("KCP endpoint {addr} resolved to no addresses"))?;
-            Box::new(KcpStream::connect(&kcp_config(), address).await?)
+                .context("connect gpu desktop kcp tunnel timed out")??,
+            )
         } else {
             Box::new(
-                TcpStream::connect(addr)
+                tokio::time::timeout(TUNNEL_CONNECT_TIMEOUT, TcpStream::connect(addr))
                     .await
+                    .context("connect gpu desktop tcp tunnel timed out")?
                     .context("connect gpu desktop tcp tunnel")?,
             )
         };
@@ -329,12 +373,16 @@ async fn run_once_stream_tunnel(args: &Args, instance_id: &str, endpoint: &str) 
         password: args.password.clone(),
         ..Default::default()
     };
-    stream_frame::write_frame(
-        &mut writer,
-        stream_frame::KIND_JSON,
-        protocol::encode_message(&hello)?.as_bytes(),
+    tokio::time::timeout(
+        TUNNEL_WRITE_TIMEOUT,
+        stream_frame::write_frame(
+            &mut writer,
+            stream_frame::KIND_JSON,
+            protocol::encode_message(&hello)?.as_bytes(),
+        ),
     )
-    .await?;
+    .await
+    .context("gpu desktop tcp tunnel hello write timed out")??;
     let (out_tx, mut out_rx) = mpsc::channel::<TunnelFrame>(TUNNEL_OUTBOUND_QUEUE);
     let mut streams: HashMap<u64, mpsc::Sender<Vec<u8>>> = HashMap::new();
     let mut ping_interval = tokio::time::interval(TUNNEL_PING_PERIOD);
@@ -343,13 +391,26 @@ async fn run_once_stream_tunnel(args: &Args, instance_id: &str, endpoint: &str) 
         tokio::select! {
             outbound = out_rx.recv() => {
                 let Some(frame) = outbound else { break; };
-                stream_frame::write_frame(&mut writer, stream_frame::KIND_BINARY, &encode_frame(frame.typ, frame.stream_id, &frame.payload)).await?;
+                if frame.typ == FRAME_CLOSE {
+                    streams.remove(&frame.stream_id);
+                }
+                tokio::time::timeout(
+                    TUNNEL_WRITE_TIMEOUT,
+                    stream_frame::write_frame(&mut writer, stream_frame::KIND_BINARY, &encode_frame(frame.typ, frame.stream_id, &frame.payload)),
+                )
+                .await
+                .context("gpu desktop tcp tunnel write timed out")??;
             }
             _ = ping_interval.tick() => {
                 if last_control.elapsed() > TUNNEL_READ_WAIT {
                     return Err(anyhow!("gpu desktop tcp tunnel pong timeout"));
                 }
-                stream_frame::write_frame(&mut writer, stream_frame::KIND_PING, b"gpu").await?;
+                tokio::time::timeout(
+                    TUNNEL_WRITE_TIMEOUT,
+                    stream_frame::write_frame(&mut writer, stream_frame::KIND_PING, b"gpu"),
+                )
+                .await
+                .context("gpu desktop tcp tunnel ping timed out")??;
             }
             inbound = stream_frame::read_frame(&mut reader) => {
                 let frame = inbound?;
@@ -368,8 +429,18 @@ async fn run_once_stream_tunnel(args: &Args, instance_id: &str, endpoint: &str) 
                                 tokio::spawn(proxy_stream(stream_id, local_addr, stream_rx, out_tx.clone()));
                             }
                             FRAME_DATA => {
-                                if let Some(stream) = streams.get(&frame.stream_id) {
-                                    let _ = stream.send(frame.payload).await;
+                                let failed = match streams.get(&frame.stream_id) {
+                                    Some(stream) => stream.try_send(frame.payload).is_err(),
+                                    None => false,
+                                };
+                                if failed {
+                                    warn!("gpu desktop tcp tunnel stream {} inbound queue full or closed; dropping stream", frame.stream_id);
+                                    streams.remove(&frame.stream_id);
+                                    let _ = out_tx.try_send(TunnelFrame {
+                                        typ: FRAME_CLOSE,
+                                        stream_id: frame.stream_id,
+                                        payload: Vec::new(),
+                                    });
                                 }
                             }
                             FRAME_CLOSE => {
@@ -378,7 +449,14 @@ async fn run_once_stream_tunnel(args: &Args, instance_id: &str, endpoint: &str) 
                             other => debug!("ignored gpu desktop tcp tunnel frame type={other}"),
                         }
                     }
-                    stream_frame::KIND_PING => stream_frame::write_frame(&mut writer, stream_frame::KIND_PONG, &frame.payload).await?,
+                    stream_frame::KIND_PING => {
+                        tokio::time::timeout(
+                            TUNNEL_WRITE_TIMEOUT,
+                            stream_frame::write_frame(&mut writer, stream_frame::KIND_PONG, &frame.payload),
+                        )
+                        .await
+                        .context("gpu desktop tcp tunnel pong timed out")??;
+                    }
                     stream_frame::KIND_PONG => {}
                     stream_frame::KIND_CLOSE => return Err(anyhow!("gpu desktop tcp tunnel closed by server")),
                     _ => {}
@@ -445,23 +523,31 @@ fn kcp_config() -> KcpConfig {
     }
 }
 
+async fn send_stream_close(outbound: &mpsc::Sender<TunnelFrame>, stream_id: u64) {
+    let frame = TunnelFrame {
+        typ: FRAME_CLOSE,
+        stream_id,
+        payload: Vec::new(),
+    };
+    let _ = tokio::time::timeout(Duration::from_secs(2), outbound.send(frame)).await;
+}
+
 async fn proxy_stream(
     stream_id: u64,
     local_addr: SocketAddr,
     mut inbound: mpsc::Receiver<Vec<u8>>,
     outbound: mpsc::Sender<TunnelFrame>,
 ) {
-    let upstream = match TcpStream::connect(local_addr).await {
-        Ok(stream) => stream,
-        Err(err) => {
+    let upstream = match tokio::time::timeout(LOCAL_CONNECT_TIMEOUT, TcpStream::connect(local_addr)).await {
+        Ok(Ok(stream)) => stream,
+        Ok(Err(err)) => {
             warn!("gpu desktop local stream {stream_id} connect failed: {err}");
-            let _ = outbound
-                .send(TunnelFrame {
-                    typ: FRAME_CLOSE,
-                    stream_id,
-                    payload: Vec::new(),
-                })
-                .await;
+            send_stream_close(&outbound, stream_id).await;
+            return;
+        }
+        Err(_) => {
+            warn!("gpu desktop local stream {stream_id} connect timed out");
+            send_stream_close(&outbound, stream_id).await;
             return;
         }
     };
@@ -492,13 +578,7 @@ async fn proxy_stream(
                 }
             }
         }
-        let _ = reader_outbound
-            .send(TunnelFrame {
-                typ: FRAME_CLOSE,
-                stream_id,
-                payload: Vec::new(),
-            })
-            .await;
+        send_stream_close(&reader_outbound, stream_id).await;
     });
 
     while let Some(data) = inbound.recv().await {
@@ -509,13 +589,7 @@ async fn proxy_stream(
     }
     let _ = writer.shutdown().await;
     reader_task.abort();
-    let _ = outbound
-        .send(TunnelFrame {
-            typ: FRAME_CLOSE,
-            stream_id,
-            payload: Vec::new(),
-        })
-        .await;
+    send_stream_close(&outbound, stream_id).await;
 }
 
 fn encode_frame(typ: u8, stream_id: u64, payload: &[u8]) -> Vec<u8> {

@@ -25,7 +25,7 @@ extern "C" {
     fn destroy_video_encoder(handle: *mut c_void);
     fn video_encoder_codec_name(handle: *mut c_void) -> *const c_char;
     fn video_encoder_supports_drm_prime(handle: *mut c_void) -> c_int;
-    fn encode_video_frame(handle: *mut c_void, micros: c_int, err: *mut CError);
+    fn encode_video_frame(handle: *mut c_void, millis: i64, err: *mut CError);
 
     fn fill_rgb(ctx: *mut c_void, data: *const u8, err: *mut CError);
     fn fill_rgb0(ctx: *mut c_void, data: *const u8, err: *mut CError);
@@ -49,14 +49,28 @@ extern "C" {
     );
 }
 
+type WritePacketCallback = Box<dyn FnMut(&[u8])>;
+
 // this is used as callback in lib/encode_video.c via ffmpegs AVIOContext
 #[no_mangle]
-fn write_video_packet(video_encoder: *mut c_void, buf: *const c_uchar, buf_size: c_int) -> c_int {
-    let video_encoder = unsafe { (video_encoder as *mut VideoEncoder).as_mut().unwrap() };
-    (video_encoder.write_data)(unsafe {
-        std::slice::from_raw_parts(buf as *const u8, buf_size as usize)
-    });
-    0
+pub extern "C" fn write_video_packet(
+    rust_ctx: *mut c_void,
+    buf: *const c_uchar,
+    buf_size: c_int,
+) -> c_int {
+    if rust_ctx.is_null() || buf.is_null() || buf_size <= 0 {
+        return 0;
+    }
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let callback = unsafe { &mut *(rust_ctx as *mut WritePacketCallback) };
+        let data = unsafe { std::slice::from_raw_parts(buf as *const u8, buf_size as usize) };
+        callback(data);
+    }));
+    if result.is_err() {
+        warn!("Panic caught inside write_video_packet FFI callback");
+        return -1;
+    }
+    buf_size
 }
 
 pub enum PixelProvider<'a> {
@@ -147,7 +161,9 @@ pub struct VideoEncoder {
     height_in: usize,
     width_out: usize,
     height_out: usize,
-    write_data: Box<dyn FnMut(&[u8])>,
+    // Owned exclusively by C's AVIOContext callback until destroy_video_encoder
+    // finishes in Drop, avoiding aliasing `&mut VideoEncoder` across FFI.
+    write_data: *mut WritePacketCallback,
     start_time: Instant,
 }
 
@@ -160,18 +176,23 @@ impl VideoEncoder {
         mut write_data: impl FnMut(&[u8]) + 'static,
         options: EncoderOptions,
     ) -> Result<Box<Self>, CError> {
+        if width_in == 0 || height_in == 0 || width_out < 2 || height_out < 2 {
+            return Err(CError::from_message("Invalid video encoder dimensions"));
+        }
+        let callback_box: Box<WritePacketCallback> = Box::new(Box::new(move |data| write_data(data)));
+        let callback_ptr = Box::into_raw(callback_box);
         let mut video_encoder = Box::new(Self {
             handle: std::ptr::null_mut(),
             width_in,
             height_in,
             width_out,
             height_out,
-            write_data: Box::new(move |data| write_data(data)),
+            write_data: callback_ptr,
             start_time: Instant::now(),
         });
         let handle = unsafe {
             init_video_encoder(
-                video_encoder.as_mut() as *mut _ as *mut c_void,
+                callback_ptr as *mut c_void,
                 width_in as c_int,
                 height_in as c_int,
                 width_out as c_int,
@@ -183,6 +204,9 @@ impl VideoEncoder {
                 options.try_mediafoundation.into(),
             )
         };
+        if handle.is_null() {
+            return Err(CError::from_message("Failed to allocate video encoder context"));
+        }
         video_encoder.handle = handle;
 
         let mut err = CError::new();
@@ -197,18 +221,64 @@ impl VideoEncoder {
         let mut err = CError::new();
         match frame {
             CapturedFrame::Cpu(pixel_provider) => match pixel_provider {
-                PixelProvider::BGR0(w, _, bgr0) => unsafe {
-                    fill_bgr0(self.handle, bgr0.as_ptr(), (w * 4) as c_int, &mut err);
-                },
-                PixelProvider::BGR0S(_, _, stride, bgr0) => unsafe {
-                    fill_bgr0(self.handle, bgr0.as_ptr(), stride as c_int, &mut err);
-                },
-                PixelProvider::RGB(_, _, rgb) => unsafe {
-                    fill_rgb(self.handle, rgb.as_ptr(), &mut err);
-                },
-                PixelProvider::RGB0(_, _, rgb) => unsafe {
-                    fill_rgb0(self.handle, rgb.as_ptr(), &mut err);
-                },
+                PixelProvider::BGR0(w, h, bgr0) => {
+                    if w != self.width_in || h != self.height_in {
+                        return Err(CError::from_message("BGR0 frame dimensions do not match encoder"));
+                    }
+                    let needed = w.checked_mul(h).and_then(|px| px.checked_mul(4));
+                    if needed.is_none_or(|n| bgr0.len() < n) {
+                        return Err(CError::from_message("BGR0 frame buffer too small"));
+                    }
+                    unsafe {
+                        fill_bgr0(self.handle, bgr0.as_ptr(), (w * 4) as c_int, &mut err);
+                    }
+                }
+                PixelProvider::BGR0S(w, h, stride, bgr0) => {
+                    if w != self.width_in || h != self.height_in {
+                        return Err(CError::from_message("BGR0S frame dimensions do not match encoder"));
+                    }
+                    let row_bytes = w.checked_mul(4);
+                    let needed = row_bytes.and_then(|rb| {
+                        if stride < rb {
+                            return None;
+                        }
+                        if h == 0 {
+                            Some(0)
+                        } else {
+                            (h - 1).checked_mul(stride)?.checked_add(rb)
+                        }
+                    });
+                    if needed.is_none_or(|n| bgr0.len() < n) {
+                        return Err(CError::from_message("BGR0S frame buffer or stride invalid"));
+                    }
+                    unsafe {
+                        fill_bgr0(self.handle, bgr0.as_ptr(), stride as c_int, &mut err);
+                    }
+                }
+                PixelProvider::RGB(w, h, rgb) => {
+                    if w != self.width_in || h != self.height_in {
+                        return Err(CError::from_message("RGB frame dimensions do not match encoder"));
+                    }
+                    let needed = w.checked_mul(h).and_then(|px| px.checked_mul(3));
+                    if needed.is_none_or(|n| rgb.len() < n) {
+                        return Err(CError::from_message("RGB frame buffer too small"));
+                    }
+                    unsafe {
+                        fill_rgb(self.handle, rgb.as_ptr(), &mut err);
+                    }
+                }
+                PixelProvider::RGB0(w, h, rgb) => {
+                    if w != self.width_in || h != self.height_in {
+                        return Err(CError::from_message("RGB0 frame dimensions do not match encoder"));
+                    }
+                    let needed = w.checked_mul(h).and_then(|px| px.checked_mul(4));
+                    if needed.is_none_or(|n| rgb.len() < n) {
+                        return Err(CError::from_message("RGB0 frame buffer too small"));
+                    }
+                    unsafe {
+                        fill_rgb0(self.handle, rgb.as_ptr(), &mut err);
+                    }
+                }
             },
             #[cfg(target_os = "linux")]
             CapturedFrame::DrmPrime(frame) => {
@@ -265,11 +335,12 @@ impl VideoEncoder {
             return Err(err);
         }
         unsafe {
-            encode_video_frame(
-                self.handle,
-                (Instant::now() - self.start_time).as_millis() as c_int,
-                &mut err,
-            );
+            let millis = self
+                .start_time
+                .elapsed()
+                .as_millis()
+                .min(i64::MAX as u128) as i64;
+            encode_video_frame(self.handle, millis, &mut err);
         }
         if err.is_err() {
             warn!("Failed to encode video frame: {}", err);
@@ -309,7 +380,14 @@ impl VideoEncoder {
 impl Drop for VideoEncoder {
     fn drop(&mut self) {
         if !self.handle.is_null() {
-            unsafe { destroy_video_encoder(self.handle) }
+            unsafe { destroy_video_encoder(self.handle) };
+            self.handle = std::ptr::null_mut();
+        }
+        if !self.write_data.is_null() {
+            unsafe {
+                drop(Box::from_raw(self.write_data));
+            }
+            self.write_data = std::ptr::null_mut();
         }
     }
 }

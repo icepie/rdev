@@ -21,6 +21,20 @@ func TestDRMPixelConversion(t *testing.T) {
 	if pixel.R != 0x10 || pixel.G != 0x20 || pixel.B != 0x30 || pixel.A != 0xff {
 		t.Fatalf("XRGB8888 pixel = %#v", pixel)
 	}
+	pixel = drmPixel(drmFormatXBGR8888, []byte{0x10, 0x20, 0x30, 0x00})
+	if pixel.R != 0x10 || pixel.G != 0x20 || pixel.B != 0x30 || pixel.A != 0xff {
+		t.Fatalf("XBGR8888 pixel = %#v", pixel)
+	}
+	// DRM_FORMAT_RGBX8888 in little-endian memory: byte[0]=X, [1]=B, [2]=G, [3]=R.
+	pixel = drmPixel(drmFormatRGBX8888, []byte{0x00, 0x30, 0x20, 0x10})
+	if pixel.R != 0x10 || pixel.G != 0x20 || pixel.B != 0x30 || pixel.A != 0xff {
+		t.Fatalf("RGBX8888 pixel = %#v", pixel)
+	}
+	// DRM_FORMAT_BGRX8888 in little-endian memory: byte[0]=X, [1]=R, [2]=G, [3]=B.
+	pixel = drmPixel(drmFormatBGRX8888, []byte{0x00, 0x10, 0x20, 0x30})
+	if pixel.R != 0x10 || pixel.G != 0x20 || pixel.B != 0x30 || pixel.A != 0xff {
+		t.Fatalf("BGRX8888 pixel = %#v", pixel)
+	}
 	pixel = drmPixel(drmFormatRGB565, []byte{0x00, 0xf8})
 	if pixel.R != 0xff || pixel.G != 0x00 || pixel.B != 0x00 || pixel.A != 0xff {
 		t.Fatalf("RGB565 pixel = %#v", pixel)

@@ -412,13 +412,16 @@ func (c *Client) cancelFileOperations(taskID string) {
 func (c *Client) cleanup() {
 	c.mu.Lock()
 	conn := c.conn
+	transport := c.transport
 	uploads, desktops := c.teardownState()
 	c.mu.Unlock()
 	c.finishTeardown(uploads, desktops)
 	if conn != nil {
 		conn.WriteClose(1000, nil)
+	} else if transport != nil {
+		_ = transport.Close("client shutdown")
 	}
-	close(c.done)
+	c.notifyDisconnect()
 }
 
 // SSHPort returns the server's SSH port (received on register).

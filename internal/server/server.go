@@ -535,6 +535,8 @@ func (s *Server) abortSession(sess *ProxySession, client *ClientConn, stderr boo
 	}
 	log.Printf("session output backpressure: session=%s device=%s stream=%s; closing session", sess.ID, sess.ClientID, stream)
 	sess.SignalClose()
+	sess.CloseOutput()
+	sess.NotifyObserversClose()
 	if client != nil && client.Transport != nil {
 		_ = client.Send(&protocol.Message{Type: protocol.MsgClose, SessionID: sess.ID})
 	}
