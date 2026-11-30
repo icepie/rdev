@@ -178,3 +178,63 @@ it("releases macOS Meta-chord keys and stale modifiers in GPU overlay mode", () 
   expect(sent[1]).toMatchObject({ KeyboardEvent: { event_type: "up", code: "ShiftLeft" } });
   detach();
 });
+
+it("tracks concurrent multi-touch pointers independently without requesting pointer lock", () => {
+  const overlay = document.createElement("div");
+  overlay.tabIndex = 0;
+  overlay.getBoundingClientRect = () => ({ left: 0, top: 0, width: 1000, height: 500 });
+  overlay.requestPointerLock = vi.fn();
+  overlay.setPointerCapture = vi.fn();
+  document.body.append(overlay);
+  const sent = [];
+  const detach = attachDesktopStageInput({
+    canvas: null,
+    overlay,
+    input: { attach: vi.fn(() => () => {}) },
+    api: () => ({
+      gpuInputAllowed: () => true,
+      gpuPointerTypes: () => ["mouse", "touch", "pen"],
+      gpuSend: (message) => sent.push(message),
+      gpuPointerMessage: (event, type, point) => ({ type, pointerId: event.pointerId, pointerType: event.pointerType, point }),
+      gpuKeyMessage,
+      gpuTextInput: () => {},
+      gpuReleaseKeyboard: () => {},
+      desktopReleaseKeyboard: () => {},
+      pollClipboardSync: () => {},
+    }),
+    composing: { current: false },
+    ignoreNextTextInput: { current: false },
+    heldKeys: { current: new Map() },
+    socket: () => null,
+    mode: () => "control",
+    pointerLock: () => true,
+    mouseEnabled: () => true,
+    socketOpen: () => true,
+    fail: () => {},
+  });
+
+  const touch = (type, pointerId, clientX, clientY) => {
+    const ev = new MouseEvent(type, { bubbles: true, cancelable: true, button: 0, buttons: type === "pointerup" ? 0 : 1, clientX, clientY });
+    Object.defineProperties(ev, { pointerId: { value: pointerId }, pointerType: { value: "touch" } });
+    return ev;
+  };
+
+  overlay.dispatchEvent(touch("pointerdown", 10, 400, 250));
+  overlay.dispatchEvent(touch("pointerdown", 11, 600, 250));
+  expect(overlay.requestPointerLock).not.toHaveBeenCalled();
+  expect(overlay.setPointerCapture).toHaveBeenCalledWith(10);
+  expect(overlay.setPointerCapture).toHaveBeenCalledWith(11);
+
+  // Losing capture for finger 10 should release ONLY finger 10, not finger 11.
+  sent.length = 0;
+  overlay.dispatchEvent(touch("lostpointercapture", 10, 400, 250));
+  expect(sent).toHaveLength(1);
+  expect(sent[0]).toMatchObject({ type: "pointerup", pointerId: 10 });
+
+  // Lifting finger 11 afterwards still emits its own pointerup cleanly.
+  sent.length = 0;
+  overlay.dispatchEvent(touch("pointerup", 11, 600, 250));
+  expect(sent).toHaveLength(1);
+  expect(sent[0]).toMatchObject({ type: "pointerup", pointerId: 11 });
+  detach();
+});

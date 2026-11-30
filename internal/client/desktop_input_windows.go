@@ -30,28 +30,46 @@ const (
 	keyEventExtendedKey   = 0x0001
 	keyEventKeyUp         = 0x0002
 	keyEventScanCode      = 0x0008
-	maxTouchContacts      = 8
+	maxTouchContacts      = 16
 
 	inputMouse    = 0
 	inputKeyboard = 1
 
+	pointerTypeTouch = 2
+	pointerTypePen   = 3
+
 	pointerFlagInRange   = 0x00000002
 	pointerFlagInContact = 0x00000004
+	pointerFlagCanceled  = 0x00008000
 	pointerFlagDown      = 0x00010000
 	pointerFlagUpdate    = 0x00020000
 	pointerFlagUp        = 0x00040000
 
-	touchMaskContactArea = 0x00000001
-	touchMaskOrientation = 0x00000002
-	touchMaskPressure    = 0x00000004
-	touchFeedbackDefault = 0x00000001
+	penFlagNone     = 0x00000000
+	penFlagBarrel   = 0x00000001
+	penFlagInverted = 0x00000002
+	penFlagEraser   = 0x00000004
+
+	penMaskPressure = 0x00000001
+	penMaskRotation = 0x00000002
+	penMaskTiltX    = 0x00000004
+	penMaskTiltY    = 0x00000008
+
+	touchMaskContactArea   = 0x00000001
+	touchMaskOrientation   = 0x00000002
+	touchMaskPressure      = 0x00000004
+	touchFeedbackDefault   = 0x00000001
+	pointerFeedbackDefault = 0x00000001
 )
 
 var (
-	procSendInput                = user32.NewProc("SendInput")
-	procInitializeTouchInjection = user32.NewProc("InitializeTouchInjection")
-	procInjectTouchInput         = user32.NewProc("InjectTouchInput")
-	processTouch                 = windowsTouchInjector{inject: injectWindowsTouchFrame}
+	procSendInput                      = user32.NewProc("SendInput")
+	procInitializeTouchInjection       = user32.NewProc("InitializeTouchInjection")
+	procInjectTouchInput               = user32.NewProc("InjectTouchInput")
+	procCreateSyntheticPointerDevice   = user32.NewProc("CreateSyntheticPointerDevice")
+	procInjectSyntheticPointerInput    = user32.NewProc("InjectSyntheticPointerInput")
+	procDestroySyntheticPointerDevice  = user32.NewProc("DestroySyntheticPointerDevice")
+	processTouch                       = windowsTouchInjector{inject: injectWindowsTouchFrame}
 )
 
 // INPUT's union has the size and alignment of its largest member, MOUSEINPUT.
@@ -94,6 +112,7 @@ func sendWindowsInputs(inputs []windowsInput) error {
 
 type windowsDesktopInput struct {
 	touch  *windowsTouchInput
+	pen    *windowsSyntheticPen
 	buffer [3]windowsInput // Apply is serialized by desktopSession.inputMu.
 }
 
@@ -147,6 +166,28 @@ type pointerTouchInfo struct {
 	Pressure    uint32
 }
 
+type pointerPenInfo struct {
+	PointerInfo pointerInfo
+	PenFlags    uint32
+	PenMask     uint32
+	Pressure    uint32
+	Rotation    uint32
+	TiltX       int32
+	TiltY       int32
+}
+
+// POINTER_TYPE_INFO's union contains POINTER_TOUCH_INFO and POINTER_PEN_INFO,
+// both 8-byte aligned on x86 and x64 because POINTER_INFO contains UINT64.
+type pointerTypeInfo struct {
+	Type uint32
+	_    uint32
+	Info pointerTouchInfo
+}
+
+func (p *pointerTypeInfo) penInfo() *pointerPenInfo {
+	return (*pointerPenInfo)(unsafe.Pointer(&p.Info))
+}
+
 func platformDesktopInputOptions() []protocol.DesktopInputBackend {
 	win32 := protocol.DesktopInputBackend{
 		ID:       "win32",
@@ -157,13 +198,17 @@ func platformDesktopInputOptions() []protocol.DesktopInputBackend {
 	if !windowsTouchInjectionAvailable() {
 		return []protocol.DesktopInputBackend{win32}
 	}
+	reason := "Mouse and keyboard use Win32 input; touch and pen use Windows Touch Injection."
+	if windowsSyntheticPointerAvailable() {
+		reason = "Mouse and keyboard use Win32 input; touch uses 16-contact Windows Touch Injection and pen uses Windows Synthetic Pen."
+	}
 	return []protocol.DesktopInputBackend{
 		{
 			ID:       "win32-touch",
 			Label:    "Windows touch and pen",
 			Kinds:    []string{"mouse", "keyboard", "touch", "pen"},
 			Requires: []string{"Windows 8+", "interactive desktop"},
-			Reason:   "Mouse and keyboard use Win32 input; touch and pen use Windows Touch Injection.",
+			Reason:   reason,
 		},
 		win32,
 	}
@@ -171,14 +216,21 @@ func platformDesktopInputOptions() []protocol.DesktopInputBackend {
 
 func newDesktopInput(backend string) (desktopInput, error) {
 	switch backend {
-	case "", "auto", "win32":
+	case "", "auto":
+		if windowsTouchInjectionAvailable() {
+			if touch, err := newWindowsTouchInput(); err == nil {
+				return &windowsDesktopInput{touch: touch, pen: newWindowsSyntheticPen()}, nil
+			}
+		}
+		return &windowsDesktopInput{}, nil
+	case "win32":
 		return &windowsDesktopInput{}, nil
 	case "win32-touch":
 		touch, err := newWindowsTouchInput()
 		if err != nil {
 			return nil, err
 		}
-		return &windowsDesktopInput{touch: touch}, nil
+		return &windowsDesktopInput{touch: touch, pen: newWindowsSyntheticPen()}, nil
 	default:
 		return nil, fmt.Errorf("unsupported desktop input backend %q", backend)
 	}
@@ -192,13 +244,26 @@ func (w *windowsDesktopInput) Backend() string {
 }
 
 func (w *windowsDesktopInput) Close() error {
-	if w.touch != nil {
-		return w.touch.close()
+	var first error
+	if w.pen != nil {
+		if err := w.pen.Close(); err != nil && first == nil {
+			first = err
+		}
 	}
-	return nil
+	if w.touch != nil {
+		if err := w.touch.close(); err != nil && first == nil {
+			first = err
+		}
+	}
+	return first
 }
 
 func (w *windowsDesktopInput) Apply(event desktopInputEvent) error {
+	if event.PointerType == "pen" && w.pen != nil {
+		if err := w.pen.Apply(event); err == nil {
+			return nil
+		}
+	}
 	if (event.PointerType == "touch" || event.PointerType == "pen") && w.touch != nil {
 		return w.touch.Apply(event)
 	}
@@ -399,9 +464,10 @@ func (t *windowsTouchInput) Apply(event desktopInputEvent) error {
 	if pressure == 0 {
 		pressure = 512
 	}
+	contactRect := winRect{Left: pos.X - 2, Top: pos.Y - 2, Right: pos.X + 2, Bottom: pos.Y + 2}
 	c := windowsTouchContact{owner: t, pointerID: event.PointerID, info: pointerTouchInfo{
-		PointerInfo: pointerInfo{PointerType: 2, PointerID: uint32(slot + 1), PointerFlags: flags, PtPixelLocation: pos},
-		TouchMask:   touchMaskPressure, Pressure: pressure,
+		PointerInfo: pointerInfo{PointerType: pointerTypeTouch, PointerID: uint32(slot + 1), PointerFlags: flags, PtPixelLocation: pos, PtPixelLocationRaw: pos, HistoryCount: 1},
+		TouchMask:   touchMaskContactArea | touchMaskPressure, Contact: contactRect, ContactRaw: contactRect, Pressure: pressure,
 	}}
 	// UP must match the previous frame at this point. A final browser move
 	// can be coalesced, so send an UPDATE first when the location changed.
@@ -483,4 +549,142 @@ func (t *windowsTouchInput) close() error {
 		}
 	}
 	return first
+}
+
+func windowsSyntheticPointerAvailable() bool {
+	return procCreateSyntheticPointerDevice.Find() == nil &&
+		procInjectSyntheticPointerInput.Find() == nil &&
+		procDestroySyntheticPointerDevice.Find() == nil
+}
+
+type windowsSyntheticPen struct {
+	handle    uintptr
+	inject    func(uintptr, *pointerTypeInfo) error
+	destroy   func(uintptr)
+	inRange   bool
+	inContact bool
+	lastPos   winPoint
+}
+
+func newWindowsSyntheticPen() *windowsSyntheticPen {
+	if !windowsSyntheticPointerAvailable() {
+		return nil
+	}
+	handle, _, _ := procCreateSyntheticPointerDevice.Call(pointerTypePen, 1, pointerFeedbackDefault)
+	if handle == 0 {
+		return nil
+	}
+	return &windowsSyntheticPen{
+		handle: handle,
+		inject: func(h uintptr, info *pointerTypeInfo) error {
+			r1, _, err := procInjectSyntheticPointerInput.Call(h, uintptr(unsafe.Pointer(info)), 1)
+			if r1 == 0 {
+				return err
+			}
+			return nil
+		},
+		destroy: func(h uintptr) {
+			_, _, _ = procDestroySyntheticPointerDevice.Call(h)
+		},
+	}
+}
+
+func (p *windowsSyntheticPen) Apply(event desktopInputEvent) error {
+	if p == nil || p.handle == 0 {
+		return fmt.Errorf("synthetic pen unavailable")
+	}
+	pos := winPoint{X: int32(event.X), Y: int32(event.Y)}
+	p.lastPos = pos
+
+	penFlags := uint32(penFlagNone)
+	if event.Button == 2 {
+		penFlags |= penFlagBarrel
+	}
+	if event.Button == 5 {
+		penFlags |= penFlagEraser | penFlagInverted
+	}
+
+	var flags uint32
+	switch event.Type {
+	case "mouse_down":
+		p.inRange = true
+		p.inContact = true
+		flags = pointerFlagDown | pointerFlagInRange | pointerFlagInContact
+	case "mouse_move":
+		p.inRange = true
+		flags = pointerFlagUpdate | pointerFlagInRange
+		if p.inContact {
+			flags |= pointerFlagInContact
+		}
+	case "mouse_up":
+		p.inRange = true
+		p.inContact = false
+		flags = pointerFlagUp | pointerFlagInRange
+	default:
+		return nil
+	}
+
+	pressure := uint32(min(1, max(0, event.Pressure)) * 1024)
+	if p.inContact && pressure == 0 {
+		pressure = 512
+	}
+	if !p.inContact {
+		pressure = 0
+	}
+	tiltX := int32(clampInt(event.TiltX, -90, 90))
+	tiltY := int32(clampInt(event.TiltY, -90, 90))
+	rot := uint32(((event.Twist % 360) + 360) % 360)
+
+	var info pointerTypeInfo
+	info.Type = pointerTypePen
+	*info.penInfo() = pointerPenInfo{
+		PointerInfo: pointerInfo{
+			PointerType:        pointerTypePen,
+			PointerID:          1,
+			PointerFlags:       flags,
+			PtPixelLocation:    pos,
+			PtPixelLocationRaw: pos,
+			HistoryCount:       1,
+		},
+		PenFlags: penFlags,
+		PenMask:  penMaskPressure | penMaskRotation | penMaskTiltX | penMaskTiltY,
+		Pressure: pressure,
+		Rotation: rot,
+		TiltX:    tiltX,
+		TiltY:    tiltY,
+	}
+	return p.inject(p.handle, &info)
+}
+
+func (p *windowsSyntheticPen) Close() error {
+	if p == nil || p.handle == 0 {
+		return nil
+	}
+	var err error
+	if p.inRange || p.inContact {
+		flags := uint32(pointerFlagUpdate | pointerFlagCanceled)
+		if p.inContact {
+			flags = pointerFlagUp | pointerFlagCanceled
+		}
+		var info pointerTypeInfo
+		info.Type = pointerTypePen
+		*info.penInfo() = pointerPenInfo{
+			PointerInfo: pointerInfo{
+				PointerType:        pointerTypePen,
+				PointerID:          1,
+				PointerFlags:       flags,
+				PtPixelLocation:    p.lastPos,
+				PtPixelLocationRaw: p.lastPos,
+				HistoryCount:       1,
+			},
+		}
+		err = p.inject(p.handle, &info)
+		p.inRange = false
+		p.inContact = false
+	}
+	if p.destroy != nil {
+		p.destroy(p.handle)
+	}
+	p.handle = 0
+	return err
 }

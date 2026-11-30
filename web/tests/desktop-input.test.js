@@ -319,3 +319,50 @@ it("matches held fallback keys without a physical code across Shift case changes
     ["key_up", "a"],
   ]);
 });
+
+it("forwards pen tilt/twist and skips pointer lock for pen and touch pointers", () => {
+  const { canvas, messages, frames } = viewer({ pointerLock: () => true });
+  canvas.requestPointerLock = vi.fn();
+  canvas.setPointerCapture = vi.fn();
+
+  const penDown = new MouseEvent("pointerdown", { clientX: 31, clientY: 31, button: 0, buttons: 1, bubbles: true, cancelable: true });
+  Object.defineProperties(penDown, {
+    pointerId: { value: 7 },
+    pointerType: { value: "pen" },
+    pressure: { value: 0.75 },
+    tiltX: { value: 25 },
+    tiltY: { value: -35 },
+    twist: { value: 120 },
+  });
+  canvas.dispatchEvent(penDown);
+  expect(canvas.requestPointerLock).not.toHaveBeenCalled();
+  expect(canvas.setPointerCapture).toHaveBeenCalledWith(7);
+  expect(messages.at(-1)).toMatchObject({
+    inputType: "mouse_down",
+    pointerType: "pen",
+    pointerId: 7,
+    pressure: 0.75,
+    tiltX: 25,
+    tiltY: -35,
+    twist: 120,
+  });
+
+  const penMove = new MouseEvent("pointermove", { clientX: 41, clientY: 36, button: -1, buttons: 1, bubbles: true, cancelable: true });
+  Object.defineProperties(penMove, {
+    pointerId: { value: 7 },
+    pointerType: { value: "pen" },
+    pressure: { value: 0.9 },
+    tiltX: { value: 10 },
+    tiltY: { value: -5 },
+    twist: { value: 45 },
+  });
+  canvas.dispatchEvent(penMove);
+  frames.at(-1)?.();
+  expect(messages.at(-1)).toMatchObject({
+    inputType: "mouse_move",
+    pointerType: "pen",
+    tiltX: 10,
+    tiltY: -5,
+    twist: 45,
+  });
+});

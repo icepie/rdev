@@ -42,6 +42,10 @@ impl CGDisplayCapturable {
     pub fn new(display: CGDisplay) -> Self {
         Self { display }
     }
+
+    pub fn display_id(&self) -> u32 {
+        self.display.id
+    }
 }
 
 impl Capturable for CGDisplayCapturable {
@@ -277,7 +281,8 @@ fn get_window_infos() -> Vec<WindowInfo> {
             let Some(bounds_ptr) = w.find(unsafe { window::kCGWindowBounds }.to_void()) else {
                 continue;
             };
-            let bounds = unsafe { CFDictionary::wrap_under_get_rule(*bounds_ptr as CFDictionaryRef) };
+            let bounds =
+                unsafe { CFDictionary::wrap_under_get_rule(*bounds_ptr as CFDictionaryRef) };
             let Some(bounds) = CGRect::from_dict_representation(&bounds) else {
                 continue;
             };

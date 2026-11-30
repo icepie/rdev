@@ -28,9 +28,18 @@ const (
 	relHWheel = 0x06
 	relWheel  = 0x08
 
-	absX        = 0x00
-	absY        = 0x01
-	absPressure = 0x18
+	absX            = 0x00
+	absY            = 0x01
+	absPressure     = 0x18
+	absTiltX        = 0x1a
+	absTiltY        = 0x1b
+	absMtSlot       = 0x2f
+	absMtPositionX  = 0x35
+	absMtPositionY  = 0x36
+	absMtTrackingID = 0x39
+	absMtPressure   = 0x3a
+
+	inputPropDirect = 0x01
 
 	btnLeft       = 0x110
 	btnRight      = 0x111
@@ -40,8 +49,13 @@ const (
 	btnBack       = 0x116
 	btnForward    = 0x115
 	btnToolPen    = 0x140
+	btnToolRubber = 0x141
 	btnToolFinger = 0x145
 	btnTouch      = 0x14a
+	btnStylus     = 0x14b
+	btnStylus2    = 0x14c
+
+	uinputMaxTouchSlots = 16
 
 	busUSB = 0x03
 
@@ -55,19 +69,31 @@ const (
 	uiDevDestroy    = uintptr(0x5502)
 )
 
+type uinputTouchSlot struct {
+	active     bool
+	pointerID  int
+	trackingID int32
+}
+
 type uinputDesktopInput struct {
-	keyboard *uinputDevice
-	mouse    *uinputDevice
-	touch    *uinputDevice
-	pen      *uinputDevice
-	bounds   image.Rectangle
+	keyboard       *uinputDevice
+	mouse          *uinputDevice
+	touch          *uinputDevice
+	pen            *uinputDevice
+	bounds         image.Rectangle
+	touchSlots     [uinputMaxTouchSlots]uinputTouchSlot
+	nextTrackingID int32
+	penToolActive  int
+	penTipDown     bool
+	penBarrelDown  bool
 }
 
 type uinputDevice struct {
-	file  *os.File
-	lastX int
-	lastY int
-	hasPt bool
+	file   *os.File
+	emitFn func(typ, code int, value int32) error
+	lastX  int
+	lastY  int
+	hasPt  bool
 }
 
 type uinputAbsConfig struct {
@@ -176,19 +202,45 @@ func newUInputDesktopInput() (desktopInput, error) {
 	input := &uinputDesktopInput{}
 	var errors []string
 	var err error
-	input.keyboard, err = newUInputDevice("RDev keyboard", uinputKeyboardKeys(), nil, nil)
+	input.keyboard, err = newUInputDevice("RDev keyboard", uinputKeyboardKeys(), nil, nil, nil)
 	if err != nil {
 		errors = append(errors, err.Error())
 	}
-	input.mouse, err = newUInputDevice("RDev mouse", []int{btnLeft, btnRight, btnMiddle, btnSide, btnExtra, btnBack, btnForward}, []int{relX, relY, relWheel, relHWheel}, nil)
+	input.mouse, err = newUInputDevice("RDev mouse", []int{btnLeft, btnRight, btnMiddle, btnSide, btnExtra, btnBack, btnForward}, []int{relX, relY, relWheel, relHWheel}, nil, nil)
 	if err != nil {
 		errors = append(errors, err.Error())
 	}
-	input.touch, err = newUInputDevice("RDev touch", []int{btnTouch, btnToolFinger}, nil, []uinputAbsConfig{{Code: absX, Maximum: 65535, Resolution: 10}, {Code: absY, Maximum: 65535, Resolution: 10}})
+	input.touch, err = newUInputDevice(
+		"RDev touch",
+		[]int{btnTouch, btnToolFinger},
+		nil,
+		[]uinputAbsConfig{
+			{Code: absX, Maximum: 65535, Resolution: 10},
+			{Code: absY, Maximum: 65535, Resolution: 10},
+			{Code: absMtSlot, Maximum: uinputMaxTouchSlots - 1},
+			{Code: absMtTrackingID, Maximum: 65535},
+			{Code: absMtPositionX, Maximum: 65535, Resolution: 10},
+			{Code: absMtPositionY, Maximum: 65535, Resolution: 10},
+			{Code: absMtPressure, Maximum: 1024},
+		},
+		[]int{inputPropDirect},
+	)
 	if err != nil {
 		errors = append(errors, err.Error())
 	}
-	input.pen, err = newUInputDevice("RDev pen", []int{btnTouch, btnToolPen}, nil, []uinputAbsConfig{{Code: absX, Maximum: 65535, Resolution: 10}, {Code: absY, Maximum: 65535, Resolution: 10}, {Code: absPressure, Maximum: 1024}})
+	input.pen, err = newUInputDevice(
+		"RDev pen",
+		[]int{btnTouch, btnToolPen, btnToolRubber, btnStylus, btnStylus2},
+		nil,
+		[]uinputAbsConfig{
+			{Code: absX, Maximum: 65535, Resolution: 10},
+			{Code: absY, Maximum: 65535, Resolution: 10},
+			{Code: absPressure, Maximum: 1024},
+			{Code: absTiltX, Minimum: -90, Maximum: 90},
+			{Code: absTiltY, Minimum: -90, Maximum: 90},
+		},
+		[]int{inputPropDirect},
+	)
 	if err != nil {
 		errors = append(errors, err.Error())
 	}
@@ -208,6 +260,8 @@ func (u *uinputDesktopInput) Backend() string { return "uinput" }
 func (u *uinputDesktopInput) SetBounds(bounds image.Rectangle) { u.bounds = bounds }
 
 func (u *uinputDesktopInput) Close() error {
+	u.releaseActiveTouchSlots()
+	u.releaseActivePen()
 	var first error
 	for _, device := range []*uinputDevice{u.keyboard, u.mouse, u.touch, u.pen} {
 		if device == nil {
@@ -237,10 +291,10 @@ func (u *uinputDesktopInput) Apply(event desktopInputEvent) error {
 		return nil
 	case "mouse_move", "mouse_down", "mouse_up":
 		if event.PointerType == "touch" && u.touch != nil {
-			return u.applyAbsolutePointer(u.touch, event, btnToolFinger, false)
+			return u.applyTouch(event)
 		}
 		if event.PointerType == "pen" && u.pen != nil {
-			return u.applyAbsolutePointer(u.pen, event, btnToolPen, true)
+			return u.applyPen(event)
 		}
 		if u.mouse == nil {
 			return nil
@@ -287,48 +341,272 @@ func (u *uinputDesktopInput) applyWheel(event desktopInputEvent) error {
 	return u.mouse.sync()
 }
 
-func (u *uinputDesktopInput) applyAbsolutePointer(device *uinputDevice, event desktopInputEvent, tool int, pressure bool) error {
-	if err := device.emit(evAbs, absX, int32(u.scaleAbsX(event.X))); err != nil {
-		return err
-	}
-	if err := device.emit(evAbs, absY, int32(u.scaleAbsY(event.Y))); err != nil {
-		return err
-	}
-	if pressure {
-		value := int32(event.Pressure * 1024)
-		if value < 0 {
-			value = 0
-		}
-		if value > 1024 {
-			value = 1024
-		}
-		if event.Type == "mouse_down" && value == 0 {
-			value = 512
-		}
-		if event.Type == "mouse_up" {
-			value = 0
-		}
-		if err := device.emit(evAbs, absPressure, value); err != nil {
-			return err
+func (u *uinputDesktopInput) findTouchSlot(pointerID int) int {
+	for i := range u.touchSlots {
+		if u.touchSlots[i].active && u.touchSlots[i].pointerID == pointerID {
+			return i
 		}
 	}
+	return -1
+}
+
+func (u *uinputDesktopInput) allocTouchSlot(pointerID int) int {
+	if idx := u.findTouchSlot(pointerID); idx >= 0 {
+		return idx
+	}
+	for i := range u.touchSlots {
+		if !u.touchSlots[i].active {
+			return i
+		}
+	}
+	return -1
+}
+
+func (u *uinputDesktopInput) activeTouchCount() int {
+	n := 0
+	for i := range u.touchSlots {
+		if u.touchSlots[i].active {
+			n++
+		}
+	}
+	return n
+}
+
+func (u *uinputDesktopInput) applyTouch(event desktopInputEvent) error {
+	absXVal := int32(u.scaleAbsX(event.X))
+	absYVal := int32(u.scaleAbsY(event.Y))
+	pressure := int32(min(1, max(0, event.Pressure)) * 1024)
+	if event.Type != "mouse_up" && pressure == 0 {
+		pressure = 512
+	}
+
 	switch event.Type {
 	case "mouse_down":
-		if err := device.emit(evKey, tool, 1); err != nil {
+		slot := u.allocTouchSlot(event.PointerID)
+		if slot < 0 {
+			return nil
+		}
+		wasEmpty := u.activeTouchCount() == 0
+		if !u.touchSlots[slot].active {
+			u.nextTrackingID++
+			if u.nextTrackingID > 65535 || u.nextTrackingID <= 0 {
+				u.nextTrackingID = 1
+			}
+			u.touchSlots[slot] = uinputTouchSlot{
+				active:     true,
+				pointerID:  event.PointerID,
+				trackingID: u.nextTrackingID,
+			}
+		}
+		if err := u.touch.emit(evAbs, absMtSlot, int32(slot)); err != nil {
 			return err
 		}
-		if err := device.emit(evKey, btnTouch, 1); err != nil {
+		if err := u.touch.emit(evAbs, absMtTrackingID, u.touchSlots[slot].trackingID); err != nil {
 			return err
+		}
+		if err := u.touch.emit(evAbs, absMtPositionX, absXVal); err != nil {
+			return err
+		}
+		if err := u.touch.emit(evAbs, absMtPositionY, absYVal); err != nil {
+			return err
+		}
+		if err := u.touch.emit(evAbs, absMtPressure, pressure); err != nil {
+			return err
+		}
+		if wasEmpty {
+			if err := u.touch.emit(evKey, btnTouch, 1); err != nil {
+				return err
+			}
+			if err := u.touch.emit(evKey, btnToolFinger, 1); err != nil {
+				return err
+			}
+		}
+		if err := u.touch.emit(evAbs, absX, absXVal); err != nil {
+			return err
+		}
+		if err := u.touch.emit(evAbs, absY, absYVal); err != nil {
+			return err
+		}
+		return u.touch.sync()
+	case "mouse_move":
+		slot := u.findTouchSlot(event.PointerID)
+		if slot < 0 {
+			return nil
+		}
+		if err := u.touch.emit(evAbs, absMtSlot, int32(slot)); err != nil {
+			return err
+		}
+		if err := u.touch.emit(evAbs, absMtPositionX, absXVal); err != nil {
+			return err
+		}
+		if err := u.touch.emit(evAbs, absMtPositionY, absYVal); err != nil {
+			return err
+		}
+		if err := u.touch.emit(evAbs, absMtPressure, pressure); err != nil {
+			return err
+		}
+		if slot == 0 {
+			if err := u.touch.emit(evAbs, absX, absXVal); err != nil {
+				return err
+			}
+			if err := u.touch.emit(evAbs, absY, absYVal); err != nil {
+				return err
+			}
+		}
+		return u.touch.sync()
+	case "mouse_up":
+		slot := u.findTouchSlot(event.PointerID)
+		if slot < 0 {
+			return nil
+		}
+		u.touchSlots[slot] = uinputTouchSlot{}
+		if err := u.touch.emit(evAbs, absMtSlot, int32(slot)); err != nil {
+			return err
+		}
+		if err := u.touch.emit(evAbs, absMtTrackingID, -1); err != nil {
+			return err
+		}
+		if u.activeTouchCount() == 0 {
+			if err := u.touch.emit(evKey, btnTouch, 0); err != nil {
+				return err
+			}
+			if err := u.touch.emit(evKey, btnToolFinger, 0); err != nil {
+				return err
+			}
+		}
+		return u.touch.sync()
+	}
+	return nil
+}
+
+func (u *uinputDesktopInput) releaseActiveTouchSlots() {
+	if u.touch == nil {
+		return
+	}
+	released := false
+	for i := range u.touchSlots {
+		if !u.touchSlots[i].active {
+			continue
+		}
+		released = true
+		u.touchSlots[i] = uinputTouchSlot{}
+		_ = u.touch.emit(evAbs, absMtSlot, int32(i))
+		_ = u.touch.emit(evAbs, absMtTrackingID, -1)
+	}
+	if released {
+		_ = u.touch.emit(evKey, btnTouch, 0)
+		_ = u.touch.emit(evKey, btnToolFinger, 0)
+		_ = u.touch.sync()
+	}
+}
+
+func (u *uinputDesktopInput) applyPen(event desktopInputEvent) error {
+	tool := btnToolPen
+	if event.Button == 5 {
+		tool = btnToolRubber
+	}
+	if u.penToolActive != 0 && u.penToolActive != tool {
+		if err := u.pen.emit(evKey, u.penToolActive, 0); err != nil {
+			return err
+		}
+		u.penToolActive = 0
+	}
+	if u.penToolActive == 0 {
+		if err := u.pen.emit(evKey, tool, 1); err != nil {
+			return err
+		}
+		u.penToolActive = tool
+	}
+
+	if err := u.pen.emit(evAbs, absX, int32(u.scaleAbsX(event.X))); err != nil {
+		return err
+	}
+	if err := u.pen.emit(evAbs, absY, int32(u.scaleAbsY(event.Y))); err != nil {
+		return err
+	}
+	if err := u.pen.emit(evAbs, absTiltX, int32(clampInt(event.TiltX, -90, 90))); err != nil {
+		return err
+	}
+	if err := u.pen.emit(evAbs, absTiltY, int32(clampInt(event.TiltY, -90, 90))); err != nil {
+		return err
+	}
+
+	pressure := int32(min(1, max(0, event.Pressure)) * 1024)
+	switch event.Type {
+	case "mouse_down":
+		if event.Button == 2 {
+			u.penBarrelDown = true
+			if err := u.pen.emit(evKey, btnStylus, 1); err != nil {
+				return err
+			}
+		} else {
+			u.penTipDown = true
+			if pressure == 0 {
+				pressure = 512
+			}
+			if err := u.pen.emit(evAbs, absPressure, pressure); err != nil {
+				return err
+			}
+			if err := u.pen.emit(evKey, btnTouch, 1); err != nil {
+				return err
+			}
+		}
+	case "mouse_move":
+		if u.penTipDown {
+			if pressure == 0 {
+				pressure = 512
+			}
+			if err := u.pen.emit(evAbs, absPressure, pressure); err != nil {
+				return err
+			}
+		} else {
+			if err := u.pen.emit(evAbs, absPressure, 0); err != nil {
+				return err
+			}
 		}
 	case "mouse_up":
-		if err := device.emit(evKey, btnTouch, 0); err != nil {
-			return err
-		}
-		if err := device.emit(evKey, tool, 0); err != nil {
-			return err
+		if event.Button == 2 && u.penBarrelDown {
+			u.penBarrelDown = false
+			if err := u.pen.emit(evKey, btnStylus, 0); err != nil {
+				return err
+			}
+		} else {
+			u.penTipDown = false
+			if err := u.pen.emit(evAbs, absPressure, 0); err != nil {
+				return err
+			}
+			if err := u.pen.emit(evKey, btnTouch, 0); err != nil {
+				return err
+			}
 		}
 	}
-	return device.sync()
+	return u.pen.sync()
+}
+
+func (u *uinputDesktopInput) releaseActivePen() {
+	if u.pen == nil {
+		return
+	}
+	changed := false
+	if u.penTipDown {
+		u.penTipDown = false
+		_ = u.pen.emit(evAbs, absPressure, 0)
+		_ = u.pen.emit(evKey, btnTouch, 0)
+		changed = true
+	}
+	if u.penBarrelDown {
+		u.penBarrelDown = false
+		_ = u.pen.emit(evKey, btnStylus, 0)
+		changed = true
+	}
+	if u.penToolActive != 0 {
+		_ = u.pen.emit(evKey, u.penToolActive, 0)
+		u.penToolActive = 0
+		changed = true
+	}
+	if changed {
+		_ = u.pen.sync()
+	}
 }
 
 func (u *uinputDesktopInput) scaleAbsX(value int) int {
@@ -376,20 +654,20 @@ func wheelStep(delta int) int {
 	return step
 }
 
-func newUInputDevice(name string, keyBits, relBits []int, absAxes []uinputAbsConfig) (*uinputDevice, error) {
+func newUInputDevice(name string, keyBits, relBits []int, absAxes []uinputAbsConfig, propBits []int) (*uinputDevice, error) {
 	file, err := prepareUInputFile()
 	if err != nil {
 		return nil, fmt.Errorf("open uinput for %s: %w", name, err)
 	}
 	device := &uinputDevice{file: file}
-	if err := device.setup(name, keyBits, relBits, absAxes); err != nil {
+	if err := device.setup(name, keyBits, relBits, absAxes, propBits); err != nil {
 		device.Close()
 		return nil, err
 	}
 	return device, nil
 }
 
-func (d *uinputDevice) setup(name string, keyBits, relBits []int, absAxes []uinputAbsConfig) error {
+func (d *uinputDevice) setup(name string, keyBits, relBits []int, absAxes []uinputAbsConfig, propBits []int) error {
 	if len(keyBits) > 0 {
 		if err := d.ioctl(uiSetEVBit, evKey); err != nil {
 			return fmt.Errorf("uinput set EV_KEY for %s: %w", name, err)
@@ -421,6 +699,11 @@ func (d *uinputDevice) setup(name string, keyBits, relBits []int, absAxes []uinp
 			if err := d.setupAbs(axis.Code, axis.Minimum, axis.Maximum, axis.Resolution); err != nil {
 				return err
 			}
+		}
+	}
+	for _, prop := range propBits {
+		if err := d.ioctl(uiSetPropBit, prop); err != nil {
+			return fmt.Errorf("uinput set propbit %d for %s: %w", prop, name, err)
 		}
 	}
 	setup := uinputSetup{ID: inputID{BusType: busUSB, Vendor: 0x5244, Product: 0x4556, Version: 1}}
@@ -478,6 +761,9 @@ func (d *uinputDevice) key(code int, value int32) error {
 func (d *uinputDevice) sync() error { return d.emit(evSyn, synReport, 0) }
 
 func (d *uinputDevice) emit(typ, code int, value int32) error {
+	if d.emitFn != nil {
+		return d.emitFn(typ, code, value)
+	}
 	event := inputEvent{Type: uint16(typ), Code: uint16(code), Value: value}
 	return binary.Write(d.file, binary.LittleEndian, event)
 }
@@ -511,12 +797,13 @@ func uiIOW(nr uintptr, size uintptr) uintptr {
 }
 
 var (
-	uiDevSetup  = uiIOW(3, unsafe.Sizeof(uinputSetup{}))
-	uiAbsSetup  = uiIOW(4, unsafe.Sizeof(uinputAbsSetup{}))
-	uiSetEVBit  = uiIOW(100, unsafe.Sizeof(int32(0)))
-	uiSetKeyBit = uiIOW(101, unsafe.Sizeof(int32(0)))
-	uiSetRelBit = uiIOW(102, unsafe.Sizeof(int32(0)))
-	uiSetAbsBit = uiIOW(103, unsafe.Sizeof(int32(0)))
+	uiDevSetup   = uiIOW(3, unsafe.Sizeof(uinputSetup{}))
+	uiAbsSetup   = uiIOW(4, unsafe.Sizeof(uinputAbsSetup{}))
+	uiSetEVBit   = uiIOW(100, unsafe.Sizeof(int32(0)))
+	uiSetKeyBit  = uiIOW(101, unsafe.Sizeof(int32(0)))
+	uiSetRelBit  = uiIOW(102, unsafe.Sizeof(int32(0)))
+	uiSetAbsBit  = uiIOW(103, unsafe.Sizeof(int32(0)))
+	uiSetPropBit = uiIOW(110, unsafe.Sizeof(int32(0)))
 )
 
 func uinputButton(button int) int {

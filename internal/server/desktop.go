@@ -53,6 +53,9 @@ type desktopMsg struct {
 	PointerType         string                        `json:"pointerType,omitempty"`
 	PointerID           int                           `json:"pointerId,omitempty"`
 	Pressure            float64                       `json:"pressure,omitempty"`
+	TiltX               int                           `json:"tiltX,omitempty"`
+	TiltY               int                           `json:"tiltY,omitempty"`
+	Twist               int                           `json:"twist,omitempty"`
 	ClipboardAction     string                        `json:"clipboardAction,omitempty"`
 	ClipboardItems      []protocol.ClipboardItem      `json:"clipboardItems,omitempty"`
 	Text                string                        `json:"text,omitempty"`
@@ -449,10 +452,16 @@ func (bc *desktopBrowserConn) prepareInput(msg desktopMsg) (*protocol.Message, b
 	case "mouse_move":
 		msg.PointerType = normalizePointerType(msg.PointerType)
 		msg.Pressure = normalizePressure(msg.Pressure)
+		msg.TiltX = normalizeTilt(msg.TiltX)
+		msg.TiltY = normalizeTilt(msg.TiltY)
+		msg.Twist = normalizeTwist(msg.Twist)
 		msg.X, msg.Y = bc.clampPoint(msg.X, msg.Y)
 	case "mouse_down", "mouse_up":
 		msg.PointerType = normalizePointerType(msg.PointerType)
 		msg.Pressure = normalizePressure(msg.Pressure)
+		msg.TiltX = normalizeTilt(msg.TiltX)
+		msg.TiltY = normalizeTilt(msg.TiltY)
+		msg.Twist = normalizeTwist(msg.Twist)
 		msg.X, msg.Y = bc.clampPoint(msg.X, msg.Y)
 		if msg.Button < 0 || msg.Button > 4 {
 			bc.inputError("unsupported mouse button")
@@ -487,6 +496,7 @@ func (bc *desktopBrowserConn) prepareInput(msg desktopMsg) (*protocol.Message, b
 		X: msg.X, Y: msg.Y, Button: msg.Button, DeltaX: msg.DeltaX, DeltaY: msg.DeltaY,
 		Key: msg.Key, Code: msg.KeyCode, CtrlKey: msg.CtrlKey, AltKey: msg.AltKey, ShiftKey: msg.ShiftKey, MetaKey: msg.MetaKey, InputBackend: bc.request.InputBackend,
 		PointerType: msg.PointerType, PointerID: msg.PointerID, Pressure: msg.Pressure,
+		TiltX: msg.TiltX, TiltY: msg.TiltY, Twist: msg.Twist,
 	}, true
 }
 
@@ -507,6 +517,27 @@ func normalizePressure(pressure float64) float64 {
 		return 1
 	}
 	return pressure
+}
+
+func normalizeTilt(tilt int) int {
+	if tilt < -90 {
+		return -90
+	}
+	if tilt > 90 {
+		return 90
+	}
+	return tilt
+}
+
+func normalizeTwist(twist int) int {
+	if twist == 0 {
+		return 0
+	}
+	twist %= 360
+	if twist < 0 {
+		twist += 360
+	}
+	return twist
 }
 
 func (bc *desktopBrowserConn) clampPoint(x, y int) (int, int) {

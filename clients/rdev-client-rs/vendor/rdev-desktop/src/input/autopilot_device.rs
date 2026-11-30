@@ -9,8 +9,13 @@ use crate::input::mac_pointer::{
     is_mac_modifier_keycode, mac_keycode, map_global_point, MacMouseAction, MacMouseButton,
     MacMouseEventKind, MacPointerState,
 };
+#[cfg(target_os = "macos")]
+use crate::input::mac_touch::macos_runtime::{
+    post_mac_gesture, post_mac_pen_action, post_mac_touch_scroll, MacNativeTouchHid,
+};
+use crate::input::mac_touch::{MacPenState, MacTouchAction, MacTouchWorkaround};
 use crate::protocol::{
-    KeyboardEvent, KeyboardEventType, PointerEvent, TextInputEvent, WheelEvent,
+    KeyboardEvent, KeyboardEventType, PointerEvent, PointerType, TextInputEvent, WheelEvent,
 };
 
 /// Posts a mouse event directly through CoreGraphics so dragging emits
@@ -195,6 +200,10 @@ fn post_mac_unicode_text(text: &str) {
 pub struct AutoPilotDevice {
     capturable: Box<dyn Capturable>,
     pointer: MacPointerState,
+    touch_workaround: MacTouchWorkaround,
+    pen: MacPenState,
+    #[cfg(target_os = "macos")]
+    native_touch: MacNativeTouchHid,
     pressed_keys: HashSet<u16>,
 }
 
@@ -203,7 +212,38 @@ impl AutoPilotDevice {
         Self {
             capturable,
             pointer: MacPointerState::new(),
+            touch_workaround: MacTouchWorkaround::new(),
+            pen: MacPenState::new(),
+            #[cfg(target_os = "macos")]
+            native_touch: MacNativeTouchHid::new(),
             pressed_keys: HashSet::new(),
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    fn target_display_id(&self) -> u32 {
+        if let Some(display_cap) =
+            self.capturable
+                .as_any()
+                .downcast_ref::<crate::capturable::core_graphics::CGDisplayCapturable>()
+        {
+            return display_cap.display_id();
+        }
+        core_graphics::display::CGDisplay::main().id
+    }
+
+    #[cfg(target_os = "macos")]
+    fn dispatch_touch_actions(actions: &[MacTouchAction]) {
+        for action in actions {
+            match *action {
+                MacTouchAction::Mouse(ref mouse) => post_mac_mouse_action(mouse),
+                MacTouchAction::Scroll { dx, dy } => post_mac_touch_scroll(dx, dy),
+                MacTouchAction::Gesture {
+                    kind,
+                    phase,
+                    amount,
+                } => post_mac_gesture(kind, phase, amount),
+            }
         }
     }
 }
@@ -212,8 +252,16 @@ impl Drop for AutoPilotDevice {
     fn drop(&mut self) {
         self.release_keyboard();
         #[cfg(target_os = "macos")]
-        for action in self.pointer.release_all() {
-            post_mac_mouse_action(&action);
+        {
+            self.native_touch.reset();
+            let touch_cleanup = self.touch_workaround.cancel_all();
+            Self::dispatch_touch_actions(&touch_cleanup);
+            for action in self.pen.cancel() {
+                post_mac_pen_action(&action);
+            }
+            for action in self.pointer.release_all() {
+                post_mac_mouse_action(&action);
+            }
         }
     }
 }
@@ -225,7 +273,9 @@ impl InputDevice for AutoPilotDevice {
     }
 
     fn send_pointer_event(&mut self, event: &PointerEvent) {
-        if !event.is_primary {
+        // Multi-touch events carry non-primary contacts (2nd, 3rd, ... fingers);
+        // only gate non-primary events for mouse/unknown pointers.
+        if !event.is_primary && !matches!(event.pointer_type, PointerType::Touch) {
             return;
         }
         if let Err(err) = self.capturable.before_input() {
@@ -254,8 +304,26 @@ impl InputDevice for AutoPilotDevice {
                 }
             };
             let (x, y) = map_global_point(event.x, event.y, geometry, screen_bounds);
-            for action in self.pointer.handle_event(event, x, y, Instant::now()) {
-                post_mac_mouse_action(&action);
+            let now = Instant::now();
+            match event.pointer_type {
+                PointerType::Touch => {
+                    let display_id = self.target_display_id();
+                    if self.native_touch.handle_event(display_id, event) {
+                        return;
+                    }
+                    let actions = self.touch_workaround.handle_event(event, x, y, now);
+                    Self::dispatch_touch_actions(&actions);
+                }
+                PointerType::Pen => {
+                    for action in self.pen.handle_event(event, x, y) {
+                        post_mac_pen_action(&action);
+                    }
+                }
+                PointerType::Mouse | PointerType::Unknown => {
+                    for action in self.pointer.handle_event(event, x, y, now) {
+                        post_mac_mouse_action(&action);
+                    }
+                }
             }
         }
     }

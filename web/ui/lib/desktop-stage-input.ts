@@ -106,18 +106,20 @@ export function attachDesktopStageInput({
     let virtualX = 0.5;
     let virtualY = 0.5;
     const lockedPoint = { x: 0.5, y: 0.5 };
-    const pressedAt = new Map<number, PointerEvent>();
-    const releasePressedButtons = (point?: { x: number; y: number }) => {
+    const pressedAt = new Map<string, PointerEvent>();
+    const pressedKey = (ev: PointerEvent) => `${ev.pointerId ?? 0}:${ev.button}`;
+    const releasePressedButtons = (point?: { x: number; y: number }, pointerId?: number) => {
       if (!pressedAt.size) return;
       const current = api();
-      for (const [, event] of pressedAt) {
+      for (const [key, event] of Array.from(pressedAt.entries())) {
+        if (pointerId !== undefined && event.pointerId !== pointerId) continue;
         const msg = current.gpuPointerMessage(event, "pointerup", point) as {
           PointerEvent?: { buttons?: number };
         };
         if (msg?.PointerEvent) msg.PointerEvent.buttons = 0;
         current.gpuSend(msg);
+        pressedAt.delete(key);
       }
-      pressedAt.clear();
     };
     const onLockChange = () => {
       const next = doc.pointerLockElement === overlay;
@@ -224,14 +226,20 @@ export function attachDesktopStageInput({
         for (const ev of events) {
           const point = locked && type === "pointermove" ? trackLockedMove(ev) : undefined;
           current.gpuSend(current.gpuPointerMessage(ev, type, locked ? point ?? lockedPoint : undefined));
-          if (type === "pointerdown") pressedAt.set(ev.button, ev);
-          else if (type === "pointerup") pressedAt.delete(ev.button);
-          else if (type === "pointercancel") pressedAt.clear();
+          if (type === "pointerdown") pressedAt.set(pressedKey(ev), ev);
+          else if (type === "pointerup") pressedAt.delete(pressedKey(ev));
+          else if (type === "pointercancel") {
+            for (const [key, held] of Array.from(pressedAt.entries())) {
+              if (held.pointerId === ev.pointerId) pressedAt.delete(key);
+            }
+          }
         }
         // Request the lock after forwarding the press so this click still
-        // reaches the remote at its absolute position.
+        // reaches the remote at its absolute position. Touch and pen pointers
+        // never engage pointer lock (it breaks multi-touch and absolute ink).
+        const canLockPointer = e.pointerType !== "touch" && e.pointerType !== "pen";
         if (type === "pointerdown" && !locked) {
-          if (pointerLock?.() && typeof overlay.requestPointerLock === "function") {
+          if (canLockPointer && pointerLock?.() && typeof overlay.requestPointerLock === "function") {
             try {
               const request = overlay.requestPointerLock();
               if (request && typeof (request as Promise<void>).catch === "function")
@@ -261,8 +269,8 @@ export function attachDesktopStageInput({
         e.stopPropagation();
       });
     }
-    on(overlay, "lostpointercapture", () => {
-      if (!locked) releasePressedButtons();
+    on(overlay, "lostpointercapture", (e: PointerEvent) => {
+      if (!locked) releasePressedButtons(undefined, typeof e.pointerId === "number" ? e.pointerId : undefined);
     });
     on(
       overlay,

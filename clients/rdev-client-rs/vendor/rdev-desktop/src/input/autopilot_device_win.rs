@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 use std::iter;
 use std::os::windows::ffi::OsStrExt;
 use std::ptr;
@@ -6,7 +6,7 @@ use std::sync::OnceLock;
 
 use winapi::shared::basetsd::{UINT32, ULONG_PTR};
 use winapi::shared::minwindef::{BOOL, DWORD, FALSE, LPARAM, TRUE, ULONG, WORD};
-use winapi::shared::windef::{HDESK, HWND, POINT};
+use winapi::shared::windef::{HDESK, HWND, POINT, RECT};
 use winapi::um::handleapi::CloseHandle;
 use winapi::um::libloaderapi::{GetModuleHandleW, GetProcAddress};
 use winapi::um::processthreadsapi::{
@@ -33,10 +33,13 @@ pub struct WindowsDesktopStatus {
     pub backend: String,
 }
 
+const MAX_SYNTHETIC_TOUCH_CONTACTS: usize = 16;
+
 pub struct WindowsInput {
     capturable: Box<dyn Capturable>,
     synthetic_pointer: Option<SyntheticPointerRuntime>,
-    multitouch_map: std::collections::HashMap<i64, POINTER_TYPE_INFO>,
+    multitouch_map: BTreeMap<i64, (u32, POINTER_TYPE_INFO)>,
+    active_pen_contact: Option<(i32, i32, bool)>,
     pressed_mouse_buttons: Button,
     keyboard: KeyboardInputWorker,
     pending_keyboard_status: Vec<String>,
@@ -58,16 +61,92 @@ impl WindowsInput {
         Self {
             capturable: capturable.clone(),
             synthetic_pointer,
-            multitouch_map: std::collections::HashMap::new(),
+            multitouch_map: BTreeMap::new(),
+            active_pen_contact: None,
             pressed_mouse_buttons: Button::NONE,
             keyboard: KeyboardInputWorker::new(),
             pending_keyboard_status,
+        }
+    }
+
+    fn alloc_touch_slot(&self, pointer_id: i64) -> Option<u32> {
+        if let Some(&(slot, _)) = self.multitouch_map.get(&pointer_id) {
+            return Some(slot);
+        }
+        for candidate in 1..=(MAX_SYNTHETIC_TOUCH_CONTACTS as u32) {
+            if !self
+                .multitouch_map
+                .values()
+                .any(|(slot, _)| *slot == candidate)
+            {
+                return Some(candidate);
+            }
+        }
+        None
+    }
+
+    fn cancel_active_synthetic_contacts(&mut self) {
+        let Some(runtime) = &self.synthetic_pointer else {
+            self.multitouch_map.clear();
+            self.active_pen_contact = None;
+            return;
+        };
+
+        if !self.multitouch_map.is_empty() && !runtime.touch_device_handle.is_null() {
+            let mut cancel_vec: Vec<POINTER_TYPE_INFO> =
+                Vec::with_capacity(self.multitouch_map.len());
+            for (_, info) in self.multitouch_map.values() {
+                let mut canceled = *info;
+                unsafe {
+                    let touch = canceled.u.touchInfo_mut();
+                    touch.pointerInfo.pointerFlags = POINTER_FLAG_UP | POINTER_FLAG_CANCELED;
+                    touch.pointerInfo.ButtonChangeType = POINTER_CHANGE_NONE;
+                }
+                cancel_vec.push(canceled);
+            }
+            unsafe {
+                (runtime.api.inject_synthetic_pointer_input)(
+                    runtime.touch_device_handle,
+                    cancel_vec.as_ptr(),
+                    cancel_vec.len() as UINT32,
+                );
+            }
+        }
+        self.multitouch_map.clear();
+
+        if let Some((x, y, in_contact)) = self.active_pen_contact.take() {
+            if !runtime.pointer_device_handle.is_null() {
+                unsafe {
+                    let mut info = POINTER_TYPE_INFO {
+                        type_: PT_PEN,
+                        u: std::mem::zeroed(),
+                    };
+                    let mut pen: POINTER_PEN_INFO = std::mem::zeroed();
+                    pen.pointerInfo.pointerType = PT_PEN;
+                    pen.pointerInfo.pointerId = 1;
+                    pen.pointerInfo.pointerFlags = if in_contact {
+                        POINTER_FLAG_UP | POINTER_FLAG_CANCELED
+                    } else {
+                        POINTER_FLAG_UPDATE | POINTER_FLAG_CANCELED
+                    };
+                    pen.pointerInfo.ptPixelLocation = POINT { x, y };
+                    pen.pointerInfo.ptPixelLocationRaw = POINT { x, y };
+                    pen.pointerInfo.historyCount = 1;
+                    *info.u.penInfo_mut() = pen;
+                    (runtime.api.inject_synthetic_pointer_input)(
+                        runtime.pointer_device_handle,
+                        &info,
+                        1,
+                    );
+                }
+            }
         }
     }
 }
 
 impl Drop for WindowsInput {
     fn drop(&mut self) {
+        self.cancel_active_synthetic_contacts();
         if !self.pressed_mouse_buttons.is_empty() {
             let buttons = self.pressed_mouse_buttons;
             self.pressed_mouse_buttons = Button::NONE;
@@ -101,10 +180,22 @@ impl SyntheticPointerRuntime {
     fn new() -> Option<Self> {
         let api = SyntheticPointerApi::load()?;
         unsafe {
-            (api.initialize_touch_injection)(5, TOUCH_FEEDBACK_DEFAULT);
+            (api.initialize_touch_injection)(
+                MAX_SYNTHETIC_TOUCH_CONTACTS as UINT32,
+                TOUCH_FEEDBACK_DEFAULT,
+            );
+            let pointer_device_handle = (api.create_synthetic_pointer_device)(PT_PEN, 1, 1);
+            let touch_device_handle = (api.create_synthetic_pointer_device)(
+                PT_TOUCH,
+                MAX_SYNTHETIC_TOUCH_CONTACTS as ULONG,
+                1,
+            );
+            if pointer_device_handle.is_null() && touch_device_handle.is_null() {
+                return None;
+            }
             Some(Self {
-                pointer_device_handle: (api.create_synthetic_pointer_device)(PT_PEN, 1, 1),
-                touch_device_handle: (api.create_synthetic_pointer_device)(PT_TOUCH, 5, 1),
+                pointer_device_handle,
+                touch_device_handle,
                 api,
             })
         }
@@ -246,7 +337,10 @@ impl KeyboardInputWorker {
     fn sync_modifier(&mut self, vk: WORD, down: bool) {
         let family = modifier_family_vks(vk);
         if down {
-            if !family.iter().any(|candidate| self.pressed_keys.contains(candidate)) {
+            if !family
+                .iter()
+                .any(|candidate| self.pressed_keys.contains(candidate))
+            {
                 self.send_key(family[0], true, false);
             }
         } else {
@@ -352,31 +446,12 @@ impl InputDevice for WindowsInput {
             (event.x * width as f64) as i32 + offset_x,
             (event.y * height as f64) as i32 + offset_y,
         );
-        let mut pointer_flags = match event.event_type {
-            PointerEventType::DOWN => {
-                POINTER_FLAG_INRANGE | POINTER_FLAG_INCONTACT | POINTER_FLAG_DOWN
-            }
-            PointerEventType::MOVE | PointerEventType::OVER | PointerEventType::ENTER => {
-                POINTER_FLAG_INRANGE | POINTER_FLAG_UPDATE
-            }
-            PointerEventType::UP => POINTER_FLAG_UP,
-            PointerEventType::CANCEL | PointerEventType::LEAVE | PointerEventType::OUT => {
-                POINTER_FLAG_INRANGE | POINTER_FLAG_UPDATE | POINTER_FLAG_CANCELED
-            }
-        };
         let button_change_type = match event.buttons {
-            Button::PRIMARY => {
-                pointer_flags |= POINTER_FLAG_INCONTACT;
-                POINTER_CHANGE_FIRSTBUTTON_DOWN
-            }
+            Button::PRIMARY => POINTER_CHANGE_FIRSTBUTTON_DOWN,
             Button::SECONDARY => POINTER_CHANGE_SECONDBUTTON_DOWN,
             Button::AUXILARY => POINTER_CHANGE_THIRDBUTTON_DOWN,
-            Button::NONE => POINTER_CHANGE_NONE,
             _ => POINTER_CHANGE_NONE,
         };
-        if event.is_primary {
-            pointer_flags |= POINTER_FLAG_PRIMARY;
-        }
         match event.pointer_type {
             PointerType::Pen => {
                 let Some(runtime) = &self.synthetic_pointer else {
@@ -386,14 +461,75 @@ impl InputDevice for WindowsInput {
                     );
                     let screen_x = (event.x * width as f64) as i32 + left;
                     let screen_y = (event.y * height as f64) as i32 + top;
-                    self.pending_keyboard_status.extend(send_mouse_pointer_event(
-                        event,
-                        screen_x,
-                        screen_y,
-                        &mut self.pressed_mouse_buttons,
-                    ));
+                    self.pending_keyboard_status
+                        .extend(send_mouse_pointer_event(
+                            event,
+                            screen_x,
+                            screen_y,
+                            &mut self.pressed_mouse_buttons,
+                        ));
                     return;
                 };
+                if runtime.pointer_device_handle.is_null() {
+                    let screen_x = (event.x * width as f64) as i32 + left;
+                    let screen_y = (event.y * height as f64) as i32 + top;
+                    self.pending_keyboard_status
+                        .extend(send_mouse_pointer_event(
+                            event,
+                            screen_x,
+                            screen_y,
+                            &mut self.pressed_mouse_buttons,
+                        ));
+                    return;
+                }
+                let is_eraser =
+                    event.buttons.contains(Button::ERASER) || event.button == Button::ERASER;
+                let is_barrel =
+                    event.buttons.contains(Button::SECONDARY) || event.button == Button::SECONDARY;
+                let mut pen_flags = PEN_FLAG_NONE;
+                if is_barrel {
+                    pen_flags |= PEN_FLAG_BARREL;
+                }
+                if is_eraser {
+                    pen_flags |= PEN_FLAG_ERASER | PEN_FLAG_INVERTED;
+                }
+                let was_in_contact = self.active_pen_contact.is_some_and(|(_, _, c)| c);
+                let in_contact = matches!(event.event_type, PointerEventType::DOWN)
+                    || (matches!(event.event_type, PointerEventType::MOVE)
+                        && (event.buttons.contains(Button::PRIMARY)
+                            || event.buttons.contains(Button::ERASER)));
+                let mut pen_pointer_flags = match event.event_type {
+                    PointerEventType::DOWN => {
+                        POINTER_FLAG_DOWN | POINTER_FLAG_INRANGE | POINTER_FLAG_INCONTACT
+                    }
+                    PointerEventType::MOVE | PointerEventType::OVER | PointerEventType::ENTER => {
+                        if in_contact {
+                            POINTER_FLAG_UPDATE | POINTER_FLAG_INRANGE | POINTER_FLAG_INCONTACT
+                        } else {
+                            POINTER_FLAG_UPDATE | POINTER_FLAG_INRANGE
+                        }
+                    }
+                    PointerEventType::UP => POINTER_FLAG_UP | POINTER_FLAG_INRANGE,
+                    PointerEventType::CANCEL | PointerEventType::LEAVE | PointerEventType::OUT => {
+                        if was_in_contact {
+                            POINTER_FLAG_UP | POINTER_FLAG_CANCELED
+                        } else {
+                            POINTER_FLAG_UPDATE | POINTER_FLAG_CANCELED
+                        }
+                    }
+                };
+                if event.is_primary {
+                    pen_pointer_flags |= POINTER_FLAG_PRIMARY;
+                }
+                let pressure_raw = (event.pressure.clamp(0.0, 1.0) * 1024.0).round() as u32;
+                let pressure = if in_contact && pressure_raw == 0 {
+                    512
+                } else {
+                    pressure_raw.min(1024)
+                };
+                let rotation = event.twist.rem_euclid(360) as u32;
+                let tilt_x = event.tilt_x.clamp(-90, 90);
+                let tilt_y = event.tilt_y.clamp(-90, 90);
                 unsafe {
                     let mut pointer_type_info = POINTER_TYPE_INFO {
                         type_: PT_PEN,
@@ -402,14 +538,14 @@ impl InputDevice for WindowsInput {
                     *pointer_type_info.u.penInfo_mut() = POINTER_PEN_INFO {
                         pointerInfo: POINTER_INFO {
                             pointerType: PT_PEN,
-                            pointerId: event.pointer_id as u32,
+                            pointerId: 1,
                             frameId: 0,
-                            pointerFlags: pointer_flags,
-                            sourceDevice: 0 as *mut winapi::ctypes::c_void, //maybe use syntheticPointerDeviceHandle here but works with 0
-                            hwndTarget: 0 as HWND,
-                            ptPixelLocation: POINT { x: x, y: y },
+                            pointerFlags: pen_pointer_flags,
+                            sourceDevice: ptr::null_mut(),
+                            hwndTarget: ptr::null_mut() as HWND,
+                            ptPixelLocation: POINT { x, y },
                             ptHimetricLocation: POINT { x: 0, y: 0 },
-                            ptPixelLocationRaw: POINT { x: x, y: y },
+                            ptPixelLocationRaw: POINT { x, y },
                             ptHimetricLocationRaw: POINT { x: 0, y: 0 },
                             dwTime: 0,
                             historyCount: 1,
@@ -418,21 +554,32 @@ impl InputDevice for WindowsInput {
                             PerformanceCount: 0,
                             ButtonChangeType: button_change_type,
                         },
-                        penFlags: PEN_FLAG_NONE,
+                        penFlags: pen_flags,
                         penMask: PEN_MASK_PRESSURE
                             | PEN_MASK_ROTATION
                             | PEN_MASK_TILT_X
                             | PEN_MASK_TILT_Y,
-                        pressure: (event.pressure * 1024f64) as u32,
-                        rotation: event.twist as u32,
-                        tiltX: event.tilt_x,
-                        tiltY: event.tilt_y,
+                        pressure,
+                        rotation,
+                        tiltX: tilt_x,
+                        tiltY: tilt_y,
                     };
                     (runtime.api.inject_synthetic_pointer_input)(
                         runtime.pointer_device_handle,
                         &pointer_type_info,
                         1,
                     );
+                }
+                match event.event_type {
+                    PointerEventType::CANCEL | PointerEventType::LEAVE | PointerEventType::OUT => {
+                        self.active_pen_contact = None;
+                    }
+                    PointerEventType::UP => {
+                        self.active_pen_contact = Some((x, y, false));
+                    }
+                    _ => {
+                        self.active_pen_contact = Some((x, y, in_contact));
+                    }
                 }
             }
             PointerType::Touch => {
@@ -443,74 +590,150 @@ impl InputDevice for WindowsInput {
                     );
                     let screen_x = (event.x * width as f64) as i32 + left;
                     let screen_y = (event.y * height as f64) as i32 + top;
-                    self.pending_keyboard_status.extend(send_mouse_pointer_event(
-                        event,
-                        screen_x,
-                        screen_y,
-                        &mut self.pressed_mouse_buttons,
-                    ));
+                    self.pending_keyboard_status
+                        .extend(send_mouse_pointer_event(
+                            event,
+                            screen_x,
+                            screen_y,
+                            &mut self.pressed_mouse_buttons,
+                        ));
                     return;
+                };
+                if runtime.touch_device_handle.is_null() {
+                    let screen_x = (event.x * width as f64) as i32 + left;
+                    let screen_y = (event.y * height as f64) as i32 + top;
+                    self.pending_keyboard_status
+                        .extend(send_mouse_pointer_event(
+                            event,
+                            screen_x,
+                            screen_y,
+                            &mut self.pressed_mouse_buttons,
+                        ));
+                    return;
+                }
+                if matches!(
+                    event.event_type,
+                    PointerEventType::OVER | PointerEventType::ENTER
+                ) {
+                    return;
+                }
+                let is_ending = matches!(
+                    event.event_type,
+                    PointerEventType::UP
+                        | PointerEventType::CANCEL
+                        | PointerEventType::LEAVE
+                        | PointerEventType::OUT
+                );
+                let slot_id = if is_ending {
+                    let Some(&(slot, _)) = self.multitouch_map.get(&event.pointer_id) else {
+                        return;
+                    };
+                    slot
+                } else {
+                    let Some(slot) = self.alloc_touch_slot(event.pointer_id) else {
+                        return;
+                    };
+                    slot
+                };
+
+                // Transition all other active contacts to UPDATE so Windows never sees
+                // stale POINTER_FLAG_DOWN flags for already-held fingers.
+                for (&other_id, (_, info)) in &mut self.multitouch_map {
+                    if other_id == event.pointer_id {
+                        continue;
+                    }
+                    unsafe {
+                        let touch = info.u.touchInfo_mut();
+                        let primary_bit = touch.pointerInfo.pointerFlags & POINTER_FLAG_PRIMARY;
+                        touch.pointerInfo.pointerFlags = POINTER_FLAG_UPDATE
+                            | POINTER_FLAG_INRANGE
+                            | POINTER_FLAG_INCONTACT
+                            | primary_bit;
+                        touch.pointerInfo.ButtonChangeType = POINTER_CHANGE_NONE;
+                    }
+                }
+
+                let mut touch_flags_val = match event.event_type {
+                    PointerEventType::DOWN => {
+                        POINTER_FLAG_DOWN | POINTER_FLAG_INRANGE | POINTER_FLAG_INCONTACT
+                    }
+                    PointerEventType::MOVE => {
+                        POINTER_FLAG_UPDATE | POINTER_FLAG_INRANGE | POINTER_FLAG_INCONTACT
+                    }
+                    PointerEventType::UP => POINTER_FLAG_UP,
+                    PointerEventType::CANCEL | PointerEventType::LEAVE | PointerEventType::OUT => {
+                        POINTER_FLAG_UP | POINTER_FLAG_CANCELED
+                    }
+                    PointerEventType::OVER | PointerEventType::ENTER => unreachable!(),
+                };
+                if event.is_primary && !is_ending {
+                    touch_flags_val |= POINTER_FLAG_PRIMARY;
+                }
+                let pressure_raw = (event.pressure.clamp(0.0, 1.0) * 1024.0).round() as u32;
+                let pressure = if !is_ending && pressure_raw == 0 {
+                    512
+                } else {
+                    pressure_raw.min(1024)
+                };
+                let contact_rect = RECT {
+                    left: x - 2,
+                    top: y - 2,
+                    right: x + 2,
+                    bottom: y + 2,
                 };
                 unsafe {
                     let mut pointer_type_info = POINTER_TYPE_INFO {
                         type_: PT_TOUCH,
                         u: std::mem::zeroed(),
                     };
-
                     let mut pointer_touch_info: POINTER_TOUCH_INFO = std::mem::zeroed();
-                    pointer_touch_info.pointerInfo = std::mem::zeroed();
                     pointer_touch_info.pointerInfo.pointerType = PT_TOUCH;
-                    pointer_touch_info.pointerInfo.pointerFlags = pointer_flags;
-                    pointer_touch_info.pointerInfo.pointerId = event.pointer_id as u32; //event.pointer_id as u32; Using the actual pointer id causes errors in the touch injection
+                    pointer_touch_info.pointerInfo.pointerFlags = touch_flags_val;
+                    pointer_touch_info.pointerInfo.pointerId = slot_id;
                     pointer_touch_info.pointerInfo.ptPixelLocation = POINT { x, y };
+                    pointer_touch_info.pointerInfo.ptPixelLocationRaw = POINT { x, y };
+                    pointer_touch_info.pointerInfo.historyCount = 1;
+                    pointer_touch_info.pointerInfo.ButtonChangeType = if is_ending {
+                        POINTER_CHANGE_NONE
+                    } else {
+                        button_change_type
+                    };
                     pointer_touch_info.touchFlags = TOUCH_FLAG_NONE;
-                    pointer_touch_info.touchMask = TOUCH_MASK_PRESSURE;
-                    pointer_touch_info.pressure = (event.pressure * 1024f64) as u32;
-
-                    pointer_touch_info.pointerInfo.ButtonChangeType = button_change_type;
+                    pointer_touch_info.touchMask = TOUCH_MASK_CONTACTAREA | TOUCH_MASK_PRESSURE;
+                    pointer_touch_info.rcContact = contact_rect;
+                    pointer_touch_info.rcContactRaw = contact_rect;
+                    pointer_touch_info.pressure = pressure;
 
                     *pointer_type_info.u.touchInfo_mut() = pointer_touch_info;
                     self.multitouch_map
-                        .insert(event.pointer_id, pointer_type_info);
-                    let len = self.multitouch_map.len();
+                        .insert(event.pointer_id, (slot_id, pointer_type_info));
 
-                    let mut pointer_type_info_vec: Vec<POINTER_TYPE_INFO> = Vec::new();
-                    for (_i, info) in self.multitouch_map.iter().enumerate() {
-                        pointer_type_info_vec.push(*info.1);
-                    }
-                    let b: Box<[POINTER_TYPE_INFO]> = pointer_type_info_vec.into_boxed_slice();
-                    let m: *mut POINTER_TYPE_INFO = Box::into_raw(b) as _;
-
+                    let pointer_type_info_vec: Vec<POINTER_TYPE_INFO> = self
+                        .multitouch_map
+                        .values()
+                        .map(|(_, info)| *info)
+                        .collect();
                     (runtime.api.inject_synthetic_pointer_input)(
                         runtime.touch_device_handle,
-                        m,
-                        len as u32,
+                        pointer_type_info_vec.as_ptr(),
+                        pointer_type_info_vec.len() as UINT32,
                     );
 
-                    match event.event_type {
-                        PointerEventType::DOWN
-                        | PointerEventType::MOVE
-                        | PointerEventType::OVER
-                        | PointerEventType::ENTER => {}
-
-                        PointerEventType::UP
-                        | PointerEventType::CANCEL
-                        | PointerEventType::LEAVE
-                        | PointerEventType::OUT => {
-                            self.multitouch_map.remove(&event.pointer_id);
-                        }
+                    if is_ending {
+                        self.multitouch_map.remove(&event.pointer_id);
                     }
                 }
             }
             PointerType::Mouse | PointerType::Unknown => {
                 let screen_x = (event.x * width as f64) as i32 + left;
                 let screen_y = (event.y * height as f64) as i32 + top;
-                self.pending_keyboard_status.extend(send_mouse_pointer_event(
-                    event,
-                    screen_x,
-                    screen_y,
-                    &mut self.pressed_mouse_buttons,
-                ));
+                self.pending_keyboard_status
+                    .extend(send_mouse_pointer_event(
+                        event,
+                        screen_x,
+                        screen_y,
+                        &mut self.pressed_mouse_buttons,
+                    ));
             }
         }
     }
@@ -1414,11 +1637,9 @@ fn is_extended_key(vk: WORD) -> bool {
 
 fn modifier_family_vks(vk: WORD) -> &'static [WORD] {
     match vk as i32 {
-        VK_CONTROL | VK_LCONTROL | VK_RCONTROL => &[
-            VK_LCONTROL as WORD,
-            VK_RCONTROL as WORD,
-            VK_CONTROL as WORD,
-        ],
+        VK_CONTROL | VK_LCONTROL | VK_RCONTROL => {
+            &[VK_LCONTROL as WORD, VK_RCONTROL as WORD, VK_CONTROL as WORD]
+        }
         VK_MENU | VK_LMENU | VK_RMENU => &[VK_LMENU as WORD, VK_RMENU as WORD, VK_MENU as WORD],
         VK_SHIFT | VK_LSHIFT | VK_RSHIFT => {
             &[VK_LSHIFT as WORD, VK_RSHIFT as WORD, VK_SHIFT as WORD]

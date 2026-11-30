@@ -23,6 +23,9 @@ type desktopInputEvent struct {
 	PointerType string
 	PointerID   int
 	Pressure    float64
+	TiltX       int
+	TiltY       int
+	Twist       int
 }
 
 type desktopInput interface {

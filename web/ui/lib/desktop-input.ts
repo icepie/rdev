@@ -186,8 +186,17 @@ export class DesktopCanvasInput {
       }
       if (!point) return;
       if (access === "control") this.held.reconcileModifiers(event, send);
-      const data = { ...point, pointerType: event.pointerType, pointerId: id, pressure: event.pressure,
-        button: event.button, ...modifiers(event) };
+      const data = {
+        ...point,
+        pointerType: event.pointerType,
+        pointerId: id,
+        pressure: event.pressure,
+        ...(event.pointerType === "pen"
+          ? { tiltX: event.tiltX || 0, tiltY: event.tiltY || 0, twist: event.twist || 0 }
+          : {}),
+        button: event.button,
+        ...modifiers(event),
+      };
       let type = event.type;
       // Pointer Events report additional button presses/releases as pointermove, not down/up.
       if (type === "pointermove" && dragging && event.button >= 0) {
@@ -213,7 +222,8 @@ export class DesktopCanvasInput {
       event.preventDefault();
       if (event.type === "pointerdown") {
         canvas.focus({ preventScroll: true });
-        if (!this.locked && options.pointerLock?.() && typeof canvas.requestPointerLock === "function") {
+        const canLockPointer = event.pointerType !== "touch" && event.pointerType !== "pen";
+        if (canLockPointer && !this.locked && options.pointerLock?.() && typeof canvas.requestPointerLock === "function") {
           try {
             const locked = canvas.requestPointerLock();
             if (locked && typeof (locked as Promise<void>).catch === "function") (locked as Promise<void>).catch(() => {});

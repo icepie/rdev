@@ -507,6 +507,9 @@ func (c *Client) handleDesktopInput(msg *protocol.Message) {
 		PointerType: msg.PointerType,
 		PointerID:   msg.PointerID,
 		Pressure:    msg.Pressure,
+		TiltX:       msg.TiltX,
+		TiltY:       msg.TiltY,
+		Twist:       msg.Twist,
 	}
 	session.inputMu.Lock()
 	defer session.inputMu.Unlock()

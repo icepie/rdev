@@ -244,6 +244,9 @@ type Message struct {
 	PointerType         string       `json:"pointerType,omitempty"`
 	PointerID           int          `json:"pointerId,omitempty"`
 	Pressure            float64      `json:"pressure,omitempty"`
+	TiltX               int          `json:"tiltX,omitempty"`
+	TiltY               int          `json:"tiltY,omitempty"`
+	Twist               int          `json:"twist,omitempty"`
 
 	ClipboardAction string          `json:"clipboardAction,omitempty"`
 	Text            string          `json:"text,omitempty"`

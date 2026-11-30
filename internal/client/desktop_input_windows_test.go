@@ -92,10 +92,59 @@ func TestWindowsTouchABI(t *testing.T) {
 	infoSize := 80 + 2*ptr
 	var info pointerInfo
 	var touch pointerTouchInfo
+	var pen pointerPenInfo
+	var pti pointerTypeInfo
 	if unsafe.Sizeof(info) != infoSize || unsafe.Offsetof(info.PtPixelLocation) != 16+2*ptr ||
 		unsafe.Offsetof(info.PerformanceCount) != 64+2*ptr || unsafe.Offsetof(touch.TouchFlags) != infoSize ||
-		unsafe.Sizeof(touch) != infoSize+48 {
-		t.Fatalf("unexpected Win32 layout: pointer=%d info=%d touch=%d", ptr, unsafe.Sizeof(info), unsafe.Sizeof(touch))
+		unsafe.Sizeof(touch) != infoSize+48 || unsafe.Sizeof(pen) != infoSize+24 ||
+		unsafe.Offsetof(pti.Info) != 8 || unsafe.Sizeof(pti) != 8+unsafe.Sizeof(touch) {
+		t.Fatalf("unexpected Win32 layout: pointer=%d info=%d touch=%d pen=%d pti=%d", ptr, unsafe.Sizeof(info), unsafe.Sizeof(touch), unsafe.Sizeof(pen), unsafe.Sizeof(pti))
+	}
+}
+
+func TestWindowsSyntheticPenLifecycle(t *testing.T) {
+	var injected []pointerPenInfo
+	destroyed := false
+	pen := &windowsSyntheticPen{
+		handle: 42,
+		inject: func(_ uintptr, info *pointerTypeInfo) error {
+			if info.Type != pointerTypePen {
+				t.Fatalf("unexpected pointer type %d", info.Type)
+			}
+			injected = append(injected, *info.penInfo())
+			return nil
+		},
+		destroy: func(h uintptr) {
+			if h == 42 {
+				destroyed = true
+			}
+		},
+	}
+
+	if err := pen.Apply(desktopInputEvent{
+		Type: "mouse_down", PointerType: "pen", X: 100, Y: 200, Pressure: 0.75, TiltX: 30, TiltY: -15, Twist: 90, Button: 5,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := pen.Apply(desktopInputEvent{
+		Type: "mouse_move", PointerType: "pen", X: 120, Y: 210, Pressure: 0.5, TiltX: 20, TiltY: -10, Twist: 180, Button: 2,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := pen.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if !destroyed || len(injected) != 3 {
+		t.Fatalf("expected destroy + 3 events, destroyed=%v len=%d", destroyed, len(injected))
+	}
+	if injected[0].PenFlags != (penFlagEraser|penFlagInverted) || injected[0].Pressure != 768 || injected[0].TiltX != 30 || injected[0].TiltY != -15 || injected[0].Rotation != 90 {
+		t.Fatalf("unexpected pen down: %+v", injected[0])
+	}
+	if injected[1].PenFlags != penFlagBarrel || injected[1].PointerInfo.PointerFlags != (pointerFlagUpdate|pointerFlagInRange|pointerFlagInContact) {
+		t.Fatalf("unexpected pen drag: %+v", injected[1])
+	}
+	if injected[2].PointerInfo.PointerFlags != (pointerFlagUp | pointerFlagCanceled) {
+		t.Fatalf("unexpected pen cancel on close: %+v", injected[2])
 	}
 }
 

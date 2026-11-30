@@ -3,6 +3,8 @@ pub mod autopilot_device;
 pub mod device;
 #[cfg(any(target_os = "macos", test))]
 pub mod mac_pointer;
+#[cfg(any(target_os = "macos", test))]
+pub mod mac_touch;
 
 #[cfg(target_os = "windows")]
 pub mod autopilot_device_win;

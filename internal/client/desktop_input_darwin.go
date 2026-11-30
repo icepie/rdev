@@ -4,6 +4,7 @@ package client
 
 import (
 	"fmt"
+	"image"
 	"strings"
 	"sync"
 	"time"
@@ -21,9 +22,11 @@ const (
 	cgEventMouseMoved        = 5
 	cgEventLeftMouseDragged  = 6
 	cgEventRightMouseDragged = 7
+	cgEventTabletProximity   = 24
 	cgEventOtherMouseDown    = 25
 	cgEventOtherMouseUp      = 26
 	cgEventOtherMouseDragged = 27
+	cgEventGesture           = 29
 
 	cgMouseButtonLeft   = 0
 	cgMouseButtonRight  = 1
@@ -37,7 +40,31 @@ const (
 	cgEventFlagMaskCommand   = 0x00100000
 
 	cgMouseEventClickState = 1
+	cgMouseEventSubtype    = 110
 	cgScrollEventUnitPixel = 0
+
+	cgGestureFlags       = 0x100
+	cgFieldGestureType   = 0x6e
+	cgFieldGesturePhase  = 0x84
+	cgFieldGestureZoom   = 0x71
+	cgFieldGestureRotate = 0x72
+
+	cgTabletProxVendorID        = 100
+	cgTabletProxTabletID        = 101
+	cgTabletProxPointerID       = 102
+	cgTabletProxDeviceID        = 103
+	cgTabletProxSystemTabletID  = 104
+	cgTabletProxPointerType     = 108
+	cgTabletProxEnterProximity  = 109
+	cgTabletPointButtons        = 18
+	cgTabletPointPressure       = 19
+	cgTabletPointTiltX          = 20
+	cgTabletPointTiltY          = 21
+	cgTabletPointRotation       = 22
+	cgTabletPointDeviceID       = 24
+	cgNXSubtypeTabletPoint      = 1
+	cgTabletPointerTypePen      = 1
+	cgTabletPointerTypeEraser   = 3
 )
 
 type cgPoint struct {
@@ -51,6 +78,10 @@ type darwinDesktopInput struct {
 	lastClick     darwinClick
 	buttonCounts  [5]int64 // nonzero while held; retained through drags and the matching up
 	modifierSides uint64
+	bounds        image.Rectangle
+	nativeTouch   *darwinNativeTouchHID
+	touch         *macTouchWorkaround
+	pen           *macPenState
 }
 
 type darwinClick struct {
@@ -67,6 +98,8 @@ func (c darwinClick) near(point cgPoint) bool {
 }
 
 type darwinInputAPI struct {
+	create      func(uintptr) uintptr
+	setType     func(uintptr, uint32)
 	keyboard    func(uintptr, uint16, bool) uintptr
 	mouse       func(uintptr, uint32, cgPoint, uint32) uintptr
 	wheel       func(uintptr, uint32, uint32, int32, int32, int32) uintptr
@@ -74,6 +107,7 @@ type darwinInputAPI struct {
 	getFlags    func(uintptr) uint64
 	setFlags    func(uintptr, uint64)
 	setInteger  func(uintptr, uint32, int64)
+	setDouble   func(uintptr, uint32, float64)
 	post        func(uint32, uintptr)
 	release     func(uintptr)
 }
@@ -90,7 +124,7 @@ func platformDesktopInputOptions() []protocol.DesktopInputBackend {
 	if initDarwinInput() != nil || !darwinInputTrusted() {
 		return nil
 	}
-	return []protocol.DesktopInputBackend{{ID: "quartz", Label: "macOS Quartz", Kinds: []string{"mouse", "keyboard"}, Requires: []string{"Accessibility permission"}}}
+	return []protocol.DesktopInputBackend{{ID: "quartz", Label: "macOS Quartz", Kinds: []string{"mouse", "keyboard", "touch", "pen"}, Requires: []string{"Accessibility permission"}}}
 }
 
 func newDesktopInput(backend string) (desktopInput, error) {
@@ -103,7 +137,13 @@ func newDesktopInput(backend string) (desktopInput, error) {
 			return nil, fmt.Errorf("macOS Accessibility permission is required for Quartz desktop input")
 		}
 		interval := objc.Send[float64](objc.ID(objc.GetClass("NSEvent")), doubleClickIntervalSelector)
-		return &darwinDesktopInput{api: &quartzInput, clickInterval: time.Duration(interval * float64(time.Second))}, nil
+		return &darwinDesktopInput{
+			api:           &quartzInput,
+			clickInterval: time.Duration(interval * float64(time.Second)),
+			nativeTouch:   newDarwinNativeTouchHID(),
+			touch:         newMacTouchWorkaround(),
+			pen:           newMacPenState(),
+		}, nil
 	default:
 		return nil, fmt.Errorf("unsupported desktop input backend %q", backend)
 	}
@@ -121,12 +161,15 @@ func initDarwinInput() error {
 			return
 		}
 		doubleClickIntervalSelector = objc.RegisterName("doubleClickInterval")
+		purego.RegisterLibFunc(&quartzInput.create, appServices, "CGEventCreate")
+		purego.RegisterLibFunc(&quartzInput.setType, appServices, "CGEventSetType")
 		purego.RegisterLibFunc(&quartzInput.keyboard, appServices, "CGEventCreateKeyboardEvent")
 		purego.RegisterLibFunc(&quartzInput.mouse, appServices, "CGEventCreateMouseEvent")
 		purego.RegisterLibFunc(&quartzInput.setLocation, appServices, "CGEventSetLocation")
 		purego.RegisterLibFunc(&quartzInput.getFlags, appServices, "CGEventGetFlags")
 		purego.RegisterLibFunc(&quartzInput.setFlags, appServices, "CGEventSetFlags")
 		purego.RegisterLibFunc(&quartzInput.setInteger, appServices, "CGEventSetIntegerValueField")
+		purego.RegisterLibFunc(&quartzInput.setDouble, appServices, "CGEventSetDoubleValueField")
 		purego.RegisterLibFunc(&quartzInput.post, appServices, "CGEventPost")
 		purego.RegisterLibFunc(&quartzInput.release, appServices, "CFRelease")
 		purego.RegisterLibFunc(&axIsProcessTrusted, appServices, "AXIsProcessTrusted")
@@ -141,11 +184,54 @@ func darwinInputTrusted() bool {
 }
 
 func (*darwinDesktopInput) Backend() string { return "quartz" }
-func (*darwinDesktopInput) Close() error    { return nil }
+
+func (d *darwinDesktopInput) SetBounds(bounds image.Rectangle) {
+	d.bounds = bounds
+}
+
+func (d *darwinDesktopInput) Close() error {
+	if d.nativeTouch != nil {
+		d.nativeTouch.Close()
+	}
+	if d.touch != nil {
+		for _, action := range d.touch.CancelAll() {
+			_ = d.dispatchTouchAction(action, 0)
+		}
+	}
+	if d.pen != nil {
+		for _, action := range d.pen.Cancel() {
+			_ = d.dispatchPenAction(action, 0)
+		}
+	}
+	return nil
+}
 
 func (d *darwinDesktopInput) Apply(e desktopInputEvent) error {
 	point := cgPoint{X: float64(e.X), Y: float64(e.Y)} // mapPoint already returns global display points
 	flags := darwinEventFlags(e)
+	if (e.Type == "mouse_down" || e.Type == "mouse_move" || e.Type == "mouse_up") && e.PointerType == "touch" {
+		if d.nativeTouch != nil && d.nativeTouch.Handle(e, d.bounds) {
+			return nil
+		}
+		if d.touch != nil {
+			for _, action := range d.touch.Handle(e, d.bounds, time.Now()) {
+				if err := d.dispatchTouchAction(action, flags); err != nil {
+					return err
+				}
+			}
+			return nil
+		}
+	}
+	if (e.Type == "mouse_down" || e.Type == "mouse_move" || e.Type == "mouse_up") && e.PointerType == "pen" {
+		if d.pen != nil {
+			for _, action := range d.pen.Handle(e) {
+				if err := d.dispatchPenAction(action, flags); err != nil {
+					return err
+				}
+			}
+			return nil
+		}
+	}
 	switch e.Type {
 	case "mouse_down", "mouse_up":
 		if e.Button < 0 || e.Button >= len(d.buttonCounts) {
@@ -237,6 +323,114 @@ func (d *darwinDesktopInput) mouse(typ uint32, point cgPoint, button uint32, cou
 	if count != 0 {
 		d.api.setInteger(ev, cgMouseEventClickState, count)
 	}
+	d.post(ev, flags, d.modifierSides)
+	return nil
+}
+
+func (d *darwinDesktopInput) dispatchTouchAction(action macTouchAction, flags uint64) error {
+	point := cgPoint{X: action.X, Y: action.Y}
+	switch action.Kind {
+	case macTouchActionMouseDown:
+		return d.mouse(darwinMouseEvent(action.Button, true), point, darwinMouseButton(action.Button), max(1, action.ClickState), flags)
+	case macTouchActionMouseUp:
+		return d.mouse(darwinMouseEvent(action.Button, false), point, darwinMouseButton(action.Button), max(1, action.ClickState), flags)
+	case macTouchActionMouseMove:
+		return d.mouse(cgEventMouseMoved, point, cgMouseButtonLeft, 0, flags)
+	case macTouchActionMouseDrag:
+		typ := uint32(cgEventLeftMouseDragged)
+		btn := uint32(cgMouseButtonLeft)
+		if action.Button == 2 {
+			typ = cgEventRightMouseDragged
+			btn = cgMouseButtonRight
+		}
+		return d.mouse(typ, point, btn, max(1, action.ClickState), flags)
+	case macTouchActionScroll:
+		if action.ScrollDX == 0 && action.ScrollDY == 0 {
+			return nil
+		}
+		ev := d.api.wheel(0, cgScrollEventUnitPixel, 2, action.ScrollDY, action.ScrollDX, 0)
+		if ev == 0 {
+			return fmt.Errorf("CGEventCreateScrollWheelEvent2 failed")
+		}
+		d.post(ev, flags, d.modifierSides)
+	case macTouchActionGesture:
+		ev := d.api.create(0)
+		if ev == 0 {
+			return fmt.Errorf("CGEventCreate failed for gesture")
+		}
+		d.api.setType(ev, cgEventGesture)
+		d.api.setFlags(ev, cgGestureFlags)
+		d.api.setInteger(ev, cgFieldGestureType, int64(action.Gesture))
+		d.api.setInteger(ev, cgFieldGesturePhase, int64(action.Phase))
+		if action.Gesture == macGestureMagnify {
+			d.api.setDouble(ev, cgFieldGestureZoom, action.Amount)
+		} else {
+			d.api.setDouble(ev, cgFieldGestureRotate, action.Amount)
+		}
+		d.api.post(cgHIDEventTap, ev)
+		d.api.release(ev)
+	}
+	return nil
+}
+
+func (d *darwinDesktopInput) dispatchPenAction(action macPenAction, flags uint64) error {
+	if action.IsProximity {
+		ev := d.api.create(0)
+		if ev == 0 {
+			return fmt.Errorf("CGEventCreate failed for tablet proximity")
+		}
+		d.api.setType(ev, cgEventTabletProximity)
+		d.api.setInteger(ev, cgTabletProxVendorID, 0x1209)
+		d.api.setInteger(ev, cgTabletProxTabletID, 1)
+		d.api.setInteger(ev, cgTabletProxPointerID, 1)
+		d.api.setInteger(ev, cgTabletProxDeviceID, action.DeviceID)
+		d.api.setInteger(ev, cgTabletProxSystemTabletID, 1)
+		ptrType := int64(cgTabletPointerTypePen)
+		if action.Eraser {
+			ptrType = cgTabletPointerTypeEraser
+		}
+		d.api.setInteger(ev, cgTabletProxPointerType, ptrType)
+		entering := int64(0)
+		if action.Entering {
+			entering = 1
+		}
+		d.api.setInteger(ev, cgTabletProxEnterProximity, entering)
+		d.api.post(cgHIDEventTap, ev)
+		d.api.release(ev)
+		return nil
+	}
+	point := cgPoint{X: action.X, Y: action.Y}
+	var typ, btn uint32
+	switch action.EventKind {
+	case macTouchActionMouseDown:
+		typ = darwinMouseEvent(action.Button, true)
+		btn = darwinMouseButton(action.Button)
+	case macTouchActionMouseUp:
+		typ = darwinMouseEvent(action.Button, false)
+		btn = darwinMouseButton(action.Button)
+	case macTouchActionMouseDrag:
+		if action.Button == 2 {
+			typ = cgEventRightMouseDragged
+			btn = cgMouseButtonRight
+		} else {
+			typ = cgEventLeftMouseDragged
+			btn = cgMouseButtonLeft
+		}
+	default:
+		typ = cgEventMouseMoved
+		btn = cgMouseButtonLeft
+	}
+	ev := d.api.mouse(0, typ, point, btn)
+	if ev == 0 {
+		return fmt.Errorf("CGEventCreateMouseEvent failed for pen")
+	}
+	d.api.setInteger(ev, cgMouseEventSubtype, cgNXSubtypeTabletPoint)
+	d.api.setInteger(ev, cgTabletPointButtons, action.ButtonsMask)
+	d.api.setDouble(ev, cgTabletPointPressure, action.Pressure)
+	d.api.setDouble(ev, cgTabletPointTiltX, action.TiltX)
+	d.api.setDouble(ev, cgTabletPointTiltY, action.TiltY)
+	d.api.setDouble(ev, cgTabletPointRotation, action.Rotation)
+	d.api.setInteger(ev, cgTabletPointDeviceID, action.DeviceID)
 	d.post(ev, flags, d.modifierSides)
 	return nil
 }
