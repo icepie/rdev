@@ -24,6 +24,10 @@ export interface ChartPoint {
   [key: string]: number | string | undefined;
 }
 
+export function chartGradientId(uid: string, idx: number): string {
+  return `grad-${uid}-${idx}`;
+}
+
 /** Beszel-style ChartCard aligned with BB surfaces: semantic title, live reading,
  * always-visible multi-series legend, synced crosshair, and smooth area gradient. */
 export function MetricChartCard({
@@ -63,6 +67,9 @@ export function MetricChartCard({
   className?: string;
 }) {
   const uid = useId().replace(/:/g, "");
+  const gradId = (idx: number) => chartGradientId(uid, idx);
+  const isDenseOverlap = series.length > 2 && series.every((s) => !s.stackId);
+  const topOpacity = isDenseOverlap ? 0.14 : 0.32;
   return (
     <Card className={cn("flex min-w-0 flex-col overflow-hidden", className)}>
       <CardHeader className="flex-row flex-wrap items-start justify-between gap-2 space-y-0 pb-2">
@@ -127,19 +134,19 @@ export function MetricChartCard({
               <AreaChart
                 data={data}
                 syncId={syncId}
-                margin={{ top: 6, right: 6, left: -6, bottom: 0 }}
+                margin={{ top: 6, right: 14, left: -4, bottom: 0 }}
               >
                 <defs>
-                  {series.map((s) => (
+                  {series.map((s, idx) => (
                     <linearGradient
                       key={s.key}
-                      id={`grad-${uid}-${s.key}`}
+                      id={gradId(idx)}
                       x1="0"
                       y1="0"
                       x2="0"
                       y2="1"
                     >
-                      <stop offset="5%" stopColor={s.color} stopOpacity={0.32} />
+                      <stop offset="5%" stopColor={s.color} stopOpacity={topOpacity} />
                       <stop offset="95%" stopColor={s.color} stopOpacity={0.02} />
                     </linearGradient>
                   ))}
@@ -207,7 +214,7 @@ export function MetricChartCard({
                     );
                   }}
                 />
-                {series.map((s) => (
+                {series.map((s, idx) => (
                   <Area
                     key={s.key}
                     type="monotone"
@@ -216,7 +223,7 @@ export function MetricChartCard({
                     stackId={s.stackId}
                     stroke={s.color}
                     strokeWidth={1.75}
-                    fill={`url(#grad-${uid}-${s.key})`}
+                    fill={`url(#${gradId(idx)})`}
                     isAnimationActive={false}
                     dot={false}
                     activeDot={{ r: 3.5, strokeWidth: 0 }}

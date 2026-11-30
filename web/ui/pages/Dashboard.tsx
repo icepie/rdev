@@ -200,6 +200,7 @@ function CmdGroup({
   onCopy,
   onCopyRandom,
   t,
+  className,
 }: {
   label: string;
   icon?: string;
@@ -209,9 +210,10 @@ function CmdGroup({
   onCopy: (id: string, text: string) => void;
   onCopyRandom?: (id: string, text: string) => void;
   t: (k: string) => string;
+  className?: string;
 }) {
   return (
-    <div className="mb-4 last:mb-0">
+    <div className={cn("min-w-0", className)}>
       <div className="mb-1.5 flex items-center gap-1.5 text-xs text-muted-foreground">
         {icon && <Icon name={icon} className="size-3.5" />}
         <span>{label}</span>
@@ -692,7 +694,7 @@ export function DashboardPage() {
   });
 
   return (
-    <div className="page-content-wide">
+    <div className="page-content-wide mx-auto max-w-[1720px]">
       {/* Heading */}
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div className="min-w-0">
@@ -718,11 +720,6 @@ export function DashboardPage() {
         </div>
 
         <div className="flex flex-wrap items-center gap-2 text-xs">
-          <span className="inline-flex h-8 items-center gap-2 rounded-md border border-border-seam bg-card px-2.5 text-muted-foreground">
-            <StatusDot online={devices.length > 0} pulse={devices.length > 0} />
-            <span>{t("index.onlineDevices")}</span>
-            <span className="font-mono font-semibold tabular-nums text-foreground">{devices.length}</span>
-          </span>
           <Link
             to="/sessions"
             className="inline-flex h-8 items-center gap-1.5 rounded-md border border-border-seam bg-card px-2.5 text-muted-foreground transition-colors hover:bg-state-hover hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring max-md:pointer-coarse:h-10"
@@ -1123,43 +1120,43 @@ export function DashboardPage() {
         <Table aria-label={t("index.onlineDevices")} className="block md:table">
           <TableHeader className="hidden md:table-header-group">
             <TableRow>
-              <TableHead className="min-w-[200px] whitespace-nowrap first:pl-4" aria-sort={ariaSortFor("name")}>
+              <TableHead className="min-w-[200px] whitespace-nowrap first:pl-4 md:w-[24%]" aria-sort={ariaSortFor("name")}>
                 <button type="button" className="inline-flex h-full cursor-pointer items-center gap-1 whitespace-nowrap hover:text-foreground" onClick={() => toggleSort("name")}>
                   {t("index.deviceId")}
                   {sortKey === "name" && <Icon name={sortDesc ? "ArrowDown" : "ArrowUp"} className="size-3" />}
                 </button>
               </TableHead>
-              <TableHead className="hidden w-[136px] whitespace-nowrap md:table-cell" aria-sort={ariaSortFor("cpu")}>
+              <TableHead className="hidden whitespace-nowrap md:table-cell md:w-[13%] md:min-w-[136px]" aria-sort={ariaSortFor("cpu")}>
                 <button type="button" className="inline-flex h-full cursor-pointer items-center gap-1 whitespace-nowrap hover:text-foreground" onClick={() => toggleSort("cpu")}>
                   {t("index.cpu")}
                   {sortKey === "cpu" && <Icon name={sortDesc ? "ArrowDown" : "ArrowUp"} className="size-3" />}
                 </button>
               </TableHead>
-              <TableHead className="hidden w-[136px] whitespace-nowrap md:table-cell" aria-sort={ariaSortFor("memory")}>
+              <TableHead className="hidden whitespace-nowrap md:table-cell md:w-[13%] md:min-w-[136px]" aria-sort={ariaSortFor("memory")}>
                 <button type="button" className="inline-flex h-full cursor-pointer items-center gap-1 whitespace-nowrap hover:text-foreground" onClick={() => toggleSort("memory")}>
                   {t("index.memory")}
                   {sortKey === "memory" && <Icon name={sortDesc ? "ArrowDown" : "ArrowUp"} className="size-3" />}
                 </button>
               </TableHead>
-              <TableHead className="hidden w-[136px] whitespace-nowrap lg:table-cell" aria-sort={ariaSortFor("disk")}>
+              <TableHead className="hidden whitespace-nowrap lg:table-cell lg:w-[13%] lg:min-w-[136px]" aria-sort={ariaSortFor("disk")}>
                 <button type="button" className="inline-flex h-full cursor-pointer items-center gap-1 whitespace-nowrap hover:text-foreground" onClick={() => toggleSort("disk")}>
                   {t("index.disk")}
                   {sortKey === "disk" && <Icon name={sortDesc ? "ArrowDown" : "ArrowUp"} className="size-3" />}
                 </button>
               </TableHead>
-              <TableHead className="hidden w-[164px] whitespace-nowrap xl:table-cell" aria-sort={ariaSortFor("net")}>
+              <TableHead className="hidden whitespace-nowrap xl:table-cell xl:w-[12%] xl:min-w-[152px]" aria-sort={ariaSortFor("net")}>
                 <button type="button" className="inline-flex h-full cursor-pointer items-center gap-1 whitespace-nowrap hover:text-foreground" onClick={() => toggleSort("net")}>
                   {t("index.network")}
                   {sortKey === "net" && <Icon name={sortDesc ? "ArrowDown" : "ArrowUp"} className="size-3" />}
                 </button>
               </TableHead>
-              <TableHead className="hidden w-[176px] whitespace-nowrap xl:table-cell" aria-sort={ariaSortFor("version")}>
+              <TableHead className="hidden whitespace-nowrap xl:table-cell xl:w-[12%] xl:min-w-[164px]" aria-sort={ariaSortFor("version")}>
                 <button type="button" className="inline-flex h-full cursor-pointer items-center gap-1 whitespace-nowrap hover:text-foreground" onClick={() => toggleSort("version")}>
                   {t("index.version")}
                   {sortKey === "version" && <Icon name={sortDesc ? "ArrowDown" : "ArrowUp"} className="size-3" />}
                 </button>
               </TableHead>
-              <TableHead className="hidden w-[148px] whitespace-nowrap lg:table-cell">
+              <TableHead className="hidden whitespace-nowrap lg:table-cell lg:w-[10%] lg:min-w-[136px]">
                 {t("index.status")}
               </TableHead>
               <TableHead className="w-[1%] whitespace-nowrap text-right last:pr-4">
@@ -1239,14 +1236,14 @@ export function DashboardPage() {
                       </div>
                     </TableCell>
                   )}
-                  <TableCell className="hidden whitespace-nowrap md:table-cell">
-                    <MetricMeter value={d.metrics?.cpu} ariaLabel={t("index.cpu")} compact className="w-full min-w-24 max-w-32" />
+                  <TableCell className="hidden whitespace-nowrap md:table-cell md:pr-4">
+                    <MetricMeter value={d.metrics?.cpu} ariaLabel={t("index.cpu")} compact className="w-full min-w-24" />
                   </TableCell>
-                  <TableCell className="hidden whitespace-nowrap md:table-cell">
-                    <MetricMeter value={d.metrics?.memPct} ariaLabel={t("index.memory")} compact className="w-full min-w-24 max-w-32" />
+                  <TableCell className="hidden whitespace-nowrap md:table-cell md:pr-4">
+                    <MetricMeter value={d.metrics?.memPct} ariaLabel={t("index.memory")} compact className="w-full min-w-24" />
                   </TableCell>
-                  <TableCell className="hidden whitespace-nowrap lg:table-cell">
-                    <MetricMeter value={d.metrics?.diskPct} warn={75} crit={90} ariaLabel={t("index.disk")} compact className="w-full min-w-24 max-w-32" />
+                  <TableCell className="hidden whitespace-nowrap lg:table-cell lg:pr-4">
+                    <MetricMeter value={d.metrics?.diskPct} warn={75} crit={90} ariaLabel={t("index.disk")} compact className="w-full min-w-24" />
                   </TableCell>
                   <TableCell className="hidden font-mono text-xs whitespace-nowrap tabular-nums text-muted-foreground xl:table-cell">
                     {d.metrics && (d.metrics.netRxBps !== undefined || d.metrics.netTxBps !== undefined)
@@ -1496,75 +1493,82 @@ export function DashboardPage() {
               </TabsTrigger>
             </TabsList>
 
-            <TabsContent value="linux" className="pt-2">
-              <CmdGroup
-                label={t("index.curlLabel", { password: pwPlaceholder })}
-                icon="Package"
-                cmd={cmds.curl}
-                cmdId="curl"
-                {...cmdProps}
-              />
-              <CmdGroup
-                label={t("index.wgetLabel")}
-                cmd={cmds.wget}
-                cmdId="wget"
-                {...cmdProps}
-              />
-              <CmdGroup
-                label={t("index.openMode")}
-                icon="LockOpen"
-                cmd={cmds.openSh}
-                cmdId="openSh"
-                copiedId={copiedId}
-                onCopy={copy}
-                t={t}
-              />
+            <TabsContent value="linux" className="pt-3">
+              <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
+                <CmdGroup
+                  label={t("index.curlLabel", { password: pwPlaceholder })}
+                  icon="Package"
+                  cmd={cmds.curl}
+                  cmdId="curl"
+                  {...cmdProps}
+                />
+                <CmdGroup
+                  label={t("index.wgetLabel")}
+                  cmd={cmds.wget}
+                  cmdId="wget"
+                  {...cmdProps}
+                />
+                <CmdGroup
+                  label={t("index.openMode")}
+                  icon="LockOpen"
+                  cmd={cmds.openSh}
+                  cmdId="openSh"
+                  copiedId={copiedId}
+                  onCopy={copy}
+                  t={t}
+                />
+              </div>
             </TabsContent>
 
-            <TabsContent value="win" className="pt-2">
-              <CmdGroup
-                label={t("index.psLabel", { password: pwPlaceholder })}
-                icon="Package"
-                cmd={cmds.ps}
-                cmdId="ps"
-                {...cmdProps}
-              />
-              <CmdGroup
-                label={t("index.openMode")}
-                icon="LockOpen"
-                cmd={cmds.psOpen}
-                cmdId="psOpen"
-                copiedId={copiedId}
-                onCopy={copy}
-                t={t}
-              />
+            <TabsContent value="win" className="pt-3">
+              <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
+                <CmdGroup
+                  label={t("index.psLabel", { password: pwPlaceholder })}
+                  icon="Package"
+                  cmd={cmds.ps}
+                  cmdId="ps"
+                  {...cmdProps}
+                />
+                <CmdGroup
+                  label={t("index.openMode")}
+                  icon="LockOpen"
+                  cmd={cmds.psOpen}
+                  cmdId="psOpen"
+                  copiedId={copiedId}
+                  onCopy={copy}
+                  t={t}
+                />
+              </div>
             </TabsContent>
 
-            <TabsContent value="win7" className="pt-2">
+            <TabsContent value="win7" className="pt-3">
               <p className="mb-3 text-xs text-muted-foreground">{t("index.win7TLSHint")}</p>
-              <CmdGroup
-                label={t("index.win7Step1")}
-                cmd={cmds.w7Path}
-                cmdId="w7Path"
-                copiedId={copiedId}
-                onCopy={copy}
-                t={t}
-              />
-              <CmdGroup
-                label={t("index.win7Step2", { password: pwPlaceholder })}
-                cmd={cmds.w7Pw}
-                cmdId="w7Pw"
-                {...cmdProps}
-              />
-              <CmdGroup
-                label={t("index.openMode")}
-                icon="LockOpen"
-                cmd={cmds.w7Open}
-                cmdId="w7Open"
-                copiedId={copiedId}
-                onCopy={copy}
-                t={t}
-              />
+              <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
+                <CmdGroup
+                  label={t("index.win7Step1")}
+                  cmd={cmds.w7Path}
+                  cmdId="w7Path"
+                  copiedId={copiedId}
+                  onCopy={copy}
+                  t={t}
+                />
+                <CmdGroup
+                  label={t("index.openMode")}
+                  icon="LockOpen"
+                  cmd={cmds.w7Open}
+                  cmdId="w7Open"
+                  copiedId={copiedId}
+                  onCopy={copy}
+                  t={t}
+                />
+                <CmdGroup
+                  label={t("index.win7Step2", { password: pwPlaceholder })}
+                  cmd={cmds.w7Pw}
+                  cmdId="w7Pw"
+                  className="xl:col-span-2"
+                  {...cmdProps}
+                />
+              </div>
             </TabsContent>
 
             <TabsContent value="android" className="pt-2">

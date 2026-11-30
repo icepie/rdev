@@ -337,13 +337,20 @@ export function MonitorPage() {
   );
 
   const tempKeys = useMemo(() => {
-    const keys = new Set<string>();
+    const peaks = new Map<string, number>();
     for (const s of chartSamples) {
       if (s.temperatures) {
-        for (const k of Object.keys(s.temperatures)) keys.add(k);
+        for (const [k, v] of Object.entries(s.temperatures)) {
+          if (typeof v !== "number" || !Number.isFinite(v)) continue;
+          const prev = peaks.get(k);
+          if (prev === undefined || v > prev) peaks.set(k, v);
+        }
       }
     }
-    return [...keys].slice(0, 4);
+    return [...peaks.entries()]
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, 4)
+      .map(([k]) => k);
   }, [chartSamples]);
 
   const tempData = useMemo<ChartPoint[]>(() => {

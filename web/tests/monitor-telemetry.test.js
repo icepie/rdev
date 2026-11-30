@@ -10,7 +10,7 @@ import {
   getMeterTone,
 } from "../ui/components/monitor/format";
 import { MetricMeter } from "../ui/components/monitor/metric-meter";
-import { MetricChartCard } from "../ui/components/monitor/chart-card";
+import { chartGradientId, MetricChartCard } from "../ui/components/monitor/chart-card";
 import {
   CpuBreakdownDetail,
   DisksTablePanel,
@@ -111,6 +111,36 @@ describe("monitor telemetry formatters & components", () => {
     expect(legend.textContent).toContain("Download");
     expect(legend.textContent).toContain("Upload");
     expect(host.querySelector('[role="status"]')).toBeTruthy();
+  });
+
+  it("uses whitespace-free indexed SVG gradient IDs for spaced macOS sensor names", async () => {
+    const id0 = chartGradientId("r1", 0);
+    const id1 = chartGradientId("r1", 1);
+    expect(id0).toBe("grad-r1-0");
+    expect(id1).toBe("grad-r1-1");
+    expect(/\s/.test(id0)).toBe(false);
+
+    await act(async () =>
+      root.render(
+        createElement(MetricChartCard, {
+          title: "Temperature",
+          value: "51.9 °C",
+          data: [{ ts: 1000, "NAND CH0 temp": 38.4, "PMU TP0s": 51.9 }],
+          series: [
+            { key: "NAND CH0 temp", label: "NAND CH0 temp", color: "var(--timeline-accent)" },
+            { key: "PMU TP0s", label: "PMU TP0s", color: "var(--attention)" },
+          ],
+          valueFormatter: (v) => `${v.toFixed(1)} °C`,
+          emptyLabel: "Waiting",
+        }),
+      ),
+    );
+    const legend = host.querySelector("[data-chart-legend]");
+    expect(legend?.textContent).toContain("NAND CH0 temp");
+    expect(legend?.textContent).toContain("PMU TP0s");
+    for (const grad of host.querySelectorAll("linearGradient")) {
+      expect(/\s/.test(grad.getAttribute("id") || "")).toBe(false);
+    }
   });
 
   it("renders DisksTablePanel read/write I/O column when metrics include bps", async () => {
