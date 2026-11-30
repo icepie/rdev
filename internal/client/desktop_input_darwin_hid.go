@@ -35,18 +35,18 @@ type darwinHIDAPI struct {
 	cfTypeDictValueCBs     uintptr
 
 	// CoreGraphics / Mach
-	cgMainDisplayID            func() uint32
-	cgDisplayCreateUUIDFromID  func(uint32) uintptr
-	machAbsoluteTime           func() uint64
+	cgMainDisplayID           func() uint32
+	cgDisplayCreateUUIDFromID func(uint32) uintptr
+	machAbsoluteTime          func() uint64
 
 	// IOKit HID User Device
-	hidCreateWithProps   func(uintptr, uintptr) uintptr
-	hidCopyService       func(uintptr) uint32
-	hidHandleReportTS    func(uintptr, uint64, uintptr, int) int32
-	ioRegCreateIterator  func(uint32, *byte, uint32, *uint32) int32
-	ioIteratorNext       func(uint32) uint32
-	ioObjectConformsTo   func(uint32, *byte) uint32
-	ioObjectRelease      func(uint32) int32
+	hidCreateWithProps  func(uintptr, uintptr) uintptr
+	hidCopyService      func(uintptr) uint32
+	hidHandleReportTS   func(uintptr, uint64, uintptr, int) int32
+	ioRegCreateIterator func(uint32, *byte, uint32, *uint32) int32
+	ioIteratorNext      func(uint32) uint32
+	ioObjectConformsTo  func(uint32, *byte) uint32
+	ioObjectRelease     func(uint32) int32
 }
 
 var (

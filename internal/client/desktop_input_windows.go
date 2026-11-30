@@ -63,13 +63,13 @@ const (
 )
 
 var (
-	procSendInput                      = user32.NewProc("SendInput")
-	procInitializeTouchInjection       = user32.NewProc("InitializeTouchInjection")
-	procInjectTouchInput               = user32.NewProc("InjectTouchInput")
-	procCreateSyntheticPointerDevice   = user32.NewProc("CreateSyntheticPointerDevice")
-	procInjectSyntheticPointerInput    = user32.NewProc("InjectSyntheticPointerInput")
-	procDestroySyntheticPointerDevice  = user32.NewProc("DestroySyntheticPointerDevice")
-	processTouch                       = windowsTouchInjector{inject: injectWindowsTouchFrame}
+	procSendInput                     = user32.NewProc("SendInput")
+	procInitializeTouchInjection      = user32.NewProc("InitializeTouchInjection")
+	procInjectTouchInput              = user32.NewProc("InjectTouchInput")
+	procCreateSyntheticPointerDevice  = user32.NewProc("CreateSyntheticPointerDevice")
+	procInjectSyntheticPointerInput   = user32.NewProc("InjectSyntheticPointerInput")
+	procDestroySyntheticPointerDevice = user32.NewProc("DestroySyntheticPointerDevice")
+	processTouch                      = windowsTouchInjector{inject: injectWindowsTouchFrame}
 )
 
 // INPUT's union has the size and alignment of its largest member, MOUSEINPUT.

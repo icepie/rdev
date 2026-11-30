@@ -72,8 +72,8 @@ var (
 	cfDataGetBytePtr                       func(uintptr) uintptr
 	cfDataGetLength                        func(uintptr) uintptr
 	cfRelease                              func(uintptr)
-	quartzCaptureInitErr  error
-	quartzCaptureInitOnce sync.Once
+	quartzCaptureInitErr                   error
+	quartzCaptureInitOnce                  sync.Once
 )
 
 func desktopSources() []protocol.DesktopSource {

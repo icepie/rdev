@@ -37,16 +37,16 @@ func newStubSSHContext(user, remote string) *stubSSHContext {
 	}
 }
 
-func (c *stubSSHContext) Lock()                     {}
-func (c *stubSSHContext) Unlock()                   {}
-func (c *stubSSHContext) User() string              { return c.user }
-func (c *stubSSHContext) SessionID() string         { return "sess-1" }
-func (c *stubSSHContext) ClientVersion() string     { return "SSH-2.0-test" }
-func (c *stubSSHContext) ServerVersion() string     { return "SSH-2.0-rdev" }
-func (c *stubSSHContext) RemoteAddr() net.Addr      { return c.remote }
-func (c *stubSSHContext) LocalAddr() net.Addr       { return c.remote }
+func (c *stubSSHContext) Lock()                         {}
+func (c *stubSSHContext) Unlock()                       {}
+func (c *stubSSHContext) User() string                  { return c.user }
+func (c *stubSSHContext) SessionID() string             { return "sess-1" }
+func (c *stubSSHContext) ClientVersion() string         { return "SSH-2.0-test" }
+func (c *stubSSHContext) ServerVersion() string         { return "SSH-2.0-rdev" }
+func (c *stubSSHContext) RemoteAddr() net.Addr          { return c.remote }
+func (c *stubSSHContext) LocalAddr() net.Addr           { return c.remote }
 func (c *stubSSHContext) Permissions() *ssh.Permissions { return &ssh.Permissions{} }
-func (c *stubSSHContext) SetValue(key, val any)     { c.values[key] = val }
+func (c *stubSSHContext) SetValue(key, val any)         { c.values[key] = val }
 func (c *stubSSHContext) Value(key any) any {
 	if v, ok := c.values[key]; ok {
 		return v

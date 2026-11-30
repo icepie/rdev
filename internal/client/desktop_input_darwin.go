@@ -49,22 +49,22 @@ const (
 	cgFieldGestureZoom   = 0x71
 	cgFieldGestureRotate = 0x72
 
-	cgTabletProxVendorID        = 100
-	cgTabletProxTabletID        = 101
-	cgTabletProxPointerID       = 102
-	cgTabletProxDeviceID        = 103
-	cgTabletProxSystemTabletID  = 104
-	cgTabletProxPointerType     = 108
-	cgTabletProxEnterProximity  = 109
-	cgTabletPointButtons        = 18
-	cgTabletPointPressure       = 19
-	cgTabletPointTiltX          = 20
-	cgTabletPointTiltY          = 21
-	cgTabletPointRotation       = 22
-	cgTabletPointDeviceID       = 24
-	cgNXSubtypeTabletPoint      = 1
-	cgTabletPointerTypePen      = 1
-	cgTabletPointerTypeEraser   = 3
+	cgTabletProxVendorID       = 100
+	cgTabletProxTabletID       = 101
+	cgTabletProxPointerID      = 102
+	cgTabletProxDeviceID       = 103
+	cgTabletProxSystemTabletID = 104
+	cgTabletProxPointerType    = 108
+	cgTabletProxEnterProximity = 109
+	cgTabletPointButtons       = 18
+	cgTabletPointPressure      = 19
+	cgTabletPointTiltX         = 20
+	cgTabletPointTiltY         = 21
+	cgTabletPointRotation      = 22
+	cgTabletPointDeviceID      = 24
+	cgNXSubtypeTabletPoint     = 1
+	cgTabletPointerTypePen     = 1
+	cgTabletPointerTypeEraser  = 3
 )
 
 type cgPoint struct {

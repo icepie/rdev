@@ -195,10 +195,12 @@ type bufferedH264TestEncoder struct {
 	calls int
 }
 
-func (e *bufferedH264TestEncoder) Format() string              { return desktopFormatH264 }
-func (e *bufferedH264TestEncoder) Backend() string             { return "mediafoundation" }
-func (e *bufferedH264TestEncoder) CodecInfo() desktopCodecInfo { return desktopCodecInfo{Codec: "avc1.4D001E"} }
-func (e *bufferedH264TestEncoder) Close()                      {}
+func (e *bufferedH264TestEncoder) Format() string  { return desktopFormatH264 }
+func (e *bufferedH264TestEncoder) Backend() string { return "mediafoundation" }
+func (e *bufferedH264TestEncoder) CodecInfo() desktopCodecInfo {
+	return desktopCodecInfo{Codec: "avc1.4D001E"}
+}
+func (e *bufferedH264TestEncoder) Close() {}
 func (e *bufferedH264TestEncoder) Encode(_ *image.RGBA, out *bytes.Buffer) error {
 	e.calls++
 	if e.calls == 1 {
