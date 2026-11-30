@@ -336,33 +336,31 @@ async fn run_once_stream_tunnel(args: &Args, instance_id: &str, endpoint: &str) 
         .with_context(|| format!("invalid --gpu-desktop-local {}", args.gpu_desktop_local))?;
     let addr = endpoint_addr(endpoint);
     info!("connecting gpu desktop tcp tunnel to {endpoint}; local={local_addr}");
-    let stream: Box<dyn AsyncReadWrite + Unpin + Send> =
-        if endpoint.starts_with("kcp://") || endpoint.starts_with("udp://") {
-            let address = tokio::time::timeout(
-                TUNNEL_CONNECT_TIMEOUT,
-                tokio::net::lookup_host(&addr),
-            )
+    let stream: Box<dyn AsyncReadWrite + Unpin + Send> = if endpoint.starts_with("kcp://")
+        || endpoint.starts_with("udp://")
+    {
+        let address = tokio::time::timeout(TUNNEL_CONNECT_TIMEOUT, tokio::net::lookup_host(&addr))
             .await
             .context("resolve KCP endpoint timed out")?
             .with_context(|| format!("resolve KCP endpoint {addr}"))?
             .next()
             .ok_or_else(|| anyhow!("KCP endpoint {addr} resolved to no addresses"))?;
-            Box::new(
-                tokio::time::timeout(
-                    TUNNEL_CONNECT_TIMEOUT,
-                    KcpStream::connect(&kcp_config(), address),
-                )
+        Box::new(
+            tokio::time::timeout(
+                TUNNEL_CONNECT_TIMEOUT,
+                KcpStream::connect(&kcp_config(), address),
+            )
+            .await
+            .context("connect gpu desktop kcp tunnel timed out")??,
+        )
+    } else {
+        Box::new(
+            tokio::time::timeout(TUNNEL_CONNECT_TIMEOUT, TcpStream::connect(addr))
                 .await
-                .context("connect gpu desktop kcp tunnel timed out")??,
-            )
-        } else {
-            Box::new(
-                tokio::time::timeout(TUNNEL_CONNECT_TIMEOUT, TcpStream::connect(addr))
-                    .await
-                    .context("connect gpu desktop tcp tunnel timed out")?
-                    .context("connect gpu desktop tcp tunnel")?,
-            )
-        };
+                .context("connect gpu desktop tcp tunnel timed out")?
+                .context("connect gpu desktop tcp tunnel")?,
+        )
+    };
     let (mut reader, mut writer) = tokio::io::split(stream);
     let hello = Message {
         ty: Some(MessageType::GpuDesktopTunnel),
@@ -538,19 +536,20 @@ async fn proxy_stream(
     mut inbound: mpsc::Receiver<Vec<u8>>,
     outbound: mpsc::Sender<TunnelFrame>,
 ) {
-    let upstream = match tokio::time::timeout(LOCAL_CONNECT_TIMEOUT, TcpStream::connect(local_addr)).await {
-        Ok(Ok(stream)) => stream,
-        Ok(Err(err)) => {
-            warn!("gpu desktop local stream {stream_id} connect failed: {err}");
-            send_stream_close(&outbound, stream_id).await;
-            return;
-        }
-        Err(_) => {
-            warn!("gpu desktop local stream {stream_id} connect timed out");
-            send_stream_close(&outbound, stream_id).await;
-            return;
-        }
-    };
+    let upstream =
+        match tokio::time::timeout(LOCAL_CONNECT_TIMEOUT, TcpStream::connect(local_addr)).await {
+            Ok(Ok(stream)) => stream,
+            Ok(Err(err)) => {
+                warn!("gpu desktop local stream {stream_id} connect failed: {err}");
+                send_stream_close(&outbound, stream_id).await;
+                return;
+            }
+            Err(_) => {
+                warn!("gpu desktop local stream {stream_id} connect timed out");
+                send_stream_close(&outbound, stream_id).await;
+                return;
+            }
+        };
     let (mut reader, mut writer) = upstream.into_split();
     let reader_outbound = outbound.clone();
     let reader_task = tokio::spawn(async move {

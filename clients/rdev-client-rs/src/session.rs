@@ -231,12 +231,7 @@ async fn run_exec(
         if *close_rx.borrow() {
             let _ = child.kill().await;
             drop(stdin.take());
-            break child
-                .wait()
-                .await
-                .ok()
-                .and_then(|s| s.code())
-                .unwrap_or(-1);
+            break child.wait().await.ok().and_then(|s| s.code()).unwrap_or(-1);
         }
         tokio::select! {
             biased;
@@ -454,12 +449,20 @@ async fn run_pty_platform(
             Ok(()) => Ok(()),
             Err((msg, rx, err)) => {
                 warn!("ConPTY terminal start failed ({err:#}), trying WinPTY fallback");
-                match run_winpty_pty(msg, shell_for_winpty, rx, close_rx.clone(), outbound.clone())
-                    .await
+                match run_winpty_pty(
+                    msg,
+                    shell_for_winpty,
+                    rx,
+                    close_rx.clone(),
+                    outbound.clone(),
+                )
+                .await
                 {
                     Ok(()) => Ok(()),
                     Err((msg, rx, winpty_err)) => {
-                        warn!("WinPTY fallback failed ({winpty_err:#}), falling back to pipe shell");
+                        warn!(
+                            "WinPTY fallback failed ({winpty_err:#}), falling back to pipe shell"
+                        );
                         run_exec(msg, shell_for_pipe, rx, close_rx, outbound).await
                     }
                 }
@@ -882,7 +885,10 @@ fn run_pty_blocking(
         match control_rx.recv_timeout(std::time::Duration::from_millis(50)) {
             Ok(SessionInput::Data(data)) => {
                 if write_tx.try_send(data).is_err() {
-                    warn!("pty stdin writer stalled for {}; closing session", msg.session_id);
+                    warn!(
+                        "pty stdin writer stalled for {}; closing session",
+                        msg.session_id
+                    );
                     kill_pty_child_group(&mut child);
                     break;
                 }
