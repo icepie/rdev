@@ -271,3 +271,42 @@ it("hides Pause button for completed schedules and renders retry/back on TaskDet
   );
   expect([...host.querySelectorAll("button")].some((b) => b.textContent === "tasks.pause")).toBe(false);
 });
+
+it("exposes /sessions shortcut, mobile metrics, aria-sort, and collapsible connection hints on Dashboard", async () => {
+  devices = [
+    {
+      id: "mac-pro",
+      displayName: "MacBook Pro",
+      os: "darwin",
+      version: "go/v0.2.158",
+      hasPassword: true,
+      sessions: 2,
+      forwards: 1,
+      connectedAt: new Date().toISOString(),
+      metrics: { ts: 1, cpu: 24.5, memPct: 65.6, diskPct: 93.5, netRxBps: 1024, netTxBps: 512 },
+    },
+  ];
+  await act(async () => root.render(createElement(MemoryRouter, null, createElement(DashboardPage))));
+
+  // Header includes /sessions shortcut with active session/forward count
+  const sessionsLink = host.querySelector('a[href="/sessions"]');
+  expect(sessionsLink).not.toBeNull();
+  expect(sessionsLink.textContent).toContain("2/1");
+
+  // Mobile metrics strip is rendered inside table row when telemetry is present
+  const mobileMetrics = host.querySelector("[data-mobile-metrics]");
+  expect(mobileMetrics).not.toBeNull();
+  expect(mobileMetrics.textContent).toContain("24.5%");
+
+  // Sort headers expose aria-sort
+  const cpuHeader = [...host.querySelectorAll("th")].find((th) => th.textContent?.includes("index.cpu"));
+  expect(cpuHeader?.getAttribute("aria-sort")).toBe("none");
+  await act(async () => cpuHeader?.querySelector("button")?.click());
+  expect(cpuHeader?.getAttribute("aria-sort")).toBe("descending");
+
+  // Connection hints default collapsed when devices are online and toggle cleanly
+  const hintsToggle = [...host.querySelectorAll("button")].find((b) => b.textContent?.includes("index.hintsExpand"));
+  expect(hintsToggle?.getAttribute("aria-expanded")).toBe("false");
+  await act(async () => hintsToggle?.click());
+  expect(hintsToggle?.getAttribute("aria-expanded")).toBe("true");
+});

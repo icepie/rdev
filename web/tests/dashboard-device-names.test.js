@@ -33,6 +33,8 @@ vi.mock("../ui/components/dropdown-menu", () => ({
   DropdownMenu: ({ children }) => children,
   DropdownMenuTrigger: ({ children }) => children,
   DropdownMenuContent: ({ children }) => createElement("div", { role: "menu" }, children),
+  DropdownMenuLabel: ({ children }) => createElement("div", null, children),
+  DropdownMenuSeparator: () => createElement("hr"),
   DropdownMenuItem: ({ onSelect, children }) => createElement("button", { role: "menuitem", onClick: onSelect }, children),
 }));
 import { DashboardPage } from "../ui/pages/Dashboard";
@@ -71,7 +73,7 @@ it("renders display names with distinct IDs and falls back for unnamed devices",
     "Build hosthost/one", "Build hosthost/two", "legacy", "empty", "same",
   ]);
   const row = deviceRows()[0];
-  const routes = ["monitor", "monitor", "terminal", "remote-desktop", "files", "agent"].map(page => `/${page}?device=host%2Fone`);
+  const routes = ["monitor", "terminal", "remote-desktop", "files", "agent", "monitor"].map(page => `/${page}?device=host%2Fone`);
   expect([...row.querySelectorAll("a")].map(link => link.getAttribute("href"))).toEqual(routes);
   devices = devices.map(device => device.id === "host/one" ? { ...device, displayName: "Renamed host" } : device);
   await act(render);

@@ -10,7 +10,12 @@ import {
   getMeterTone,
 } from "../ui/components/monitor/format";
 import { MetricMeter } from "../ui/components/monitor/metric-meter";
-import { CpuBreakdownDetail } from "../ui/components/monitor/detail-panels";
+import { MetricChartCard } from "../ui/components/monitor/chart-card";
+import {
+  CpuBreakdownDetail,
+  DisksTablePanel,
+  ProcessesTablePanel,
+} from "../ui/components/monitor/detail-panels";
 
 let host, root;
 beforeEach(() => {
@@ -69,16 +74,101 @@ describe("monitor telemetry formatters & components", () => {
     expect(text).toContain("rdev-go");
   });
 
-  it("renders MetricMeter with threshold styling and '-' fallback for legacy clients", async () => {
+  it("renders MetricMeter with threshold styling, ariaLabel, and em-dash fallback for legacy clients", async () => {
     await act(async () => root.render(createElement(MetricMeter, { value: undefined })));
-    expect(host.textContent).toBe("-");
+    expect(host.textContent).toBe("—");
 
-    await act(async () => root.render(createElement(MetricMeter, { value: 92.4, compact: true })));
+    await act(async () =>
+      root.render(createElement(MetricMeter, { value: 92.4, compact: true, ariaLabel: "CPU" })),
+    );
     const bar = host.querySelector('[role="progressbar"]');
     expect(bar).toBeTruthy();
+    expect(bar.getAttribute("aria-label")).toBe("CPU");
     expect(bar.getAttribute("aria-valuenow")).toBe("92");
     expect(host.textContent).toContain("92.4%");
     expect(host.innerHTML).toContain("bg-destructive");
+  });
+
+  it("renders always-visible multi-series legend and loading skeleton in MetricChartCard", async () => {
+    await act(async () =>
+      root.render(
+        createElement(MetricChartCard, {
+          title: "Bandwidth",
+          value: "10 KB/s",
+          data: [],
+          loading: true,
+          series: [
+            { key: "rx", label: "Download", color: "var(--success)" },
+            { key: "tx", label: "Upload", color: "var(--timeline-accent)" },
+          ],
+          valueFormatter: (v) => String(v),
+          emptyLabel: "Waiting",
+        }),
+      ),
+    );
+    const legend = host.querySelector("[data-chart-legend]");
+    expect(legend).toBeTruthy();
+    expect(legend.textContent).toContain("Download");
+    expect(legend.textContent).toContain("Upload");
+    expect(host.querySelector('[role="status"]')).toBeTruthy();
+  });
+
+  it("renders DisksTablePanel read/write I/O column when metrics include bps", async () => {
+    await act(async () =>
+      root.render(
+        createElement(DisksTablePanel, {
+          disks: [
+            {
+              mountpoint: "/",
+              device: "/dev/disk3s1",
+              fsType: "apfs",
+              total: 500 * 1024 ** 3,
+              used: 430 * 1024 ** 3,
+              pct: 86,
+              readBps: 2048,
+              writeBps: 4096,
+            },
+          ],
+          t: (k) => k,
+        }),
+      ),
+    );
+    expect(host.textContent).toContain("monitor.diskIOShort");
+    expect(host.textContent).toContain("R 2.0 KB/s · W 4.0 KB/s");
+  });
+
+  it("supports filtering and CPU/Memory sorting in ProcessesTablePanel", async () => {
+    const procs = [
+      { pid: 10, name: "nginx", user: "www", cpuPct: 12.5, memBytes: 50 * 1024 ** 2, memPct: 1.0, command: "nginx -g" },
+      { pid: 20, name: "postgres", user: "pg", cpuPct: 5.0, memBytes: 400 * 1024 ** 2, memPct: 8.0, command: "postgres -D" },
+    ];
+    await act(async () =>
+      root.render(
+        createElement(ProcessesTablePanel, {
+          processes: procs,
+          loading: false,
+          error: "",
+          online: true,
+          onLoad: vi.fn(),
+          t: (k) => k,
+        }),
+      ),
+    );
+    const bodyText = () => [...host.querySelectorAll("tbody tr")].map((r) => r.textContent);
+    expect(bodyText()[0]).toContain("nginx");
+
+    // Sort by memory descending -> postgres moves first
+    const memBtn = [...host.querySelectorAll("th button")].find((b) => b.textContent?.includes("monitor.memory"));
+    expect(memBtn).toBeTruthy();
+    await act(async () => memBtn.click());
+    expect(bodyText()[0]).toContain("postgres");
+
+    // Filter by query
+    const input = host.querySelector('input[aria-label="monitor.searchProcesses"]');
+    const propsKey = Object.keys(input).find((k) => k.startsWith("__reactProps$"));
+    await act(async () => input[propsKey].onChange({ target: { value: "nginx" } }));
+    expect(host.querySelectorAll("tbody tr")).toHaveLength(1);
+    expect(bodyText()[0]).toContain("nginx");
   });
 
   it("renders CPU breakdown & per-core meters when present", async () => {

@@ -24,8 +24,8 @@ export interface ChartPoint {
   [key: string]: number | string | undefined;
 }
 
-/** Beszel-style ChartCard wrapper: title, live value, subtitle, action slot,
- * and Recharts AreaChart with smooth gradient fill and themed hover tooltip. */
+/** Beszel-style ChartCard aligned with BB surfaces: semantic title, live reading,
+ * always-visible multi-series legend, synced crosshair, and smooth area gradient. */
 export function MetricChartCard({
   title,
   value,
@@ -34,11 +34,14 @@ export function MetricChartCard({
   data,
   series,
   domain,
+  syncId,
+  loading = false,
   valueFormatter,
   yTickFormatter,
   emptyLabel,
   height = 200,
   footer,
+  bareFooter,
   className,
 }: {
   title: string;
@@ -48,40 +51,70 @@ export function MetricChartCard({
   data: ChartPoint[];
   series: ChartSeries[];
   domain?: [number | "auto" | "dataMin", number | "auto" | "dataMax"];
+  syncId?: string;
+  loading?: boolean;
   valueFormatter: (v: number) => string;
   yTickFormatter?: (v: number) => string;
   emptyLabel: string;
   height?: number;
   footer?: ReactNode;
+  /** Optional footer slot that manages its own border/padding (e.g. DisclosureBody). */
+  bareFooter?: ReactNode;
   className?: string;
 }) {
   const uid = useId().replace(/:/g, "");
   return (
     <Card className={cn("flex min-w-0 flex-col overflow-hidden", className)}>
       <CardHeader className="flex-row flex-wrap items-start justify-between gap-2 space-y-0 pb-2">
-        <div className="min-w-0">
-          <CardTitle className="text-sm font-medium text-muted-foreground">
-            {title}
-          </CardTitle>
+        <div className="min-w-0 flex-1">
+          <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
+            <CardTitle className="text-sm font-semibold text-foreground">
+              {title}
+            </CardTitle>
+            {action && <div className="flex shrink-0 items-center gap-1.5">{action}</div>}
+          </div>
           {(value !== undefined || subtitle !== undefined) && (
             <div className="mt-1 flex flex-wrap items-baseline gap-x-2.5 gap-y-0.5">
               {value !== undefined && (
-                <span className="text-xl font-semibold tracking-tight tabular-nums text-foreground">
+                <span className="text-lg font-semibold tracking-tight tabular-nums text-foreground">
                   {value}
                 </span>
               )}
               {subtitle !== undefined && (
-                <span className="text-xs text-muted-foreground tabular-nums">
+                <span className="min-w-0 break-words text-xs text-muted-foreground tabular-nums">
                   {subtitle}
                 </span>
               )}
             </div>
           )}
+          {series.length > 1 && (
+            <div
+              className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-2xs text-muted-foreground"
+              data-chart-legend=""
+            >
+              {series.map((s) => (
+                <span key={s.key} className="inline-flex items-center gap-1.5 whitespace-nowrap">
+                  <span
+                    className="size-2 shrink-0 rounded-full"
+                    style={{ backgroundColor: s.color }}
+                    aria-hidden="true"
+                  />
+                  <span>{s.label}</span>
+                </span>
+              ))}
+            </div>
+          )}
         </div>
-        {action && <div className="flex shrink-0 items-center gap-1.5">{action}</div>}
       </CardHeader>
       <CardContent className="flex flex-1 flex-col pt-1">
-        {data.length === 0 ? (
+        {loading && data.length === 0 ? (
+          <div
+            className="animate-pulse rounded-md bg-surface-recessed motion-reduce:animate-none"
+            style={{ height }}
+            role="status"
+            aria-label={emptyLabel}
+          />
+        ) : data.length === 0 ? (
           <div
             className="flex items-center justify-center rounded-md border border-dashed border-border-seam text-xs text-muted-foreground"
             style={{ height }}
@@ -91,7 +124,11 @@ export function MetricChartCard({
         ) : (
           <div style={{ height }} className="w-full min-w-0">
             <ResponsiveContainer width="100%" height="100%">
-              <AreaChart data={data} margin={{ top: 6, right: 6, left: -8, bottom: 0 }}>
+              <AreaChart
+                data={data}
+                syncId={syncId}
+                margin={{ top: 6, right: 6, left: -6, bottom: 0 }}
+              >
                 <defs>
                   {series.map((s) => (
                     <linearGradient
@@ -102,7 +139,7 @@ export function MetricChartCard({
                       x2="0"
                       y2="1"
                     >
-                      <stop offset="5%" stopColor={s.color} stopOpacity={0.35} />
+                      <stop offset="5%" stopColor={s.color} stopOpacity={0.32} />
                       <stop offset="95%" stopColor={s.color} stopOpacity={0.02} />
                     </linearGradient>
                   ))}
@@ -111,7 +148,7 @@ export function MetricChartCard({
                   vertical={false}
                   stroke="var(--border-seam)"
                   strokeDasharray="3 3"
-                  opacity={0.7}
+                  opacity={0.75}
                 />
                 <XAxis
                   dataKey="ts"
@@ -121,7 +158,7 @@ export function MetricChartCard({
                   tick={{ fontSize: 11, fill: "var(--muted-foreground)" }}
                   tickLine={false}
                   axisLine={false}
-                  minTickGap={36}
+                  minTickGap={40}
                 />
                 <YAxis
                   domain={domain ?? [0, "auto"]}
@@ -131,7 +168,7 @@ export function MetricChartCard({
                   tick={{ fontSize: 11, fill: "var(--muted-foreground)" }}
                   tickLine={false}
                   axisLine={false}
-                  width={54}
+                  width={58}
                 />
                 <Tooltip
                   isAnimationActive={false}
@@ -139,7 +176,7 @@ export function MetricChartCard({
                     if (!active || !payload || payload.length === 0) return null;
                     return (
                       <div className="rounded-lg border border-border bg-popover px-3 py-2 text-xs text-popover-foreground shadow-md">
-                        <div className="mb-1 font-mono text-[11px] text-muted-foreground">
+                        <div className="mb-1 font-mono text-2xs text-muted-foreground">
                           {formatClockTime(Number(label))}
                         </div>
                         <div className="flex flex-col gap-1">
@@ -190,6 +227,7 @@ export function MetricChartCard({
           </div>
         )}
         {footer && <div className="mt-auto border-t border-border-seam pt-2.5">{footer}</div>}
+        {bareFooter}
       </CardContent>
     </Card>
   );

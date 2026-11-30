@@ -1,25 +1,36 @@
-import { Fragment } from "react";
+import type { ReactNode } from "react";
 import { Link } from "react-router-dom";
 import type { HostMetrics, HostProfile } from "../../lib/api";
 import { cn } from "../../lib/utils";
 import { Badge } from "../badge";
 import { Button } from "../button";
 import { Card } from "../card";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "../dropdown-menu";
 import { Icon } from "../icon";
 import { OsIcon } from "../os-icon";
-import { Separator } from "../separator";
+import { SegmentedControl } from "../segmented-control";
 import { Tooltip, TooltipContent, TooltipTrigger } from "../tooltip";
 import { formatBytes, formatUptime } from "./format";
+import { StatusDot } from "./status-dot";
 
 export type MonitorTimeRange = "2m" | "15m" | "1h";
 export type MonitorDisplayMode = "default" | "tabs";
+export type MonitorLiveState = "live" | "reconnecting" | "paused" | "offline";
 
-/** Beszel-style InfoBar: online pulse dot, device name, OS/Kernel/Uptime/CPU/RAM
- * spec strip, time-range selector, grid/displayMode toggles, live/pause, refresh & copy. */
+/** Beszel-style InfoBar aligned with BB header ergonomics: anchored status dot,
+ * optional mobile sidebar trigger, unified segmented switches, quick workspace
+ * jump links, and wrap-friendly spec strip. */
 export function MonitorInfoBar({
+  leadingSlot,
   deviceId,
   displayName,
   online,
+  liveState = online ? "live" : "offline",
   os,
   version,
   profile,
@@ -38,9 +49,11 @@ export function MonitorInfoBar({
   onCopySummary,
   t,
 }: {
+  leadingSlot?: ReactNode;
   deviceId: string;
   displayName: string;
   online: boolean;
+  liveState?: MonitorLiveState;
   os?: string;
   version?: string;
   profile?: HostProfile | null;
@@ -59,7 +72,7 @@ export function MonitorInfoBar({
   onCopySummary: () => void;
   t: (k: string, v?: Record<string, string | number>) => string;
 }) {
-  const osValue = profile?.osName || os || "-";
+  const osValue = profile?.osName || os || "—";
   const osTooltip = profile?.kernel
     ? `${profile.kernel}${profile.arch ? ` · ${profile.arch}` : ""}`
     : profile?.arch;
@@ -73,6 +86,11 @@ export function MonitorInfoBar({
       ? `${profile.cpuCores ?? "-"}C / ${profile.cpuThreads ?? "-"}T${profile.arch ? ` · ${profile.arch}` : ""}`
       : undefined;
   const totalMem = latest?.memTotal || profile?.memoryTotal;
+  const localIps = profile?.localIps ?? [];
+  const ipValue =
+    localIps.length > 1
+      ? `${localIps[0]} (+${localIps.length - 1})`
+      : localIps[0];
 
   const specs: { key: string; icon?: string; isOs?: boolean; value: string; tooltip?: string }[] = [
     ...(profile?.hostname && profile.hostname !== displayName && profile.hostname !== deviceId
@@ -84,9 +102,7 @@ export function MonitorInfoBar({
     { key: "os", isOs: true, value: osValue, tooltip: osTooltip },
     ...(cpuLabel ? [{ key: "cpu", icon: "SlidersHorizontal", value: cpuLabel, tooltip: cpuTooltip }] : []),
     ...(totalMem ? [{ key: "mem", icon: "Layers", value: formatBytes(totalMem), tooltip: t("monitor.memory") }] : []),
-    ...(profile?.localIps && profile.localIps.length > 0
-      ? [{ key: "ip", icon: "Globe", value: profile.localIps[0], tooltip: profile.localIps.join(", ") }]
-      : []),
+    ...(ipValue ? [{ key: "ip", icon: "Globe", value: ipValue, tooltip: localIps.join(", ") }] : []),
   ];
 
   const ranges: { value: MonitorTimeRange; label: string }[] = [
@@ -95,14 +111,37 @@ export function MonitorInfoBar({
     { value: "1h", label: t("monitor.range1h") },
   ];
 
+  const displayOptions: { value: MonitorDisplayMode; label: string }[] = [
+    { value: "default", label: t("monitor.displayAll") },
+    { value: "tabs", label: t("monitor.displayTabs") },
+  ];
+
+  const encodedId = encodeURIComponent(deviceId);
+  const dotTone = !online
+    ? "destructive"
+    : liveState === "reconnecting"
+      ? "warning"
+      : "success";
+  const statusLabel = !online
+    ? t("common.offline")
+    : liveState === "reconnecting"
+      ? t("monitor.reconnecting")
+      : t("common.online");
+
   return (
     <Card className="min-w-0">
-      <div className="flex flex-col gap-2.5 px-4 py-3.5">
+      <div className="flex flex-col gap-2.5 px-4 py-3">
         <div className="flex flex-wrap items-center justify-between gap-2.5">
           <div className="flex min-w-0 flex-wrap items-center gap-2">
+            {leadingSlot}
             <Tooltip>
               <TooltipTrigger asChild>
-                <Button variant="ghost" size="icon" className="size-8 shrink-0" asChild>
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  className="size-8 shrink-0 max-md:pointer-coarse:size-9"
+                  asChild
+                >
                   <Link to="/" aria-label={t("monitor.backHome")}>
                     <Icon name="ArrowLeft" className="size-4" />
                   </Link>
@@ -110,7 +149,13 @@ export function MonitorInfoBar({
               </TooltipTrigger>
               <TooltipContent>{t("monitor.backHome")}</TooltipContent>
             </Tooltip>
-            <h1 className="truncate text-lg font-semibold tracking-tight text-foreground sm:text-xl">
+            <StatusDot
+              online={online}
+              tone={dotTone}
+              pulse={online && liveState === "live"}
+              className="size-2.5"
+            />
+            <h1 className="truncate text-lg font-semibold tracking-tight text-foreground">
               {displayName}
             </h1>
             {displayName !== deviceId && (
@@ -119,47 +164,37 @@ export function MonitorInfoBar({
               </span>
             )}
             {profile?.clientFlavor && (
-              <Badge variant="outline" className="whitespace-nowrap text-[11px] font-normal">
+              <Badge variant="outline" className="whitespace-nowrap text-2xs font-normal">
                 {profile.clientFlavor}
               </Badge>
             )}
             {version && (
-              <Badge variant="outline" className="whitespace-nowrap font-mono text-[11px] font-normal text-muted-foreground">
+              <Badge variant="outline" className="whitespace-nowrap font-mono text-2xs font-normal text-muted-foreground">
                 {version}
+              </Badge>
+            )}
+            {liveState === "reconnecting" && (
+              <Badge variant="outline" className="border-transparent bg-attention/15 text-2xs font-medium text-warning-text">
+                {t("monitor.reconnecting")}
               </Badge>
             )}
           </div>
 
           <div className="flex shrink-0 flex-wrap items-center gap-1.5">
-            <div
-              className="inline-flex h-8 items-center rounded-md border border-border-seam bg-muted/40 p-0.5"
-              role="group"
-              aria-label={t("monitor.timeRange")}
-            >
-              {ranges.map((r) => (
-                <button
-                  key={r.value}
-                  type="button"
-                  aria-pressed={timeRange === r.value}
-                  onClick={() => onTimeRangeChange(r.value)}
-                  className={cn(
-                    "inline-flex h-full cursor-pointer items-center rounded-sm px-2.5 text-xs font-medium whitespace-nowrap transition-colors",
-                    timeRange === r.value
-                      ? "bg-background text-foreground shadow-xs"
-                      : "text-muted-foreground hover:text-foreground",
-                  )}
-                >
-                  {r.label}
-                </button>
-              ))}
-            </div>
+            <SegmentedControl
+              value={timeRange}
+              options={ranges}
+              onChange={onTimeRangeChange}
+              ariaLabel={t("monitor.timeRange")}
+              itemClassName="px-2.5"
+            />
 
             <Tooltip>
               <TooltipTrigger asChild>
                 <Button
                   variant="outline"
                   size="sm"
-                  className="h-8 gap-1.5 px-2.5 text-xs"
+                  className="h-8 gap-1.5 px-2.5 text-xs max-md:pointer-coarse:h-10"
                   onClick={onTogglePaused}
                 >
                   <Icon name={paused ? "Play" : "Pause"} className="size-3.5" />
@@ -171,45 +206,19 @@ export function MonitorInfoBar({
               <TooltipContent>{paused ? t("monitor.resume") : t("monitor.pause")}</TooltipContent>
             </Tooltip>
 
-            <div
-              className="inline-flex h-8 items-center rounded-md border border-border-seam bg-muted/40 p-0.5"
-              role="group"
-              aria-label={t("monitor.displayAll")}
-            >
-              <button
-                type="button"
-                aria-pressed={displayMode === "default"}
-                onClick={() => onDisplayModeChange("default")}
-                className={cn(
-                  "inline-flex h-full cursor-pointer items-center rounded-sm px-2 text-xs font-medium whitespace-nowrap transition-colors",
-                  displayMode === "default"
-                    ? "bg-background text-foreground shadow-xs"
-                    : "text-muted-foreground hover:text-foreground",
-                )}
-              >
-                {t("monitor.displayAll")}
-              </button>
-              <button
-                type="button"
-                aria-pressed={displayMode === "tabs"}
-                onClick={() => onDisplayModeChange("tabs")}
-                className={cn(
-                  "inline-flex h-full cursor-pointer items-center rounded-sm px-2 text-xs font-medium whitespace-nowrap transition-colors",
-                  displayMode === "tabs"
-                    ? "bg-background text-foreground shadow-xs"
-                    : "text-muted-foreground hover:text-foreground",
-                )}
-              >
-                {t("monitor.displayTabs")}
-              </button>
-            </div>
+            <SegmentedControl
+              value={displayMode}
+              options={displayOptions}
+              onChange={onDisplayModeChange}
+              ariaLabel={t("monitor.displayMode")}
+            />
 
             <Tooltip>
               <TooltipTrigger asChild>
                 <Button
                   variant="outline"
                   size="icon"
-                  className="hidden size-8 xl:inline-flex"
+                  className="hidden size-8 @min-[860px]:inline-flex"
                   aria-label={t("monitor.toggleLayout")}
                   aria-pressed={grid}
                   onClick={() => onGridChange(!grid)}
@@ -225,7 +234,7 @@ export function MonitorInfoBar({
                 <Button
                   variant="outline"
                   size="icon"
-                  className="size-8"
+                  className="size-8 max-md:pointer-coarse:size-10"
                   aria-label={t("monitor.refreshProfile")}
                   disabled={!online || refreshing}
                   onClick={onRefreshProfile}
@@ -245,7 +254,7 @@ export function MonitorInfoBar({
                   variant="outline"
                   size="sm"
                   className={cn(
-                    "h-8 gap-1.5 px-2.5 text-xs",
+                    "h-8 gap-1.5 px-2.5 text-xs max-md:pointer-coarse:h-10",
                     copied && "border-success text-success-foreground",
                   )}
                   onClick={onCopySummary}
@@ -258,28 +267,62 @@ export function MonitorInfoBar({
               </TooltipTrigger>
               <TooltipContent>{t("monitor.copyInfo")}</TooltipContent>
             </Tooltip>
+
+            <DropdownMenu>
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <DropdownMenuTrigger asChild>
+                    <Button
+                      variant="outline"
+                      size="icon"
+                      className="size-8 max-md:pointer-coarse:size-10"
+                      aria-label={t("monitor.quickOpen")}
+                    >
+                      <Icon name="ExternalLink" className="size-3.5" />
+                    </Button>
+                  </DropdownMenuTrigger>
+                </TooltipTrigger>
+                <TooltipContent>{t("monitor.quickOpen")}</TooltipContent>
+              </Tooltip>
+              <DropdownMenuContent align="end">
+                <DropdownMenuItem asChild>
+                  <Link to={`/terminal?device=${encodedId}`}>
+                    <Icon name="Terminal" />
+                    {t("index.navTerminal")}
+                  </Link>
+                </DropdownMenuItem>
+                <DropdownMenuItem asChild>
+                  <Link to={`/remote-desktop?device=${encodedId}`}>
+                    <Icon name="Monitor" />
+                    {t("index.navDesktop")}
+                  </Link>
+                </DropdownMenuItem>
+                <DropdownMenuItem asChild>
+                  <Link to={`/files?device=${encodedId}`}>
+                    <Icon name="Folder" />
+                    {t("index.navFiles")}
+                  </Link>
+                </DropdownMenuItem>
+                <DropdownMenuItem asChild>
+                  <Link to={`/agent?device=${encodedId}`}>
+                    <Icon name="Bot" />
+                    {t("index.agent")}
+                  </Link>
+                </DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1.5 border-t border-border-seam/70 pt-2.5 text-xs text-muted-foreground">
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 border-t border-border-seam/70 pt-2.5 text-xs text-muted-foreground">
           <span className="inline-flex items-center gap-1.5 font-medium whitespace-nowrap text-foreground">
-            <span className="relative flex size-2.5">
-              {online && !paused && (
-                <span className="absolute inline-flex size-full animate-ping rounded-full bg-success opacity-60 motion-reduce:animate-none" />
-              )}
-              <span
-                className={cn(
-                  "relative inline-flex size-2.5 rounded-full",
-                  online ? "bg-success" : "bg-destructive",
-                )}
-              />
-            </span>
-            {online ? t("common.online") : t("common.offline")}
+            <StatusDot online={online} tone={dotTone} />
+            {statusLabel}
           </span>
 
           {specs.map((spec) => {
             const inner = (
-              <span className="inline-flex max-w-64 items-center gap-1.5 truncate">
+              <span className="inline-flex max-w-full items-center gap-1.5 truncate sm:max-w-64">
                 {spec.isOs ? (
                   <OsIcon os={profile?.os || os} className="size-3.5 shrink-0" />
                 ) : (
@@ -288,22 +331,19 @@ export function MonitorInfoBar({
                 <span className="truncate">{spec.value}</span>
               </span>
             );
-            return (
-              <Fragment key={spec.key}>
-                <Separator orientation="vertical" className="h-3.5" />
-                {spec.tooltip ? (
-                  <Tooltip>
-                    <TooltipTrigger asChild>
-                      <span tabIndex={0} className="inline-flex cursor-default hover:text-foreground">
-                        {inner}
-                      </span>
-                    </TooltipTrigger>
-                    <TooltipContent>{spec.tooltip}</TooltipContent>
-                  </Tooltip>
-                ) : (
-                  inner
-                )}
-              </Fragment>
+            return spec.tooltip ? (
+              <Tooltip key={spec.key}>
+                <TooltipTrigger asChild>
+                  <span tabIndex={0} className="inline-flex max-w-full cursor-default hover:text-foreground">
+                    {inner}
+                  </span>
+                </TooltipTrigger>
+                <TooltipContent>{spec.tooltip}</TooltipContent>
+              </Tooltip>
+            ) : (
+              <span key={spec.key} className="inline-flex max-w-full">
+                {inner}
+              </span>
             );
           })}
         </div>
