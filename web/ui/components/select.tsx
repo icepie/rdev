@@ -2,6 +2,7 @@ import * as React from "react";
 import * as SelectPrimitive from "@radix-ui/react-select";
 
 import { cn } from "../lib/utils";
+import { useI18n } from "../lib/i18n";
 import { usePortalScopeProps } from "../lib/portal-scope";
 import { CONTROL_HOVER_TRANSITION } from "./motion.js";
 import { Icon } from "./icon.js";
@@ -55,8 +56,8 @@ function useCompactSelectList(): CompactSelectContextValue | null {
   return inList ? compact : null;
 }
 
-function readTriggerLabel(trigger: HTMLButtonElement | null): string {
-  if (trigger === null) return "Options";
+function readTriggerLabel(trigger: HTMLButtonElement | null, fallback: string): string {
+  if (trigger === null) return fallback;
   const ariaLabel = trigger.getAttribute("aria-label")?.trim();
   if (ariaLabel) return ariaLabel;
   const labelledBy = (trigger.getAttribute("aria-labelledby") ?? "")
@@ -69,7 +70,7 @@ function readTriggerLabel(trigger: HTMLButtonElement | null): string {
     .map((label) => label.textContent?.trim())
     .filter(Boolean)
     .join(" ");
-  return labels || "Options";
+  return labels || fallback;
 }
 
 function Select({
@@ -82,6 +83,8 @@ function Select({
   children,
   ...props
 }: React.ComponentProps<typeof SelectPrimitive.Root>) {
+  const { t } = useI18n();
+  const fallbackLabel = t("common.options");
   const overlay = useResponsiveRoot(
     controlledOpen,
     controlledOnOpenChange,
@@ -120,9 +123,10 @@ function Select({
         onOpenChange(false);
       },
       listboxId,
-      label: readTriggerLabel(trigger),
+      label: readTriggerLabel(trigger, fallbackLabel),
     };
   }, [
+    fallbackLabel,
     handleValueChange,
     isCompactViewport,
     listboxId,

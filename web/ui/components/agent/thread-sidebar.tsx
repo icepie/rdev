@@ -454,7 +454,7 @@ export function ThreadSidebar({
               {t("agent.rename")}
             </DropdownMenuItem>
             <DropdownMenuItem
-              className="text-destructive-text focus:text-destructive-text"
+              variant="destructive"
               onSelect={() => onDeleteThread({ id: th.id, device: th.device, title: th.title || th.id, running: th.running })}
             >
               <Icon name="Trash2" className="size-4 shrink-0" />
@@ -556,6 +556,7 @@ export function ThreadSidebar({
   return (
     <>
       <aside
+        aria-label={t("agent.threads")}
         inert={!open}
         style={{ "--sidebar-w": `${width}px` } as CSSProperties}
         className={cn(
@@ -746,7 +747,7 @@ export function ThreadSidebar({
                       <DropdownMenuTrigger asChild>
                         <button
                           type="button"
-                          aria-label={t("agent.threadActions")}
+                          aria-label={t("agent.deviceActions")}
                           className="inline-flex h-7 w-7 pointer-coarse:h-10 pointer-coarse:w-10 shrink-0 cursor-pointer items-center justify-center rounded-md text-subtle-foreground opacity-0 transition-opacity group-hover/devhead:opacity-100 group-focus-within/devhead:opacity-100 pointer-coarse:opacity-100 focus-visible:outline focus-visible:outline-ring hover:bg-state-hover hover:text-muted-foreground data-[state=open]:bg-state-active data-[state=open]:opacity-100"
                         >
                           <Icon name="MoreHorizontal" className="size-4" />

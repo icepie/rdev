@@ -192,7 +192,8 @@ export function BatchPage() {
   const [devices, setDevices] = useState<BatchDevice[]>([]);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState("");
-  const [busy, setBusy] = useState(false);
+  const [busyOp, setBusyOp] = useState<"exec" | "upload" | null>(null);
+  const busy = busyOp !== null;
   const busyRef = useRef(false);
   const devicesRef = useRef<BatchDevice[]>([]);
   devicesRef.current = devices;
@@ -205,6 +206,7 @@ export function BatchPage() {
 
   const [file, setFile] = useState<File | null>(null);
   const [destPath, setDestPath] = useState("");
+  const lastAutoDestRef = useRef("");
   const [dragOver, setDragOver] = useState(false);
   const [uploadResults, setUploadResults] = useState<UploadResult[]>([]);
 
@@ -353,7 +355,7 @@ export function BatchPage() {
     const command = cmd.trim();
     if (!command || selected.size === 0 || busyRef.current) return;
     busyRef.current = true;
-    setBusy(true);
+    setBusyOp("exec");
     const deviceList = [...selected];
     setExecErrors([]);
     setExecResults(
@@ -393,12 +395,17 @@ export function BatchPage() {
         return;
       }
       // Text frame = JSON control
-      const msg = JSON.parse(evt.data as string) as {
+      let msg: {
         op?: string;
         deviceId?: string;
         code?: number;
         message?: string;
       };
+      try {
+        msg = JSON.parse(evt.data as string);
+      } catch {
+        return;
+      }
       if (msg.deviceId && msg.op === "exec_exit") {
         const code = msg.code ?? -1;
         setExecResults((prev) => {
@@ -454,7 +461,7 @@ export function BatchPage() {
     ws.onclose = () => {
       sockets.current.delete(ws);
       busyRef.current = false;
-      setBusy(false);
+      setBusyOp(null);
       setExecResults((prev) => prev.map((r) => r.status === "running"
         ? { ...r, status: "fail", label: tRef.current("common.failed") }
         : r));
@@ -465,7 +472,9 @@ export function BatchPage() {
 
   const handleFile = (f: File) => {
     setFile(f);
-    setDestPath((prev) => prev || "/tmp/" + f.name);
+    const nextAuto = "/tmp/" + f.name;
+    setDestPath((prev) => (!prev || prev === lastAutoDestRef.current ? nextAuto : prev));
+    lastAutoDestRef.current = nextAuto;
   };
 
   const runBatchUpload = () => {
@@ -473,7 +482,7 @@ export function BatchPage() {
     const dest = destPath.trim();
     if (!dest) return;
     busyRef.current = true;
-    setBusy(true);
+    setBusyOp("upload");
     const deviceList = [...selected];
     setUploadResults(
       deviceList.map((id) => ({
@@ -522,12 +531,17 @@ export function BatchPage() {
         }
         return;
       }
-      const msg = JSON.parse(evt.data as string) as {
+      let msg: {
         op?: string;
         deviceId?: string;
         success?: boolean;
         message?: string;
       };
+      try {
+        msg = JSON.parse(evt.data as string);
+      } catch {
+        return;
+      }
       if (msg.deviceId && msg.op === "upload_result") {
         setUploadResults((prev) => {
           const next = prev.map((r): UploadResult =>
@@ -575,7 +589,7 @@ export function BatchPage() {
       uploadAcks.current.get(uploadId)?.();
       uploadAcks.current.delete(uploadId);
       busyRef.current = false;
-      setBusy(false);
+      setBusyOp(null);
       setUploadResults((prev) => prev.map((r) => r.status === "running"
         ? { ...r, status: "fail", label: tRef.current("common.failed") }
         : r));
@@ -588,18 +602,18 @@ export function BatchPage() {
     <div className="h-full overflow-y-auto">
       <div className="page-content">
         <header className="flex items-center gap-2">
+          <button
+            type="button"
+            aria-label={t("nav.label")}
+            onClick={() => openMobileNav()}
+            className={cn(
+              COARSE_POINTER_HEADER_ICON_BUTTON_CLASS,
+              "flex shrink-0 cursor-pointer items-center justify-center text-muted-foreground transition-colors hover:bg-state-hover hover:text-foreground md:hidden",
+            )}
+          >
+            <Icon name="PanelLeft" className="size-5" />
+          </button>
           <h1 className="page-title">
-            <button
-              type="button"
-              aria-label={t("nav.label")}
-              onClick={() => openMobileNav()}
-              className={cn(
-                COARSE_POINTER_HEADER_ICON_BUTTON_CLASS,
-                "flex shrink-0 cursor-pointer items-center justify-center text-muted-foreground transition-colors hover:bg-state-hover hover:text-foreground md:hidden",
-              )}
-            >
-              <Icon name="PanelLeft" className="size-5" />
-            </button>
             <span>{t("nav.batch")}</span>
           </h1>
         </header>
@@ -627,9 +641,11 @@ export function BatchPage() {
           <CardContent className="p-4 pt-2">
             {loadError && <div role="alert" className="mb-2 break-words text-sm text-destructive-text">{t("common.error")}: {loadError}</div>}
             {devices.length === 0 ? (
-              <div role="status" className="text-sm text-muted-foreground">
-                {loading ? t("common.loading") : !loadError && t("common.noDevices")}
-              </div>
+              !loadError && (
+                <div role="status" className="text-sm text-muted-foreground">
+                  {loading ? t("common.loading") : t("common.noDevices")}
+                </div>
+              )
             ) : (
               <div className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,220px),1fr))] gap-1.5">
                 {devices.map((d) => {
@@ -648,7 +664,7 @@ export function BatchPage() {
                         type="checkbox"
                         checked={sel}
                         onChange={() => toggleDevice(d.id)}
-                        className="accent-primary"
+                        className="accent-primary focus-visible:outline-none"
                       />
                       <span className="size-1.5 shrink-0 rounded-full bg-success shadow-[0_0_5px_var(--success)]" />
                       <span className="flex min-w-0 items-center gap-1.5">
@@ -699,7 +715,7 @@ export function BatchPage() {
                     className="flex-1 font-mono"
                   />
                   <Button onClick={runBatchExec} disabled={!hasSelection || !cmd.trim() || busy}>
-                    {busy && <Icon name="Spinner" className="animate-spin motion-reduce:animate-none" />}
+                    {busyOp === "exec" && <Icon name="Spinner" className="animate-spin motion-reduce:animate-none" />}
                     {t("batch.run")}
                   </Button>
                 </div>
@@ -763,6 +779,7 @@ export function BatchPage() {
                   onChange={(e) => {
                     const f = e.target.files?.[0];
                     if (f) handleFile(f);
+                    e.target.value = "";
                   }}
                 />
                 <div className="flex flex-col items-stretch gap-2 sm:flex-row sm:items-center">
@@ -783,7 +800,7 @@ export function BatchPage() {
                     onClick={runBatchUpload}
                     disabled={!hasSelection || !file || !destPath.trim() || busy}
                   >
-                    {busy && <Icon name="Spinner" className="animate-spin motion-reduce:animate-none" />}
+                    {busyOp === "upload" && <Icon name="Spinner" className="animate-spin motion-reduce:animate-none" />}
                     {t("batch.distribute")}
                   </Button>
                 </div>
@@ -803,7 +820,7 @@ export function BatchPage() {
       </div>
 
       {/* Device password prompt */}
-      <AlertDialog open={!!pwPrompt}>
+      <AlertDialog open={!!pwPrompt} onOpenChange={(open) => { if (!open) settlePw(null); }}>
         <AlertDialogContent>
           <AlertDialogHeader>
             <AlertDialogTitle>{t("common.password")}</AlertDialogTitle>
@@ -815,6 +832,7 @@ export function BatchPage() {
           <form
             onSubmit={(e) => {
               e.preventDefault();
+              if (!devicePasswordInputsHidden && !pwValue) return;
               settlePw(pwValue);
             }}
           >
@@ -822,7 +840,7 @@ export function BatchPage() {
               type="password"
               aria-label={t("common.password")}
               autoFocus
-              autoComplete="off"
+              autoComplete="current-password"
               value={pwValue}
               onChange={(e) => setPwValue(e.target.value)}
             />}
@@ -830,7 +848,7 @@ export function BatchPage() {
               <AlertDialogCancel type="button" onClick={() => settlePw(null)}>
                 {t("common.cancel")}
               </AlertDialogCancel>
-              <AlertDialogAction type="submit">
+              <AlertDialogAction type="submit" disabled={!devicePasswordInputsHidden && !pwValue}>
                 {t("common.ok")}
               </AlertDialogAction>
             </AlertDialogFooter>
@@ -839,7 +857,7 @@ export function BatchPage() {
       </AlertDialog>
 
       {/* Generic alert */}
-      <AlertDialog open={!!alertBox}>
+      <AlertDialog open={!!alertBox} onOpenChange={(open) => { if (!open) settleAlert(); }}>
         <AlertDialogContent>
           <AlertDialogHeader>
             <AlertDialogTitle>{alertBox?.title}</AlertDialogTitle>

@@ -10,7 +10,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "../tooltip";
 import type { Translator } from "./types";
 
 const ACTION_BUTTON_CLASS =
-  "inline-flex size-5 cursor-pointer items-center justify-center text-muted-foreground hover:text-foreground disabled:pointer-events-none disabled:opacity-40";
+  "inline-flex size-5 max-md:pointer-coarse:size-9 cursor-pointer items-center justify-center rounded-sm text-muted-foreground hover:text-foreground disabled:pointer-events-none disabled:opacity-40";
 
 /* Shared message actions keep durable links separate from the ephemeral row key. */
 export function MessageActionBar({
@@ -40,11 +40,11 @@ export function MessageActionBar({
   t: Translator;
 }) {
   return (
-    /* 20px slot: the bar appears on hover without shifting the layout. */
-    <div className="relative h-5 w-full">
+    /* 20px slot (36px on touch): the bar appears on hover without shifting the layout. */
+    <div className="relative h-5 w-full max-md:pointer-coarse:h-9">
       <div
         className={cn(
-          "absolute top-0 flex max-w-full items-center gap-2 overflow-hidden opacity-0 transition-opacity group-hover/message:opacity-100 group-focus-within/message:opacity-100 has-[[data-state=open]]:opacity-100",
+          "absolute top-0 flex max-w-full items-center gap-2 overflow-hidden opacity-0 transition-opacity group-hover/message:opacity-100 group-focus-within/message:opacity-100 has-[[data-state=open]]:opacity-100 pointer-coarse:opacity-100",
           align === "start" ? "left-0 -ml-1" : "right-[13px]",
         )}
       >

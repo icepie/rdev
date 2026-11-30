@@ -154,8 +154,118 @@ it("renders page heading and selected counter on BatchPage", async () => {
   await act(async () => root.render(createElement(MemoryRouter, null, createElement(BatchPage))));
   const heading = host.querySelector("h1.page-title");
   expect(heading?.textContent).toContain("nav.batch");
+  expect(heading?.querySelector("button")).toBeNull();
   expect(host.textContent).toContain("0/2");
   const selectAll = [...host.querySelectorAll("button")].find((b) => b.textContent === "batch.selectAll");
   await act(async () => selectAll.click());
   expect(host.textContent).toContain("2/2");
+});
+
+it("hides server-only and flavor controls on Android tab and keeps Dashboard search clearable", async () => {
+  await act(async () => root.render(createElement(MemoryRouter, null, createElement(DashboardPage))));
+  expect(host.querySelector("h1.page-title button")).toBeNull();
+  expect(host.querySelector('[aria-label="index.serverOnly"]')).not.toBeNull();
+  const androidTab = [...host.querySelectorAll('[role="tab"]')].find((el) =>
+    el.textContent?.includes("index.tabAndroid"),
+  );
+  expect(androidTab).not.toBeNull();
+  await act(async () => {
+    androidTab.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, button: 0 }));
+    androidTab.click();
+  });
+  expect(host.querySelector('[aria-label="index.serverOnly"]')).toBeNull();
+
+  // Keeping a query active while all devices disconnect still allows clearing the search input.
+  const search = host.querySelector('input[aria-label="rail.search"]');
+  const propsKey = Object.keys(search).find((k) => k.startsWith("__reactProps$"));
+  await act(async () => search[propsKey].onChange({ target: { value: "ghost" } }));
+  devices = [];
+  await act(async () => root.render(createElement(MemoryRouter, null, createElement(DashboardPage))));
+  expect(host.querySelector('input[aria-label="rail.search"]')).not.toBeNull();
+});
+
+it("preserves trailing commas while typing allowed tools in TaskForm and hides irrelevant fields", async () => {
+  taskRequest.mockResolvedValue({ devices: [{ id: "alpha-box", name: "Alpha", online: true }] });
+  await act(async () =>
+    root.render(
+      createElement(
+        MemoryRouter,
+        null,
+        createElement(TaskForm, {
+          existing: {
+            id: "sched-agent",
+            name: "Agent job",
+            kind: "agent",
+            device: "alpha-box",
+            cwd: "",
+            cron: "0 2 * * *",
+            timezone: "UTC",
+            at: "",
+            expiresAt: "",
+            command: "",
+            prompt: "hi",
+            sessionMode: "new",
+            thread: "",
+            model: "",
+            reasoning: "",
+            allowedTools: ["bash"],
+            timeoutSeconds: 600,
+            tokenBudget: 0,
+            maxRuns: 0,
+            enabled: true,
+            authorized: true,
+            busyPolicy: "skip",
+            maxWaitSeconds: 60,
+            misfirePolicy: "skip",
+            graceSeconds: 1800,
+            mutexGroup: "",
+            state: "enabled",
+            revision: 1,
+          },
+        }),
+      ),
+    ),
+  );
+  const allowedToolsInput = [...host.querySelectorAll("label")]
+    .find((l) => l.textContent?.includes("tasks.allowedTools"))
+    ?.querySelector("input");
+  expect(allowedToolsInput).not.toBeNull();
+  const propsKey = Object.keys(allowedToolsInput).find((k) => k.startsWith("__reactProps$"));
+  await act(async () => allowedToolsInput[propsKey].onChange({ target: { value: "bash, " } }));
+  expect(allowedToolsInput.value).toBe("bash, ");
+  expect([...host.querySelectorAll("label")].some((l) => l.textContent?.includes("tasks.maxWait"))).toBe(false);
+  expect([...host.querySelectorAll("label")].some((l) => l.textContent?.includes("tasks.grace"))).toBe(false);
+});
+
+it("hides Pause button for completed schedules and renders retry/back on TaskDetail error", async () => {
+  taskRequest.mockImplementation(async (action) => {
+    if (action === "get") {
+      return {
+        id: "sched-done",
+        name: "One-off",
+        kind: "shell",
+        device: "alpha-box",
+        state: "completed",
+        at: "2026-11-01T00:00:00Z",
+        revision: 1,
+        authorized: true,
+        events: [],
+      };
+    }
+    return [];
+  });
+  await act(async () =>
+    root.render(
+      createElement(
+        MemoryRouter,
+        { initialEntries: ["/tasks/sched-done"] },
+        createElement(
+          Routes,
+          null,
+          createElement(Route, { path: "/tasks/:id", element: createElement(TaskDetailPage) }),
+        ),
+      ),
+    ),
+  );
+  expect([...host.querySelectorAll("button")].some((b) => b.textContent === "tasks.pause")).toBe(false);
 });

@@ -58,8 +58,9 @@ it("keeps option identity separate from labels and focuses Other only after sele
     const submit = [...host.querySelectorAll("button")].find(button => button.textContent === "agent.askSubmit");
     expect(host.querySelector("textarea")).toBeNull();
     await act(async () => options[1].click());
-    expect(options[0].getAttribute("aria-pressed")).toBe("false");
-    expect(options[1].getAttribute("aria-pressed")).toBe("true");
+    expect(options[0].getAttribute("role")).toBe("radio");
+    expect(options[0].getAttribute("aria-checked")).toBe("false");
+    expect(options[1].getAttribute("aria-checked")).toBe("true");
     expect(host.querySelector("textarea")).toBeNull();
     await act(async () => submit.click());
     expect(onAnswer).toHaveBeenCalledExactlyOnceWith("question", "__other__");
@@ -69,10 +70,10 @@ it("keeps option identity separate from labels and focuses Other only after sele
     expect(submit.disabled).toBe(true);
     for (const flags of [{ ctrlKey: true }, { metaKey: true }, { altKey: true }, { keyCode: 229 }]) {
       await act(async () => options[2].dispatchEvent(new KeyboardEvent("keydown", { key: "1", bubbles: true, ...flags })));
-      expect(options[2].getAttribute("aria-pressed")).toBe("true");
+      expect(options[2].getAttribute("aria-checked")).toBe("true");
     }
     await act(async () => options[2].dispatchEvent(new KeyboardEvent("keydown", { key: "1", bubbles: true })));
-    expect(options[0].getAttribute("aria-pressed")).toBe("true");
+    expect(options[0].getAttribute("aria-checked")).toBe("true");
     expect(host.querySelector("textarea")).toBeNull();
   } finally {
     await act(async () => root.unmount());

@@ -114,8 +114,8 @@ export function TasksPage() {
                 <SecondaryPanelContentSkeleton label={t("tasks.loading")} />
               ) : shown.length === 0 ? (
                 <div className="flex flex-col items-center gap-2 p-8 text-center text-muted-foreground">
-                  <Icon name="TimeSchedule" className="size-8 opacity-30" />
-                  <p className="text-sm">{t("tasks.empty")}</p>
+                  <Icon name={filter.trim() ? "Search" : "TimeSchedule"} className="size-8 opacity-30" />
+                  <p className="text-sm">{filter.trim() ? t("tasks.noMatches") : t("tasks.empty")}</p>
                 </div>
               ) : (
                 <div className="divide-y divide-border">
@@ -148,7 +148,7 @@ export function TasksPage() {
                             {schedule.name || schedule.id}
                           </Link>
                           <p className="text-xs text-muted-foreground">
-                            {schedule.kind} · {schedule.device || "—"} ·{" "}
+                            {schedule.kind === "shell" ? t("tasks.shell") : t("tasks.agent")} · {schedule.device || "—"} ·{" "}
                             <span className="font-mono">
                               {schedule.cron || schedule.at || "—"}
                             </span>
@@ -201,8 +201,8 @@ export function TasksPage() {
                 <SecondaryPanelContentSkeleton label={t("tasks.loading")} />
               ) : filteredRuns.length === 0 ? (
                 <div className="flex flex-col items-center gap-2 p-8 text-center text-muted-foreground">
-                  <Icon name="Inbox" className="size-8 opacity-30" />
-                  <p className="text-sm">{t("tasks.emptyRuns")}</p>
+                  <Icon name={filter.trim() ? "Search" : "Inbox"} className="size-8 opacity-30" />
+                  <p className="text-sm">{filter.trim() ? t("tasks.noMatches") : t("tasks.emptyRuns")}</p>
                 </div>
               ) : (
                 <div className="divide-y divide-border">
@@ -286,9 +286,18 @@ export function TaskDetailPage() {
     return (
       <Shell>
         {error ? (
-          <p role="alert" className="text-sm text-destructive-text">
-            {error}
-          </p>
+          <div className="flex flex-col items-start gap-3">
+            <Link to="/tasks" className="text-sm text-muted-foreground hover:underline">
+              ← {t("tasks.back")}
+            </Link>
+            <p role="alert" className="text-sm text-destructive-text">
+              {error}
+            </p>
+            <Button variant="outline" size="sm" onClick={() => void load()}>
+              <Icon name="Refresh" />
+              {t("common.retry")}
+            </Button>
+          </div>
         ) : (
           <Card>
             <CardContent className="p-0">
@@ -316,7 +325,7 @@ export function TaskDetailPage() {
           <div className="mt-1 flex flex-wrap items-center gap-2">
             <Status state={schedule.state} />
             <span className="text-xs text-muted-foreground">
-              {schedule.kind} · {schedule.device}
+              {schedule.kind === "shell" ? t("tasks.shell") : t("tasks.agent")} · {schedule.device}
             </span>
           </div>
         </div>
@@ -337,15 +346,17 @@ export function TaskDetailPage() {
           >
             {t("tasks.duplicate")}
           </Button>
-          <Button
-            variant="outline"
-            disabled={actionBusy}
-            onClick={() =>
-              void action(schedule.state === "paused" ? "enable" : "pause")
-            }
-          >
-            {schedule.state === "paused" ? t("tasks.enable") : t("tasks.pause")}
-          </Button>
+          {schedule.state !== "completed" && (
+            <Button
+              variant="outline"
+              disabled={actionBusy}
+              onClick={() =>
+                void action(schedule.state === "paused" ? "enable" : "pause")
+              }
+            >
+              {schedule.state === "paused" ? t("tasks.enable") : t("tasks.pause")}
+            </Button>
+          )}
           <Button
             variant="outline"
             disabled={actionBusy}
@@ -464,7 +475,7 @@ export function TaskDetailPage() {
                         </span>
                       </div>
                       <p className="text-xs text-muted-foreground">
-                        {e.source} · rev {e.revision}
+                        {e.source} · {t("tasks.revision")} {e.revision}
                         {e.detail ? ` · ${e.detail}` : ""}
                       </p>
                     </div>
@@ -550,6 +561,7 @@ export function TaskRunPage() {
   const { id = "" } = useParams();
   const [search, setSearch] = useState("");
   const [follow, setFollow] = useState(true);
+  const [runActive, setRunActive] = useState(true);
   const [canceling, setCanceling] = useState(false);
   const [copiedId, copy] = useCopy();
   const { data, error, setError, refresh: load } = useTaskResource(
@@ -559,9 +571,11 @@ export function TaskRunPage() {
         request<Run>("run", { id }, signal),
         loadLogTail(id, signal),
       ]);
+      const active = ["pending", "dispatching", "running"].includes(run.state);
+      setRunActive(active);
       return { run, ...logs };
     },
-    follow,
+    follow && runActive,
   );
   const run = data?.run;
   const output = data?.output ?? "";
@@ -591,9 +605,18 @@ export function TaskRunPage() {
     return (
       <Shell>
         {error ? (
-          <p role="alert" className="text-sm text-destructive-text">
-            {error}
-          </p>
+          <div className="flex flex-col items-start gap-3">
+            <Link to="/tasks" className="text-sm text-muted-foreground hover:underline">
+              ← {t("tasks.back")}
+            </Link>
+            <p role="alert" className="text-sm text-destructive-text">
+              {error}
+            </p>
+            <Button variant="outline" size="sm" onClick={() => void load()}>
+              <Icon name="Refresh" />
+              {t("common.retry")}
+            </Button>
+          </div>
         ) : (
           <Card>
             <CardContent className="p-0">
@@ -624,7 +647,7 @@ export function TaskRunPage() {
           </div>
         </div>
         <div className="flex flex-wrap items-center gap-3">
-          <label className="inline-flex cursor-pointer items-center gap-2 text-sm">
+          <label className="inline-flex cursor-pointer items-center gap-2 text-sm max-md:pointer-coarse:min-h-10">
             <Switch
               size="default"
               checked={follow}
@@ -698,10 +721,11 @@ export function TaskRunPage() {
         />
         <Button
           variant="outline"
+          disabled={!shown}
           className={cn(
             copiedId === "run-log" && "border-success text-success-foreground",
           )}
-          onClick={() => copy("run-log", output)}
+          onClick={() => copy("run-log", shown)}
         >
           {copiedId === "run-log" ? (
             <>
@@ -717,6 +741,7 @@ export function TaskRunPage() {
         </Button>
         <Button
           variant="outline"
+          disabled={!output}
           onClick={() => {
             const blob = new Blob([output], { type: "text/plain" });
             const url = URL.createObjectURL(blob);
@@ -732,7 +757,7 @@ export function TaskRunPage() {
         </Button>
       </div>
       <pre className="max-h-[60vh] min-h-48 overflow-auto rounded-lg border border-border bg-surface-recessed-solid p-4 font-mono text-xs leading-relaxed whitespace-pre-wrap break-words">
-        {shown || t("tasks.noLogs")}
+        {shown || (search.trim() && output ? t("tasks.noMatches") : t("tasks.noLogs"))}
       </pre>
       <p className="text-xs tabular-nums text-muted-foreground">
         {t("tasks.logOffset")} {offset}
@@ -751,7 +776,7 @@ export function NewTaskPage() {
 export function EditTaskPage() {
   const { id = "" } = useParams();
   const { t } = useI18n();
-  const { data: schedule, error } = useTaskResource(
+  const { data: schedule, error, refresh: load } = useTaskResource(
     `edit:${id}`,
     (signal) => request<Schedule>("get", { id }, signal),
     false,
@@ -761,9 +786,18 @@ export function EditTaskPage() {
   ) : (
     <Shell>
       {error ? (
-        <p role="alert" className="text-sm text-destructive-text">
-          {error}
-        </p>
+        <div className="flex flex-col items-start gap-3">
+          <Link to="/tasks" className="text-sm text-muted-foreground hover:underline">
+            ← {t("tasks.back")}
+          </Link>
+          <p role="alert" className="text-sm text-destructive-text">
+            {error}
+          </p>
+          <Button variant="outline" size="sm" onClick={() => void load()}>
+            <Icon name="Refresh" />
+            {t("common.retry")}
+          </Button>
+        </div>
       ) : (
         <Card>
           <CardContent className="p-0">

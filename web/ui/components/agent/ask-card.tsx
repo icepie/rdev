@@ -29,7 +29,8 @@ function AskOptionRow({
   return (
     <button
       type="button"
-      aria-pressed={checked}
+      role="radio"
+      aria-checked={checked}
       onClick={onSelect}
       className={cn(
         "flex w-full cursor-pointer items-start gap-2.5 rounded-md px-2.5 py-1.5 text-left transition-colors",
@@ -142,7 +143,7 @@ export function AskCard({
       </div>
       {pending ? (
         <div className="mt-2">
-          <div className="space-y-0.5" role="radiogroup">
+          <div className="space-y-0.5" role="radiogroup" aria-label={item.question}>
             {item.options.map((o, i) => (
               <AskOptionRow
                 key={i}
@@ -178,6 +179,7 @@ export function AskCard({
                 }
               }}
               placeholder={t("agent.askPlaceholder")}
+              aria-label={t("agent.askPlaceholder")}
               style={{
                 minHeight: FREE_TEXT_MIN_HEIGHT,
                 maxHeight: FREE_TEXT_MAX_HEIGHT,

@@ -23,17 +23,17 @@ export function FileEditorTabs({ tabs, active, onSelect, onClose, onRefresh, onD
   return <div ref={container} className="flex h-full min-h-0 min-w-0 flex-col bg-background">
     <div role="tablist" aria-label={t("files.openFiles")} className="flex min-h-9 shrink-0 overflow-x-auto border-b border-border-seam bg-sidebar">
       {tabs.map((tab, index) => <div key={tab.key} className={`flex shrink-0 items-center border-r border-border-seam ${tab.key === active ? "bg-background text-foreground" : "text-muted-foreground"}`}>
-        <button id={`${prefix}-tab-${index}`} aria-controls={`${prefix}-panel-${index}`} role="tab" aria-selected={tab.key === active} tabIndex={tab.key === active ? 0 : -1} title={tab.path}
+        <button type="button" id={`${prefix}-tab-${index}`} aria-controls={`${prefix}-panel-${index}`} role="tab" aria-selected={tab.key === active} tabIndex={tab.key === active ? 0 : -1} title={tab.path}
           onClick={() => onSelect(tab.key)} onKeyDown={event => {
             const delta = event.key === "ArrowRight" ? 1 : event.key === "ArrowLeft" ? -1 : 0;
             if (!delta) return;
             event.preventDefault(); const next = (index + delta + tabs.length) % tabs.length;
             onSelect(tabs[next].key);
             const buttons = event.currentTarget.closest('[role="tablist"]')?.querySelectorAll<HTMLElement>('[role="tab"]'); buttons?.[next]?.focus();
-          }} className="flex h-9 max-w-56 items-center gap-2 border-t-2 border-transparent px-3 text-xs aria-selected:border-t-timeline-accent">
+          }} className="flex h-9 max-md:pointer-coarse:h-10 max-w-56 cursor-pointer items-center gap-2 border-t-2 border-transparent px-3 text-xs aria-selected:border-t-timeline-accent">
           <Icon name={resolveFileIconName(tab.path)} className="size-3.5 shrink-0" /><span className="truncate">{tab.path.split(/[\\/]/).pop()}</span>
         </button>
-        <button aria-label={`${t("common.close")} ${tab.path}`} className="mr-1 rounded p-1 hover:bg-state-hover" onClick={() => onClose(tab.key)}><Icon name="X" className="size-3" /></button>
+        <button type="button" aria-label={`${t("common.close")} ${tab.path}`} className="mr-1 cursor-pointer rounded p-1 hover:bg-state-hover max-md:pointer-coarse:flex max-md:pointer-coarse:size-9 max-md:pointer-coarse:items-center max-md:pointer-coarse:justify-center" onClick={() => onClose(tab.key)}><Icon name="X" className="size-3" /></button>
       </div>)}
     </div>
     {!current ? <div className="m-auto p-6 text-center text-sm text-muted-foreground"><Icon name="Files" className="mx-auto mb-3 size-8" />{t("files.selectPreview")}</div> : <>

@@ -918,7 +918,7 @@ export function TerminalPage() {
                             e.stopPropagation();
                             closeTab(m.id);
                           }}
-                          className="cursor-pointer rounded-sm p-1 leading-none text-muted-foreground hover:bg-destructive/10 hover:text-destructive focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring max-md:pointer-coarse:flex max-md:pointer-coarse:size-9 max-md:pointer-coarse:shrink-0 max-md:pointer-coarse:items-center max-md:pointer-coarse:justify-center"
+                          className="cursor-pointer rounded-sm p-1 leading-none text-muted-foreground hover:bg-destructive/10 hover:text-destructive-text focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring max-md:pointer-coarse:flex max-md:pointer-coarse:size-9 max-md:pointer-coarse:shrink-0 max-md:pointer-coarse:items-center max-md:pointer-coarse:justify-center"
                         >
                           <Icon name="X" className="size-3" />
                         </button>

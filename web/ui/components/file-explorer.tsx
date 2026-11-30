@@ -112,7 +112,7 @@ function Branch({
             draggable={!!props.onDragStart}
             onDragStart={(e) => props.onDragStart?.(entry, e)}
             style={{ paddingLeft: 8 + depth * 14 }}
-            className={`flex h-7 w-full items-center gap-1.5 pr-2 text-left text-xs hover:bg-state-hover focus-visible:outline focus-visible:outline-ring max-md:pointer-coarse:h-9 max-md:pointer-coarse:text-sm ${entry.path === props.selected ? "bg-state-active text-foreground" : "text-muted-foreground"}`}
+            className={`flex h-7 w-full items-center gap-1.5 pr-2 text-left text-xs hover:bg-state-hover focus-visible:outline focus-visible:outline-ring max-md:pointer-coarse:h-9 max-md:pointer-coarse:text-sm ${!entry.isDir && props.onDownload ? "pointer-coarse:pr-10" : ""} ${entry.path === props.selected ? "bg-state-active text-foreground" : "text-muted-foreground"}`}
             onClick={() => {
               if (entry.isDir) toggle(!expanded);
               else {
@@ -219,7 +219,7 @@ function Branch({
                 {props.t("files.rename")}
               </ContextMenuItem>
               <ContextMenuItem
-                className="text-destructive-text"
+                variant="destructive"
                 disabled={!props.operations?.includes("delete")}
                 onSelect={() => props.mutate("delete", entry)}
               >
@@ -293,7 +293,8 @@ function Nodes({
       {rows.length > limit && (
         <li role="none">
           <button
-            className="w-full p-2 text-xs text-muted-foreground"
+            type="button"
+            className="w-full cursor-pointer p-2 text-xs text-muted-foreground hover:text-foreground"
             onClick={() => setLimit((n) => n + 200)}
           >
             {props.t("files.loadMore")}

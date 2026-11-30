@@ -122,11 +122,14 @@ export function CreateProjectDialog({
                 </p>
               ) : null}
               {validation ? (
-                <p className="text-sm text-destructive-text">{validation}</p>
+                <p role="alert" className="text-sm text-destructive-text">{validation}</p>
               ) : null}
             </div>
           ) : null}
           <DialogFooter>
+            <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>
+              {t("common.cancel")}
+            </Button>
             <Button type="submit" disabled={disabled || !selectedPath}>
               {t("agent.addProject")}
             </Button>

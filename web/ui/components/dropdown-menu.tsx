@@ -2,6 +2,7 @@ import * as React from "react";
 import * as DropdownMenuPrimitive from "@radix-ui/react-dropdown-menu";
 
 import { cn } from "../lib/utils";
+import { useI18n } from "../lib/i18n";
 import { usePortalScopeProps } from "../lib/portal-scope";
 import { COARSE_POINTER_CHECK_SLOT_CLASS } from "./coarse-pointer-sizing.js";
 import {
@@ -166,6 +167,7 @@ const DropdownMenuContent = React.forwardRef<
     ref,
   ) => {
     const { isCompactViewport, open, onOpenChange } = useResponsiveMenu();
+    const { t } = useI18n();
     const scopeProps = usePortalScopeProps();
 
     if (isCompactViewport) {
@@ -174,7 +176,7 @@ const DropdownMenuContent = React.forwardRef<
         <ResponsiveDrawerShell
           open={open}
           onOpenChange={onOpenChange}
-          srLabel={mobileTitle ?? "Menu"}
+          srLabel={mobileTitle ?? t("common.menu")}
           onEscapeKeyDown={props.onEscapeKeyDown}
           onPointerDownOutside={props.onPointerDownOutside}
           onInteractOutside={props.onInteractOutside}

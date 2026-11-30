@@ -776,10 +776,10 @@ export function SessionsPage() {
   const submitAuth = useCallback(() => {
     const ws = wsRef.current;
     const pw = passwordRef.current;
-    if (!ws || ws.readyState !== WebSocket.OPEN || !pw) return;
+    if (!ws || ws.readyState !== WebSocket.OPEN || (!devicePasswordInputsHidden && !pw)) return;
     setAuthBusy(true);
     ws.send(JSON.stringify({ op: "auth", password: pw }));
-  }, []);
+  }, [devicePasswordInputsHidden]);
 
   /* Auto-submit a remembered password once per auth prompt (vanilla parity). */
   const autoSubmitted = useRef(false);
@@ -831,9 +831,9 @@ export function SessionsPage() {
             <Icon name="PanelLeft" className="size-4" />
           </button>
           <Icon name="ComputerTerminal01" className="size-4 text-muted-foreground" />
-          <h2 className="text-sm font-semibold">{t("sessions.active")}</h2>
-          <span className="rounded-full bg-surface-recessed px-2 py-0.5 text-2xs text-muted-foreground">
-            {sessions.length}
+          <h1 className="text-sm font-semibold">{t("sessions.active")}</h1>
+          <span className="rounded-full bg-surface-recessed px-2 py-0.5 text-2xs tabular-nums text-muted-foreground">
+            {q ? `${filtered.length}/${sessions.length}` : sessions.length}
           </span>
         </div>
         <div className="border-b border-border-seam px-3.5 py-2">
@@ -842,7 +842,7 @@ export function SessionsPage() {
             onChange={(e) => setSearch(e.target.value)}
             placeholder={t("sessions.searchPlaceholder")}
             aria-label={t("sessions.searchPlaceholder")}
-            className="h-8 text-xs"
+            className="h-8 text-xs max-md:pointer-coarse:h-10"
           />
         </div>
         <div className="min-h-0 flex-1 overflow-y-auto">
@@ -852,10 +852,12 @@ export function SessionsPage() {
             </div>
           )}
           {!filtered.length ? (
-            <div role="status" className="px-4 py-12 text-center text-sm text-muted-foreground">
-              <Icon name="Inbox" className="mx-auto mb-3 size-10 opacity-30" />
-              {loading ? t("common.loading") : !loadError && t("sessions.noActive")}
-            </div>
+            !loadError && (
+              <div role="status" className="px-4 py-12 text-center text-sm text-muted-foreground">
+                <Icon name={q ? "Search" : "Inbox"} className="mx-auto mb-3 size-10 opacity-30" />
+                {loading ? t("common.loading") : q ? t("sessions.noMatches") : t("sessions.noActive")}
+              </div>
+            )
           ) : (
             filtered.map((s) => {
               const isActive = s.id === activeId;
@@ -916,8 +918,8 @@ export function SessionsPage() {
       {activeId ? (
         <div className="flex min-h-0 min-w-0 flex-1 flex-col">
           <div className="page-toolbar">
-            <span className="min-w-0 break-words text-xs text-muted-foreground">
-              {attachedInfo && (
+            <span className="min-w-0 max-w-full truncate text-xs text-muted-foreground" title={attachedInfo?.command || undefined}>
+              {attachedInfo ? (
                 <>
                   <b className="font-medium text-foreground">{attachedInfo.clientId}</b>
                   {" · "}
@@ -925,11 +927,15 @@ export function SessionsPage() {
                   {" · "}
                   {attachedInfo.command || t("sessions.shell")}
                 </>
+              ) : (
+                <span className="text-warning-text">{t("sessions.notFound")}</span>
               )}
             </span>
-            <span className="rounded bg-success/15 px-2 py-0.5 text-2xs font-semibold text-success-foreground">
-              {t("sessions.writable")}
-            </span>
+            {attachedInfo && (
+              <span className="rounded bg-success/15 px-2 py-0.5 text-2xs font-semibold text-success-foreground">
+                {t("sessions.writable")}
+              </span>
+            )}
             <div className="flex-1" />
             <Button variant="destructive" size="sm" onClick={detach}>
               <Icon name="X" />

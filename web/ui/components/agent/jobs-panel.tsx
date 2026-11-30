@@ -102,7 +102,7 @@ export function JobsPanel({
       >
         <Icon name="ListTodo" className="size-3.5 shrink-0" />
         <span className="min-w-0 flex-1 truncate">{t("agent.jobs.title")}</span>
-        {running > 0 && <span className="inline-flex h-4 min-w-4 shrink-0 items-center justify-center rounded-full bg-surface-recessed px-1 text-[10px] tabular-nums text-subtle-foreground">{running}</span>}
+        {running > 0 && <span className="inline-flex h-4 min-w-4 shrink-0 items-center justify-center rounded-full bg-surface-recessed px-1 text-2xs tabular-nums text-subtle-foreground">{running}</span>}
         <Icon name="ChevronDown" className={`size-3.5 shrink-0 text-muted-foreground transition-transform motion-reduce:transition-none ${open ? "rotate-180" : ""}`} />
       </button>
       {sink.state.jobsError && (

@@ -166,7 +166,7 @@ export function MobileWorkspaceNavigation({ onClose }: { onClose?: () => void } 
   const navItems = useNavigationItems();
   const { t } = useI18n();
   const railControl = useRailControl();
-  return <nav aria-label={t("nav.label")} className="absolute inset-y-0 left-0 flex w-12 flex-col items-center gap-0.5 overflow-y-auto border-r border-border-seam bg-sidebar py-2 md:hidden">
+  return <nav aria-label={t("nav.label")} className="absolute inset-y-0 left-0 flex w-12 flex-col items-center gap-0.5 overflow-y-auto border-r border-border-seam bg-sidebar pt-[max(0.5rem,env(safe-area-inset-top))] pb-[max(0.5rem,env(safe-area-inset-bottom))] md:hidden">
     <button type="button" aria-label={t("rail.collapse")} onClick={onClose ?? railControl?.toggle}
       className={cn(RAIL_BUTTON_CLASS, "mb-2 shrink-0 cursor-pointer")}>
       <Icon name="PanelLeft" className="size-4.5" />

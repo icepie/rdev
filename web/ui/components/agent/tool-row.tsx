@@ -313,85 +313,102 @@ export function ToolRow({ tool: originalTool, t, dimmed, onOpenFile }: RowProps)
       ? { path: pathArg, open: pathHandler }
       : null;
   const runningTool = !tool.done;
+  const trailing = (
+    <>
+      {device && (
+        <span className="max-w-28 shrink truncate text-xs text-muted-foreground" title={device}>
+          {device}
+        </span>
+      )}
+      {stats && (
+        <span className="shrink-0 tabular-nums">
+          {stats.added > 0 && (
+            <span className="text-diff-added">+{stats.added}</span>
+          )}
+          {stats.added > 0 && stats.removed > 0 && " "}
+          {stats.removed > 0 && (
+            <span className="text-diff-removed">-{stats.removed}</span>
+          )}
+        </span>
+      )}
+      {durationMs !== null && durationMs > 1000 && (
+        <span className="shrink-0 tabular-nums text-muted-foreground">
+          {formatDuration(durationMs)}
+        </span>
+      )}
+      {runningTool ? (
+        <Icon name="Spinner" className="size-3.5 shrink-0 animate-spin motion-reduce:animate-none" />
+      ) : tool.isError ? (
+        <Icon
+          name="CircleX"
+          className="size-3.5 shrink-0 text-destructive-text"
+        />
+      ) : (
+        <Icon name="CircleCheck" className="size-3.5 shrink-0 text-success-foreground" />
+      )}
+      <Icon
+        name="ChevronRight"
+        className={cn(
+          "pointer-events-none size-3 shrink-0 origin-center text-subtle-foreground/60 transition-[opacity,rotate] duration-200 ease-out",
+          open
+            ? "rotate-90"
+            : "opacity-0 group-hover/toggle:opacity-100 group-focus-within/toggle:opacity-100 pointer-coarse:opacity-100",
+        )}
+      />
+    </>
+  );
   return (
     <div className={cn("w-full", dimmed && !open && PAST_ROW_DIM_CLASS)}>
-      <button
-        type="button"
-        onClick={() => setUserOpen(!open)}
-        aria-expanded={open}
-        className="group/toggle flex w-full max-w-full cursor-pointer items-center gap-1 overflow-hidden px-2 py-0 text-left text-sm leading-5 text-muted-foreground transition-colors hover:text-foreground"
-      >
-        <ToolIcon
-          name={tool.name}
-          className="size-3.5 shrink-0 text-muted-foreground"
-        />
-        <span className="shrink-0">{rowVerb(tool, t)}</span>
-        {pathLink ? (
-          <span
-            role="button"
-            tabIndex={0}
+      {pathLink ? (
+        <div className="group/toggle flex w-full max-w-full items-center gap-1 overflow-hidden px-2 py-0 text-left text-sm leading-5 text-muted-foreground transition-colors hover:text-foreground">
+          <button
+            type="button"
+            onClick={() => setUserOpen(!open)}
+            aria-expanded={open}
+            className="inline-flex shrink-0 cursor-pointer items-center gap-1 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring rounded-sm"
+          >
+            <ToolIcon
+              name={tool.name}
+              className="size-3.5 shrink-0 text-muted-foreground"
+            />
+            <span className="shrink-0">{rowVerb(tool, t)}</span>
+          </button>
+          <button
+            type="button"
             title={pathLink.path}
-            onClick={(e) => {
-              e.stopPropagation();
-              pathLink.open(pathLink.path);
-            }}
-            onKeyDown={(e) => {
-              if (e.key === "Enter" || e.key === " ") {
-                e.stopPropagation();
-                e.preventDefault();
-                pathLink.open(pathLink.path);
-              }
-            }}
-            className="min-w-0 flex-1 cursor-pointer truncate font-medium text-foreground underline-offset-2 hover:underline focus-visible:underline"
+            onClick={() => pathLink.open(pathLink.path)}
+            className="min-w-0 flex-1 cursor-pointer truncate text-left font-medium text-foreground underline-offset-2 hover:underline focus-visible:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring rounded-sm"
           >
             {rowTarget(tool)}
-          </span>
-        ) : (
+          </button>
+          <button
+            type="button"
+            onClick={() => setUserOpen(!open)}
+            aria-expanded={open}
+            aria-label={rowVerb(tool, t)}
+            className="inline-flex shrink-0 cursor-pointer items-center gap-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring rounded-sm"
+          >
+            {trailing}
+          </button>
+        </div>
+      ) : (
+        <button
+          type="button"
+          onClick={() => setUserOpen(!open)}
+          aria-expanded={open}
+          className="group/toggle flex w-full max-w-full cursor-pointer items-center gap-1 overflow-hidden px-2 py-0 text-left text-sm leading-5 text-muted-foreground transition-colors hover:text-foreground"
+        >
+          <ToolIcon
+            name={tool.name}
+            className="size-3.5 shrink-0 text-muted-foreground"
+          />
+          <span className="shrink-0">{rowVerb(tool, t)}</span>
           <span className="min-w-0 flex-1 truncate font-medium text-foreground opacity-70">
             {rowTarget(tool)}
           </span>
-        )}
-        {device && (
-          <span className="max-w-28 shrink truncate text-xs text-muted-foreground" title={device}>
-            {device}
-          </span>
-        )}
-        {stats && (
-          <span className="shrink-0 tabular-nums">
-            {stats.added > 0 && (
-              <span className="text-diff-added">+{stats.added}</span>
-            )}
-            {stats.added > 0 && stats.removed > 0 && " "}
-            {stats.removed > 0 && (
-              <span className="text-diff-removed">-{stats.removed}</span>
-            )}
-          </span>
-        )}
-        {durationMs !== null && durationMs > 1000 && (
-          <span className="shrink-0 tabular-nums text-muted-foreground">
-            {formatDuration(durationMs)}
-          </span>
-        )}
-        {runningTool ? (
-          <Icon name="Spinner" className="size-3.5 shrink-0 animate-spin motion-reduce:animate-none" />
-        ) : tool.isError ? (
-          <Icon
-            name="CircleX"
-            className="size-3.5 shrink-0 text-destructive-text"
-          />
-        ) : (
-          <Icon name="CircleCheck" className="size-3.5 shrink-0 text-success" />
-        )}
-        <Icon
-          name="ChevronRight"
-          className={cn(
-            "pointer-events-none size-3 shrink-0 origin-center text-subtle-foreground/60 transition-[opacity,rotate] duration-200 ease-out",
-            open
-              ? "rotate-90"
-              : "opacity-0 group-hover/toggle:opacity-100 group-focus-visible/toggle:opacity-100",
-          )}
-        />
-      </button>
+          {trailing}
+        </button>
+      )}
       <DisclosureBody open={open}>
         <div className="flex flex-col gap-1.5 px-2 pb-1 pt-0.5">
           <ToolRowBody tool={tool} t={t} onOpenFile={onOpenFile} />
@@ -437,7 +454,7 @@ export function ToolBundleRow({
             "pointer-events-none size-3 shrink-0 origin-center text-subtle-foreground/60 transition-[opacity,rotate] duration-200 ease-out",
             open
               ? "rotate-90"
-              : "opacity-0 group-hover/toggle:opacity-100 group-focus-visible/toggle:opacity-100",
+              : "opacity-0 group-hover/toggle:opacity-100 group-focus-visible/toggle:opacity-100 pointer-coarse:opacity-100",
           )}
         />
       </button>

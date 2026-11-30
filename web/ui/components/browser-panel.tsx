@@ -58,7 +58,7 @@ export function BrowserPanel({ device, visible = true, deviceSelection = "inline
           body: JSON.stringify({ lang: lang === "zh" ? "zh" : "en" }),
           signal: controller.signal,
         });
-        if (!response.ok) throw new Error(`Language update failed (${response.status})`);
+        if (!response.ok) throw new Error(t("browser.languageUpdateFailed", { status: response.status }));
         if (!controller.signal.aborted) setLanguageError("");
       } catch (e) {
         if (!controller.signal.aborted) setLanguageError(e instanceof Error ? e.message : String(e));
@@ -182,7 +182,7 @@ export function BrowserPanel({ device, visible = true, deviceSelection = "inline
             {targets.map(target => <SelectItem key={target.id} value={target.id}>{target.title || target.url}</SelectItem>)}
           </SelectContent>
         </Select>
-        <form onSubmit={navigate} className="flex min-w-0 flex-1 items-center gap-1">
+        <form onSubmit={navigate} className="flex min-w-0 flex-1 items-center gap-1 max-sm:order-last max-sm:basis-full">
           <Input ref={addressRef} aria-label={t("browser.address")} placeholder={t("browser.addressPlaceholder")} value={address} onChange={event => setAddress(event.target.value)} disabled={busy || !selected || !!automation} className="h-8 min-w-0 flex-1 text-xs max-md:pointer-coarse:h-10" />
           <Button type="submit" size="sm" disabled={busy || !selected || !!automation}>{t("browser.go")}</Button>
         </form>
@@ -190,10 +190,10 @@ export function BrowserPanel({ device, visible = true, deviceSelection = "inline
         <Button variant="ghost" size="sm" disabled={busy || !!automation} onClick={() => void stop()}>{t("browser.stop")}</Button>
       </>}
     </div>
-    {error && <p role="alert" className="px-3 py-2 text-xs text-destructive-text">{error}</p>}
-    {languageError && <p role="alert" className="px-3 py-2 text-xs text-destructive-text">{languageError}</p>}
-    {targetError && <p role="alert" className="px-3 py-2 text-xs text-destructive-text">{targetError}</p>}
-    {!online && base && <p role="status" className="px-3 py-2 text-xs text-muted-foreground">{t("browser.offline")}</p>}
+    {error && <p role="alert" className="break-words px-3 py-2 text-xs text-destructive-text">{error}</p>}
+    {languageError && <p role="alert" className="break-words px-3 py-2 text-xs text-destructive-text">{languageError}</p>}
+    {targetError && <p role="alert" className="break-words px-3 py-2 text-xs text-destructive-text">{targetError}</p>}
+    {!online && base && <p role="status" className="break-words px-3 py-2 text-xs text-muted-foreground">{t("browser.offline")}</p>}
     <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden">
     <div className="flex min-h-0 flex-1 flex-col">
     {!base ? <form onSubmit={e => { e.preventDefault(); void start(); }} className="m-auto flex min-h-0 min-w-0 w-full max-w-sm flex-col gap-3 overflow-y-auto p-4">
@@ -214,6 +214,7 @@ export function BrowserPanel({ device, visible = true, deviceSelection = "inline
         </Select>
       </label>}
       {exitDevice && <>
+        {!online && <p role="status" className="text-xs text-warning-text">{t("browser.offline")}</p>}
         {!devicePasswordInputsHidden && devices.find(d => d.id === exitDevice)?.hasPassword && <Input disabled={busy} type="password" aria-label={t("browser.password")} placeholder={t("browser.password")} value={password} onChange={e => setPassword(e.target.value)} />}
         <Button type="submit" disabled={!online || busy}>{t(busy ? "common.loading" : "browser.start")}</Button>
       </>}

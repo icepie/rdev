@@ -7,7 +7,7 @@ import type { FilePreviewState } from "./types";
 import { readFilePreviewReply } from "../../lib/file-preview-reply";
 import { createTransferAttempts } from "../../lib/file-transfer-attempts";
 import { createFileTransferController, type FileTransferController } from "../../lib/file-transfer-controller";
-import { BLOB_LIMIT_MESSAGE, type UploadSource } from "../../lib/file-integrity";
+import { type UploadSource } from "../../lib/file-integrity";
 import { createFallbackDownloads } from "../../lib/file-download-fallback";
 import { createFileRTCTransfers } from "../../lib/file-webrtc";
 import { createDiskDownloads } from "../../lib/file-download-disk";
@@ -690,8 +690,9 @@ export function PanelFiles({
           spellCheck={false}
           autoComplete="off"
           value={pathInput}
+          aria-label={t("files.path")}
           placeholder={t("files.path")}
-          className="h-8 min-w-0 flex-1 text-xs"
+          className="h-8 min-w-0 flex-1 text-xs max-md:pointer-coarse:h-10"
           onChange={(e) => setPathInput(e.target.value)}
           onKeyDown={(e) => {
             if (e.key === "Enter" && !isImeComposing(e.nativeEvent)) list(pathInput.trim());
@@ -700,7 +701,7 @@ export function PanelFiles({
         <Button
           variant="outline"
           size="icon"
-          className="size-8 shrink-0"
+          className="size-8 shrink-0 max-md:pointer-coarse:size-9"
           aria-label={t("files.up")}
           onClick={() => list(parentPathRef.current || currentPathRef.current)}
         >
@@ -709,7 +710,7 @@ export function PanelFiles({
         <Button
           variant="outline"
           size="icon"
-          className="size-8 shrink-0"
+          className="size-8 shrink-0 max-md:pointer-coarse:size-9"
           aria-label={t("files.refresh")}
           onClick={() => list(currentPathRef.current)}
         >
@@ -718,7 +719,7 @@ export function PanelFiles({
         <Button
           variant="outline"
           size="icon"
-          className="size-8 shrink-0"
+          className="size-8 shrink-0 max-md:pointer-coarse:size-9"
           aria-label={t("files.upload")}
           onClick={() => {
             reselectTaskRef.current = null;
@@ -728,7 +729,7 @@ export function PanelFiles({
           <Icon name="Upload" className="size-4" />
         </Button>
       </div>
-      {!("showSaveFilePicker" in globalThis) && <p className="px-3 py-1 text-xs text-muted-foreground">{BLOB_LIMIT_MESSAGE}</p>}
+      {!("showSaveFilePicker" in globalThis) && <p className="px-3 py-1 text-xs text-muted-foreground">{t("files.blobLimit")}</p>}
 
       {/* Drop zone */}
       <div

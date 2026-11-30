@@ -71,10 +71,58 @@ function Field({ label, children }: { label: string; children: ReactNode }) {
   );
 }
 
+function parseAllowedTools(raw: string): string[] {
+  return raw
+    .split(",")
+    .map((value) => value.trim())
+    .filter(Boolean);
+}
+
+function NumericInput({
+  value,
+  min,
+  onCommit,
+}: {
+  value: number;
+  min: number;
+  onCommit: (next: number) => void;
+}) {
+  const [draft, setDraft] = useState(String(value));
+  useEffect(() => {
+    setDraft(String(value));
+  }, [value]);
+  return (
+    <Input
+      type="number"
+      min={min}
+      value={draft}
+      onChange={(event) => {
+        const next = event.target.value;
+        setDraft(next);
+        if (next.trim() === "") return;
+        const parsed = Number(next);
+        if (Number.isFinite(parsed)) onCommit(parsed);
+      }}
+      onBlur={() => {
+        const parsed = Number(draft);
+        if (draft.trim() === "" || !Number.isFinite(parsed) || parsed < min) {
+          setDraft(String(value));
+          return;
+        }
+        onCommit(parsed);
+        setDraft(String(parsed));
+      }}
+    />
+  );
+}
+
 function TaskForm({ existing, duplicateId }: { existing?: Schedule; duplicateId?: string }) {
   const { t } = useI18n();
   const navigate = useNavigate();
   const [spec, setSpec] = useState<Spec>(() => ({ ...blank, ...existing }));
+  const [allowedToolsText, setAllowedToolsText] = useState(() =>
+    (existing?.allowedTools ?? blank.allowedTools).join(", "),
+  );
   const [timingMode, setTimingMode] = useState<TimingMode>(() => timingModeFor(existing || blank));
   const [options, setOptions] = useState<Options>({});
   const [error, setError] = useState("");
@@ -92,7 +140,8 @@ function TaskForm({ existing, duplicateId }: { existing?: Schedule; duplicateId?
     void request<Schedule>("get", { id: duplicateId }, controller.signal)
       .then((source) => {
         if (controller.signal.aborted) return;
-        setSpec({ ...blank, ...source, name: `${source.name} (copy)` });
+        setSpec({ ...blank, ...source, name: t("tasks.copySuffix", { name: source.name }) });
+        setAllowedToolsText((source.allowedTools ?? []).join(", "));
         setTimingMode(timingModeFor(source));
       })
       .catch((cause) => {
@@ -101,7 +150,7 @@ function TaskForm({ existing, duplicateId }: { existing?: Schedule; duplicateId?
         }
       });
     return () => controller.abort();
-  }, [duplicateId, existing]);
+  }, [duplicateId, existing, t]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -123,9 +172,14 @@ function TaskForm({ existing, duplicateId }: { existing?: Schedule; duplicateId?
       setError(t("tasks.selectDevice"));
       return;
     }
+    if (spec.kind === "agent" && spec.sessionMode === "existing" && !spec.thread) {
+      setError(t("tasks.selectThread"));
+      return;
+    }
     const submitter = (event.nativeEvent as SubmitEvent).submitter;
     const mode = submitter instanceof HTMLButtonElement ? submitter.value : "save";
-    const savedSpec = scheduleSpecForRequest(spec, timingMode, mode === "paused" ? false : spec.enabled);
+    const resolvedSpec = { ...spec, allowedTools: parseAllowedTools(allowedToolsText) };
+    const savedSpec = scheduleSpecForRequest(resolvedSpec, timingMode, mode === "paused" ? false : resolvedSpec.enabled);
     setSaving(true);
     setError("");
     try {
@@ -221,7 +275,14 @@ function TaskForm({ existing, duplicateId }: { existing?: Schedule; duplicateId?
               <Select
                 disabled={Boolean(existing)}
                 value={spec.device || NONE_OPTION}
-                onValueChange={(value) => set("device", value === NONE_OPTION ? "" : value)}
+                onValueChange={(value) => {
+                  const nextDevice = value === NONE_OPTION ? "" : value;
+                  setSpec((current) => ({
+                    ...current,
+                    device: nextDevice,
+                    thread: current.device === nextDevice ? current.thread : "",
+                  }));
+                }}
               >
                 <SelectTrigger aria-label={t("tasks.device")}>
                   <SelectValue placeholder={t("tasks.selectDevice")} />
@@ -394,8 +455,12 @@ function TaskForm({ existing, duplicateId }: { existing?: Schedule; duplicateId?
                 </Field>
                 <Field label={t("tasks.allowedTools")}>
                   <Input
-                    value={spec.allowedTools.join(", ")}
-                    onChange={(event) => set("allowedTools", event.target.value.split(",").map((value) => value.trim()).filter(Boolean))}
+                    value={allowedToolsText}
+                    onChange={(event) => {
+                      const next = event.target.value;
+                      setAllowedToolsText(next);
+                      set("allowedTools", parseAllowedTools(next));
+                    }}
                   />
                 </Field>
               </div>
@@ -410,13 +475,15 @@ function TaskForm({ existing, duplicateId }: { existing?: Schedule; duplicateId?
           </CardHeader>
           <CardContent className="grid gap-4 md:grid-cols-3">
             <Field label={t("tasks.timeout")}>
-              <Input type="number" min={1} value={spec.timeoutSeconds} onChange={(event) => set("timeoutSeconds", Number(event.target.value))} />
+              <NumericInput min={1} value={spec.timeoutSeconds} onCommit={(next) => set("timeoutSeconds", next)} />
             </Field>
-            <Field label={t("tasks.tokenBudget")}>
-              <Input type="number" min={0} value={spec.tokenBudget} onChange={(event) => set("tokenBudget", Number(event.target.value))} />
-            </Field>
+            {spec.kind === "agent" && (
+              <Field label={t("tasks.tokenBudget")}>
+                <NumericInput min={0} value={spec.tokenBudget} onCommit={(next) => set("tokenBudget", next)} />
+              </Field>
+            )}
             <Field label={t("tasks.maxRuns")}>
-              <Input type="number" min={0} value={spec.maxRuns} onChange={(event) => set("maxRuns", Number(event.target.value))} />
+              <NumericInput min={0} value={spec.maxRuns} onCommit={(next) => set("maxRuns", next)} />
             </Field>
             <Field label={t("tasks.busyPolicy")}>
               <Select
@@ -432,9 +499,11 @@ function TaskForm({ existing, duplicateId }: { existing?: Schedule; duplicateId?
                 </SelectContent>
               </Select>
             </Field>
-            <Field label={t("tasks.maxWait")}>
-              <Input type="number" min={1} value={spec.maxWaitSeconds} onChange={(event) => set("maxWaitSeconds", Number(event.target.value))} />
-            </Field>
+            {spec.busyPolicy === "wait" && (
+              <Field label={t("tasks.maxWait")}>
+                <NumericInput min={1} value={spec.maxWaitSeconds} onCommit={(next) => set("maxWaitSeconds", next)} />
+              </Field>
+            )}
             <Field label={t("tasks.mutex")}>
               <Input value={spec.mutexGroup} onChange={(event) => set("mutexGroup", event.target.value)} />
             </Field>
@@ -452,9 +521,11 @@ function TaskForm({ existing, duplicateId }: { existing?: Schedule; duplicateId?
                 </SelectContent>
               </Select>
             </Field>
-            <Field label={t("tasks.grace")}>
-              <Input type="number" min={1} value={spec.graceSeconds} onChange={(event) => set("graceSeconds", Number(event.target.value))} />
-            </Field>
+            {spec.misfirePolicy === "latest" && (
+              <Field label={t("tasks.grace")}>
+                <NumericInput min={1} value={spec.graceSeconds} onCommit={(next) => set("graceSeconds", next)} />
+              </Field>
+            )}
           </CardContent>
         </Card>
 

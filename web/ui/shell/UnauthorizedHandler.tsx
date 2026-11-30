@@ -54,22 +54,30 @@ export function UnauthorizedHandler({ children }: { children: ReactNode }) {
         <DialogContent>
           <DialogHeader>
             <DialogTitle>{t("common.adminTokenRequired")}</DialogTitle>
-            <DialogDescription>{t("common.adminTokenRequired")}</DialogDescription>
+            <DialogDescription>{t("common.adminTokenHint")}</DialogDescription>
           </DialogHeader>
           <form
             onSubmit={(e) => {
               e.preventDefault();
-              finish(value || null);
+              const trimmed = value.trim();
+              if (!trimmed) return;
+              finish(trimmed);
             }}
           >
             <Input
               type="password"
+              aria-label={t("common.adminTokenPlaceholder")}
+              placeholder={t("common.adminTokenPlaceholder")}
+              autoComplete="current-password"
               autoFocus
               value={value}
               onChange={(e) => setValue(e.target.value)}
             />
             <DialogFooter className="mt-4">
-              <Button type="submit">{t("common.connect")}</Button>
+              <Button type="button" variant="outline" onClick={() => finish(null)}>
+                {t("common.cancel")}
+              </Button>
+              <Button type="submit" disabled={!value.trim()}>{t("common.connect")}</Button>
             </DialogFooter>
           </form>
         </DialogContent>

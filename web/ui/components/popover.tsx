@@ -2,6 +2,7 @@ import * as React from "react";
 import * as PopoverPrimitive from "@radix-ui/react-popover";
 
 import { cn } from "../lib/utils";
+import { useI18n } from "../lib/i18n";
 import { usePortalScopeProps } from "../lib/portal-scope";
 import {
   type ResponsiveOverlayContextValue,
@@ -138,6 +139,7 @@ const PopoverContent = React.forwardRef<
     ref,
   ) => {
     const { isCompactViewport, open, onOpenChange } = useResponsivePopover();
+    const { t } = useI18n();
     const isPointerCoarse = usePointerCoarse();
     const scopeProps = usePortalScopeProps();
 
@@ -159,7 +161,7 @@ const PopoverContent = React.forwardRef<
         <ResponsiveDrawerShell
           open={open}
           onOpenChange={onOpenChange}
-          srLabel={mobileTitle ?? "Options"}
+          srLabel={mobileTitle ?? t("common.options")}
           closeOnBackdropClick={dismissOnOutsideInteraction}
           contentClassName={mobileClassName}
           onContentAnimationEnd={onMobileContentAnimationEnd}

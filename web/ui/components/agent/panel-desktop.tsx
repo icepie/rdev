@@ -1464,7 +1464,7 @@ export function PanelDesktop({
               scheduleReconnectIfActive();
             }}
           >
-            <SelectTrigger className="h-6 w-auto max-w-36 text-xs" title={t("desktop.source")}>
+            <SelectTrigger className="h-6 w-auto max-w-36 text-xs" title={t("desktop.source")} aria-label={t("desktop.source")}>
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
@@ -1485,7 +1485,7 @@ export function PanelDesktop({
               scheduleReconnectIfActive();
             }}
           >
-            <SelectTrigger className="h-6 w-auto max-w-36 text-xs" title={t("desktop.inputBackend")}>
+            <SelectTrigger className="h-6 w-auto max-w-36 text-xs" title={t("desktop.inputBackend")} aria-label={t("desktop.inputBackend")}>
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
@@ -1507,7 +1507,7 @@ export function PanelDesktop({
                 scheduleReconnectIfActive();
               }}
             >
-              <SelectTrigger className="h-6 w-auto text-xs" title={t("desktop.fps")}>
+              <SelectTrigger className="h-6 w-auto text-xs" title={t("desktop.fps")} aria-label={t("desktop.fps")}>
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
@@ -1526,7 +1526,7 @@ export function PanelDesktop({
                 scheduleReconnectIfActive();
               }}
             >
-              <SelectTrigger className="h-6 w-auto text-xs" title={t("desktop.quality")}>
+              <SelectTrigger className="h-6 w-auto text-xs" title={t("desktop.quality")} aria-label={t("desktop.quality")}>
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
@@ -1548,7 +1548,7 @@ export function PanelDesktop({
               gpuSendConfig();
             }}
           >
-            <SelectTrigger className="h-6 w-auto max-w-36 text-xs" title={t("desktop.gpu.video")}>
+            <SelectTrigger className="h-6 w-auto max-w-36 text-xs" title={t("desktop.gpu.video")} aria-label={t("desktop.gpu.video")}>
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
@@ -1586,8 +1586,9 @@ export function PanelDesktop({
         </Button>
 
         <span
+          role="status"
           className={cn(
-            "min-w-0 flex-1 truncate text-right text-[11px]",
+            "min-w-0 flex-1 truncate text-right text-2xs",
             status.cls === "ok" && "text-success-foreground",
             status.cls === "warn" && "text-warning-text",
             status.cls === "err" && "text-destructive-text",
@@ -1598,7 +1599,7 @@ export function PanelDesktop({
           {toolbarStatus}
         </span>
         {clipStatus && (
-          <span className="min-w-0 truncate text-[11px] text-muted-foreground" aria-live="polite">
+          <span className="min-w-0 truncate text-2xs text-muted-foreground" aria-live="polite">
             {clipStatus}
           </span>
         )}
@@ -1657,19 +1658,19 @@ export function PanelDesktop({
             <div
               ref={overlayRef}
               tabIndex={0}
-              aria-label="remote desktop input area"
-              className="absolute inset-0 touch-none outline-none"
+              aria-label={t("title.desktop")}
+              className="absolute inset-0 touch-none outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
               style={{ cursor: controlActive ? "crosshair" : undefined }}
             />
             {gpuEmpty && (
               <div
-                className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center p-4 text-center leading-loose text-muted-foreground"
+                className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center p-4 text-center leading-loose text-white/75"
                 style={{
                   background:
-                    "radial-gradient(circle at center, color-mix(in oklab, var(--timeline-accent) 10%, transparent), transparent 42%)",
+                    "radial-gradient(circle at center, color-mix(in oklab, var(--timeline-accent) 18%, transparent), transparent 48%)",
                 }}
               >
-                <strong className="mb-1 text-sm text-foreground">{gpuEmpty.title}</strong>
+                <strong className="mb-1 text-sm text-white">{gpuEmpty.title}</strong>
                 <span className="text-xs">{gpuEmpty.hint}</span>
               </div>
             )}

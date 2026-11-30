@@ -4,6 +4,7 @@ import { agentConversationURL } from "../../lib/agent-route";
 import { Button } from "../button";
 import { Input } from "../input";
 import { Popover, PopoverContent, PopoverTrigger } from "../popover";
+import { Switch } from "../switch";
 import { nextKey } from "./protocol";
 import { requestWorkspace } from "./workspace-history";
 import type { ThreadSinkOps } from "./thread-sink";
@@ -44,7 +45,10 @@ export function HistorySearch({ device, thread, ready, ops, sendRaw, t }: {
     <PopoverContent className="w-80" align="start">
       <div className="flex w-full flex-col gap-2">
         <Input value={q} maxLength={500} onChange={event => setQuery(event.target.value)} placeholder={t("agent.searchHistory")} aria-label={t("agent.searchHistory")} />
-        <label className="flex items-center gap-2 text-xs"><input type="checkbox" checked={all} onChange={event => setAll(event.target.checked)} />{t("agent.searchDevice", { device })}</label>
+        <label className="flex cursor-pointer items-center gap-2 text-xs max-md:pointer-coarse:min-h-10">
+          <Switch checked={all} onCheckedChange={setAll} aria-label={t("agent.searchDevice", { device })} />
+          <span>{t("agent.searchDevice", { device })}</span>
+        </label>
         {busy && <p role="status" className="text-xs">{t("common.loading")}</p>}
         {error && <p role="alert" className="text-xs text-destructive-text">{error}</p>}
         {!busy && !error && q.trim() && !hits.length && <p className="text-xs text-muted-foreground">{t("agent.searchNoMessages")}</p>}

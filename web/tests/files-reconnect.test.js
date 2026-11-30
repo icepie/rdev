@@ -349,7 +349,7 @@ it("batches concurrent file progress, flushes on page exit, and leaves idle pane
     expect(upload).toBeDefined();
     const card = [...host.querySelectorAll("strong")].find(element => element.textContent === "queued.txt").parentElement.parentElement.parentElement;
     expect(card.querySelectorAll("button")).toHaveLength(1);
-    const cancel = card.querySelector('button[aria-label="files.cancel"]');
+    const cancel = card.querySelector('button[aria-label="files.cancel queued.txt"]');
     expect(cancel).not.toBeNull();
     await act(async () => cancel.click());
     expect(socket.sent.at(-1)).toMatchObject({ op: "cancel", taskId: upload.taskId });

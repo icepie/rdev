@@ -49,7 +49,7 @@ export function TodoCard({ todos, t }: { todos: TodoItem[]; t: Translator }) {
         onClick={() => setOpen((o) => !o)}
         aria-expanded={open}
         aria-controls={bodyId}
-        className="flex min-h-8 w-full cursor-pointer items-center gap-1.5 px-3 py-1.5 text-left transition-colors hover:bg-background/80"
+        className="flex min-h-8 w-full cursor-pointer items-center gap-1.5 px-3 py-1.5 text-left transition-colors hover:bg-background/80 max-md:pointer-coarse:min-h-10"
       >
         <Icon name="ListTodo" className="size-3.5 shrink-0 text-foreground" />
         <span className="min-w-0 flex-1 truncate text-xs text-foreground">
@@ -92,9 +92,9 @@ export function TodoCard({ todos, t }: { todos: TodoItem[]; t: Translator }) {
               >
                 {todo.content}
               </span>
-              {todo.status === "blocked" && <span className="text-[10px] text-warning-text">{t("agent.todoBlocked")}</span>}
-              {todo.blocker && <span className="max-w-[35%] truncate text-[10px] text-warning-text" title={todo.blocker}>{todo.blocker}</span>}
-              {todo.status === "abandoned" && <span className="text-[10px] text-muted-foreground">{t("agent.todoAbandoned")}</span>}
+              {todo.status === "blocked" && <span className="text-2xs text-warning-text">{t("agent.todoBlocked")}</span>}
+              {todo.blocker && <span className="max-w-[35%] truncate text-2xs text-warning-text" title={todo.blocker}>{todo.blocker}</span>}
+              {todo.status === "abandoned" && <span className="text-2xs text-muted-foreground">{t("agent.todoAbandoned")}</span>}
             </li>
           ))}
         </ul>

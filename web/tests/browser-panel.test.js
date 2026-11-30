@@ -47,14 +47,14 @@ it.each(["inline", "sidebar"])("%s selection starts the chosen device, connects 
   });
   expect(address.value).toBe("https://example.test");
   expect(fetched).toHaveBeenCalledWith("/api/browser/view/test-cap/navigate", expect.objectContaining({method:"POST",body:JSON.stringify({target:"page-1",url:"https://example.test"})}));
-  const tools = [...document.querySelectorAll("button")].find(b=>b.textContent==="DevTools");
+  const tools = [...document.querySelectorAll("button")].find(b=>b.textContent==="browser.devtools");
   await act(() => tools.click());
   expect(tools.getAttribute("aria-pressed")).toBe("true");
   await act(() => root.render(createElement(BrowserPanel,{device:"laptop",deviceSelection,visible:false})));
   expect(document.querySelector("iframe")).toBe(frame);
   await act(() => root.render(createElement(BrowserPanel,{device:"laptop",deviceSelection,visible:true})));
   expect(document.querySelector("iframe")).toBe(frame);
-  expect([...document.querySelectorAll("button")].find(b=>b.textContent==="DevTools").getAttribute("aria-pressed")).toBe("true");
+  expect([...document.querySelectorAll("button")].find(b=>b.textContent==="browser.devtools").getAttribute("aria-pressed")).toBe("true");
   expect(apiFetch).toHaveBeenCalledTimes(1);
   await act(async () => [...document.querySelectorAll("button")].find(b=>b.textContent==="browser.stop").click());
   expect(fetched).toHaveBeenCalledWith("/api/browser/view/test-cap/session",{method:"DELETE"});

@@ -70,7 +70,7 @@ export function ThinkingBlock({
             "pointer-events-none size-3 shrink-0 origin-center text-subtle-foreground/60 transition-[opacity,rotate] duration-200 ease-out",
             open
               ? "rotate-90"
-              : "opacity-0 group-hover/toggle:opacity-100 group-focus-visible/toggle:opacity-100",
+              : "opacity-0 group-hover/toggle:opacity-100 group-focus-visible/toggle:opacity-100 pointer-coarse:opacity-100",
           )}
         />
       </button>

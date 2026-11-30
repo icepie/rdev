@@ -702,7 +702,10 @@ export function ChatPaneView({
           <DialogHeader><DialogTitle>{t("agent.editForkMessage")}</DialogTitle><DialogDescription>{t("agent.forkDraftReview")}</DialogDescription></DialogHeader>
           <Textarea aria-label={t("agent.editForkMessage")} value={workspace.edit?.text || ""} onChange={event => workspace.setEdit(previous => previous ? { ...previous, text: event.target.value } : null)} />
           {workspace.error && <p role="alert" className="text-sm text-destructive-text">{workspace.error}</p>}
-          <DialogFooter><Button disabled={!ready || workspace.forking || !workspace.edit?.text.trim()} onClick={() => { if (workspace.edit) workspace.fork(workspace.edit.messageId, workspace.edit.text); }}>{t("agent.forkReviewDraft")}</Button></DialogFooter>
+          <DialogFooter>
+            <Button type="button" variant="outline" disabled={workspace.forking} onClick={() => workspace.setEdit(null)}>{t("common.cancel")}</Button>
+            <Button disabled={!ready || workspace.forking || !workspace.edit?.text.trim()} onClick={() => { if (workspace.edit) workspace.fork(workspace.edit.messageId, workspace.edit.text); }}>{t("agent.forkReviewDraft")}</Button>
+          </DialogFooter>
         </DialogContent>
       </Dialog>
       {/* Transcript */}
@@ -930,7 +933,7 @@ export function ChatPaneView({
                 {i > 0 && queueModes[i] !== "steer" && queueModes[i] !== "notification" && queueModes[i - 1] !== "steer" && queueModes[i - 1] !== "notification" && <button
                   type="button" aria-label={t("agent.queueMoveUp")} disabled={!ready || queueSaving}
                   onClick={() => sendRaw({ op: "reorder_queue", thread: threadId, queueId: queueIds[i], beforeId: queueIds[i - 1], expectedQueueIds: queueIds })}
-                  className="shrink-0 rounded p-1 hover:bg-state-hover"><Icon name="ArrowUp" className="size-3.5" /></button>}
+                  className="shrink-0 cursor-pointer rounded p-1 hover:bg-state-hover max-md:pointer-coarse:flex max-md:pointer-coarse:min-h-9 max-md:pointer-coarse:min-w-9 max-md:pointer-coarse:items-center max-md:pointer-coarse:justify-center disabled:opacity-50"><Icon name="ArrowUp" className="size-3.5" /></button>}
                 {queueModes[i] === "follow_up" && running && <button type="button"
                   aria-label={t("agent.queuePromote")} title={t("agent.queuePromote")}
                   disabled={!ready || !queueIds[i]}
@@ -1149,7 +1152,7 @@ export function ChatPaneView({
                     if (id && id !== model) onModelChange(id);
                   }}
                 >
-                  <SelectTrigger className="h-8 w-fit max-w-full min-w-0 items-center justify-start gap-1 border-none bg-transparent px-1 text-xs leading-tight text-muted-foreground shadow-none max-md:pointer-coarse:h-10">
+                  <SelectTrigger aria-label={t("agent.cmd.model")} className="h-8 w-fit max-w-full min-w-0 items-center justify-start gap-1 border-none bg-transparent px-1 text-xs leading-tight text-muted-foreground shadow-none max-md:pointer-coarse:h-10">
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent aria-label={t("agent.cmd.model")}>
@@ -1332,7 +1335,7 @@ export function ChatPaneView({
                       type="button"
                       aria-label={`${t("common.copy")}: ${branch}`}
                       className={cn(
-                        "flex h-6 min-w-0 cursor-pointer items-center gap-1 rounded-md px-1.5 py-0.5 text-xs text-muted-foreground transition-colors hover:bg-state-hover hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring",
+                        "flex h-6 min-w-0 cursor-pointer items-center gap-1 rounded-md px-1.5 py-0.5 text-xs text-muted-foreground transition-colors hover:bg-state-hover hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring max-md:pointer-coarse:h-9",
                         branchCopied && "text-success-foreground hover:text-success-foreground",
                       )}
                       onClick={() => onCopy(branchCopyId, branch)}
@@ -1354,7 +1357,7 @@ export function ChatPaneView({
                   aria-label={t("agent.permissions")}
                   disabled={!ready}
                   className={cn(
-                    "flex h-6 shrink-0 cursor-pointer items-center gap-1 rounded-md px-1 text-xs transition-colors disabled:pointer-events-none",
+                    "flex h-6 shrink-0 cursor-pointer items-center gap-1 rounded-md px-1 text-xs transition-colors disabled:pointer-events-none disabled:opacity-50 max-md:pointer-coarse:h-9",
                     /* bb: full access renders in --warning-text (orange). */
                     permMode === "full"
                       ? "text-warning-text hover:text-warning-text data-[state=open]:text-warning-text"

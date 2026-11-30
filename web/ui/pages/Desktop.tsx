@@ -2154,13 +2154,13 @@ function DesktopSession({
             />
             {gpuEmpty && (
               <div
-                className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center p-6 text-center leading-loose text-muted-foreground"
+                className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center p-6 text-center leading-loose text-white/75"
                 style={{
                   background:
-                    "radial-gradient(circle at center, color-mix(in oklab, var(--timeline-accent) 10%, transparent), transparent 42%)",
+                    "radial-gradient(circle at center, color-mix(in oklab, var(--timeline-accent) 18%, transparent), transparent 48%)",
                 }}
               >
-                <strong className="mb-1 text-base text-foreground">{gpuEmpty.title}</strong>
+                <strong className="mb-1 text-base text-white">{gpuEmpty.title}</strong>
                 <span>{gpuEmpty.hint}</span>
               </div>
             )}

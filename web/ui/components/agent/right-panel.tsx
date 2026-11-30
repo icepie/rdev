@@ -245,18 +245,22 @@ function PanelLayoutControl({
 }) {
   const { open, setOpen, triggerHoverProps, contentHoverProps } =
     useHoverPopover();
-  const label = t(full ? "agent.exitFullScreen" : "agent.fullScreen");
+  const label = t(full ? "agent.exitFullScreen" : "agent.paneArrangement");
   const button = (
     <Button
       variant="ghost"
       size="icon"
-      className="size-7 shrink-0"
+      className={cn(COARSE_POINTER_HEADER_ICON_BUTTON_CLASS, "shrink-0")}
       aria-label={label}
       aria-pressed={full}
       aria-expanded={!full ? open : undefined}
       onClick={() => {
-        setOpen(false);
-        onToggleFull();
+        if (full) {
+          setOpen(false);
+          onToggleFull();
+        } else {
+          setOpen(!open);
+        }
       }}
       {...(!full ? triggerHoverProps : {})}
     >
@@ -387,51 +391,54 @@ function SortablePanelTab({
   return (
     <ContextMenu modal={false}>
       <ContextMenuTrigger asChild>
-        <button
+        <div
           ref={setNodeRef}
-          type="button"
-          {...attributes}
-          {...listeners}
-          role="tab"
-          aria-selected={active}
-          title={tab.kind === "file" ? tab.path : label}
           style={{
             transform: CSS.Transform.toString(transform),
             transition,
             opacity: isDragging ? 0.6 : undefined,
           }}
           className={cn(
-            "group/tab inline-flex h-7 max-w-[180px] cursor-pointer items-center gap-1.5 rounded-md pl-1.5 pr-2 text-xs text-muted-foreground transition-colors hover:bg-state-hover",
+            "group/tab inline-flex h-7 max-w-[196px] items-center rounded-md pr-1 text-xs text-muted-foreground transition-colors hover:bg-state-hover max-md:pointer-coarse:h-9",
             active && "bg-state-active text-foreground",
           )}
-          onClick={() => {
-            if (!suppressClickRef.current) onActivate();
-          }}
-          onAuxClick={(e) => {
-            if (e.button === 1) {
-              e.preventDefault();
-              onClose();
-            }
-          }}
         >
-          <Icon
-            name={loading ? "Spinner" : iconName}
-            className={cn("size-3.5 shrink-0", loading && "animate-spin")}
-          />
-          <span className="min-w-0 truncate">{label}</span>
-          <span
-            role="button"
-            tabIndex={-1}
+          <button
+            type="button"
+            {...attributes}
+            {...listeners}
+            role="tab"
+            aria-selected={active}
+            title={tab.kind === "file" ? tab.path : label}
+            className="inline-flex h-full min-w-0 flex-1 cursor-pointer items-center gap-1.5 rounded-md pl-1.5 pr-1 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+            onClick={() => {
+              if (!suppressClickRef.current) onActivate();
+            }}
+            onAuxClick={(e) => {
+              if (e.button === 1) {
+                e.preventDefault();
+                onClose();
+              }
+            }}
+          >
+            <Icon
+              name={loading ? "Spinner" : iconName}
+              className={cn("size-3.5 shrink-0", loading && "animate-spin")}
+            />
+            <span className="min-w-0 truncate">{label}</span>
+          </button>
+          <button
+            type="button"
             aria-label={t("agent.closeTab")}
-            className="inline-flex size-4 shrink-0 items-center justify-center rounded-sm opacity-0 transition-opacity hover:bg-background group-hover/tab:opacity-100"
+            className="inline-flex size-4 shrink-0 cursor-pointer items-center justify-center rounded-sm opacity-0 transition-opacity hover:bg-background hover:text-foreground focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring group-hover/tab:opacity-100 group-focus-within/tab:opacity-100 pointer-coarse:opacity-100 max-md:pointer-coarse:size-8"
             onClick={(e) => {
               e.stopPropagation();
               onClose();
             }}
           >
             <Icon name="X" className="size-3" />
-          </span>
-        </button>
+          </button>
+        </div>
       </ContextMenuTrigger>
       <ContextMenuContent>
         <ContextMenuItem onSelect={onClose}>
@@ -673,7 +680,16 @@ export function NewTabPage({
           <Icon name="Monitor" className="size-4 shrink-0 text-muted-foreground" />
           {t("agent.openDesktop")}
         </button>
-        {onOpenBrowser && <button type="button" onClick={onOpenBrowser} className="flex w-full items-center gap-2 rounded-md px-2 py-2 text-sm hover:bg-state-hover"><Icon name="Globe" className="size-4" />{t("nav.browser")}</button>}
+        {onOpenBrowser && (
+          <button
+            type="button"
+            onClick={onOpenBrowser}
+            className="flex w-full min-w-0 cursor-pointer items-center gap-1.5 rounded px-2 py-1.5 text-left text-xs transition-colors hover:bg-state-hover"
+          >
+            <Icon name="Globe" className="size-4 shrink-0 text-muted-foreground" />
+            {t("nav.browser")}
+          </button>
+        )}
       </div>
       <div>
         <div className="px-2 pb-2 text-xs font-normal leading-5 text-subtle-foreground/75">
@@ -1071,7 +1087,8 @@ export function AgentRightPanel({
           aria-selected={active === id}
           aria-label={label}
           className={cn(
-            "inline-flex size-7 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-state-hover",
+            COARSE_POINTER_HEADER_ICON_BUTTON_CLASS,
+            "inline-flex cursor-pointer items-center justify-center text-muted-foreground transition-colors hover:bg-state-hover",
             active === id && "bg-state-active text-foreground",
           )}
           onClick={() => setActive(id)}
@@ -1085,14 +1102,15 @@ export function AgentRightPanel({
 
   return (
     <aside
+      aria-label={t("agent.threadInfo")}
       className={cn(
         "flex h-full min-h-0 flex-col overflow-hidden border-l border-border-seam bg-sidebar",
         className,
       )}
     >
       {/* bb thread-chrome row: pinned tabs, dynamic strip, +, actions. */}
-      <div className="flex h-9 min-w-0 shrink-0 items-center justify-between gap-2 bg-sidebar px-4 select-none">
-        <div className="flex min-w-0 flex-1 items-center gap-1" role="toolbar">
+      <div className="flex min-h-9 min-w-0 shrink-0 items-center justify-between gap-2 bg-sidebar px-4 py-0.5 select-none">
+        <div className="flex min-w-0 flex-1 items-center gap-1" role="tablist">
           {pinnedTab("info", "Info", t("agent.threadInfo"))}
           {pinnedTab("diff", "FileDiff", t("agent.changesTab"))}
           <div ref={stripRef} className="relative min-w-0 flex-1">

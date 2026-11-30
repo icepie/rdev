@@ -17,7 +17,7 @@ function DimensionInput({ value, max, label, onCommit }: { value: number; max: n
   };
   return <Input type="number" aria-label={label} min={240} max={max} value={draft}
     onChange={e => setDraft(e.target.value)} onBlur={commit}
-    onKeyDown={e => { if (e.key === "Enter") { e.preventDefault(); commit(); } }} className="h-7 w-20 text-xs" />;
+    onKeyDown={e => { if (e.key === "Enter") { e.preventDefault(); commit(); } }} className="h-7 w-20 text-xs max-md:pointer-coarse:h-10 max-md:pointer-coarse:w-24" />;
 }
 
 /** Uses the inspector's existing CDP session; no second controller/socket. */
@@ -77,19 +77,19 @@ export function BrowserPreview({ src, visible = true }: { src: string; visible?:
   return <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
     <div className="flex shrink-0 flex-wrap items-center justify-end gap-1 border-b border-border-seam px-2 py-1">
       <Select value={`${viewport.width}x${viewport.height}`} onValueChange={value=>{const [width,height]=value.split('x').map(Number);setViewport({width,height});}}>
-        <SelectTrigger aria-label={t("browser.viewport")} className="h-7 w-28 text-xs"><SelectValue>{[[390,844],[768,1024],[1280,800],[1920,1080]].some(([w,h])=>w===viewport.width&&h===viewport.height)?`${viewport.width} × ${viewport.height}`:t("browser.customSize")}</SelectValue></SelectTrigger>
+        <SelectTrigger aria-label={t("browser.viewport")} className="h-7 w-32 text-xs max-md:pointer-coarse:h-10 max-md:pointer-coarse:w-40"><SelectValue>{[[390,844],[768,1024],[1280,800],[1920,1080]].some(([w,h])=>w===viewport.width&&h===viewport.height)?`${viewport.width} × ${viewport.height}`:t("browser.customSize")}</SelectValue></SelectTrigger>
         <SelectContent>{[[390,844],[768,1024],[1280,800],[1920,1080]].map(([w,h])=><SelectItem key={`${w}x${h}`} value={`${w}x${h}`}>{w} × {h}</SelectItem>)}</SelectContent>
       </Select>
       <DimensionInput label={t("browser.width")} max={3840} value={viewport.width} onCommit={width=>setViewport(v=>({...v,width}))} />
-      <span className="text-xs text-muted-foreground">×</span>
+      <span aria-hidden="true" className="text-xs text-muted-foreground">×</span>
       <DimensionInput label={t("browser.height")} max={2160} value={viewport.height} onCommit={height=>setViewport(v=>({...v,height}))} />
       <Button variant="ghost" size="sm" disabled={!ready} aria-pressed={showTools} onClick={() => {
         const visible = !showTools;
         setShowTools(visible);
         frameRef.current?.contentWindow?.postMessage({ type: "rdev-browser-tools", visible }, location.origin);
-      }}>DevTools</Button>
+      }}>{t("browser.devtools")}</Button>
     </div>
-    {error && <p role="alert" className="shrink-0 px-3 py-2 text-xs text-destructive-text">{error}</p>}
+    {error && <p role="alert" className="shrink-0 break-words px-3 py-2 text-xs text-destructive-text">{error}</p>}
     <div className="relative flex min-h-0 min-w-0 flex-1 flex-col">
     <iframe ref={frameRef} title={t("browser.preview")} src={`${src}&rdevPreview=1`} referrerPolicy="no-referrer" className="min-h-0 min-w-0 w-full flex-1 border-0" allow="clipboard-read; clipboard-write" />
     </div>

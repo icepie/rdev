@@ -104,12 +104,14 @@ function CopyButton({
   id,
   text,
   label,
+  copiedLabel,
   copiedId,
   onCopy,
 }: {
   id: string;
   text: string;
   label: string;
+  copiedLabel: string;
   copiedId: string | null;
   onCopy: (id: string, text: string) => void;
 }) {
@@ -119,10 +121,13 @@ function CopyButton({
       variant="outline"
       size="sm"
       className={cn("shrink-0", ok && "border-success text-success-foreground")}
-      aria-label={label}
+      aria-label={ok ? copiedLabel : label}
       onClick={() => onCopy(id, text)}
     >
-      {ok ? <Icon name="Check" /> : label}
+      <span className="inline-grid items-center justify-items-center">
+        <span className={cn("col-start-1 row-start-1", ok && "invisible")}>{label}</span>
+        {ok && <Icon name="Check" className="col-start-1 row-start-1" />}
+      </span>
     </Button>
   );
 }
@@ -159,6 +164,7 @@ function CmdGroup({
             id={cmdId}
             text={cmd}
             label={t("common.copy")}
+            copiedLabel={t("common.copied")}
             copiedId={copiedId}
             onCopy={onCopy}
           />
@@ -167,6 +173,7 @@ function CmdGroup({
               id={cmdId + ":rp"}
               text={cmd}
               label={t("index.copyRandomPassword")}
+              copiedLabel={t("common.copied")}
               copiedId={copiedId}
               onCopy={onCopyRandom}
             />
@@ -253,9 +260,16 @@ export function DashboardPage() {
   });
   const [flavor, setFlavor] = useState<ClientFlavor>("go");
   const [serverOnly, setServerOnly] = useState(false);
+  const [installTab, setInstallTab] = useState("linux");
   const [androidTrying, setAndroidTrying] = useState(false);
   const [configError, setConfigError] = useState("");
   const [copiedId, copy] = useCopy();
+
+  useEffect(() => {
+    if (!androidTrying) return;
+    const timer = window.setTimeout(() => setAndroidTrying(false), 8000);
+    return () => window.clearTimeout(timer);
+  }, [androidTrying]);
 
   /* Server config (ports / VNC address) */
   useEffect(() => {
@@ -391,7 +405,7 @@ export function DashboardPage() {
     [copy, deviceConnStrings],
   );
 
-  const stats = [
+  const stats: { label: string; value: string; cls: string; to?: string }[] = [
     {
       label: t("index.onlineDevices"),
       value: String(devices.length),
@@ -401,6 +415,7 @@ export function DashboardPage() {
       label: t("index.activeSessions"),
       value: String(totalSessions),
       cls: "text-timeline-accent",
+      to: "/sessions",
     },
     {
       label: t("index.portForwards"),
@@ -440,7 +455,7 @@ export function DashboardPage() {
     <div className="page-content">
       {/* Heading */}
       <div>
-        <h1 className="page-title">
+        <div className="flex items-center gap-2">
           <button
             type="button"
             aria-label={t("nav.label")}
@@ -449,11 +464,13 @@ export function DashboardPage() {
           >
             <Icon name="PanelLeft" className="size-5" />
           </button>
-          <span>
-            <span className="text-timeline-accent">RDev</span>{" "}
-            {t("index.heading")}
-          </span>
-        </h1>
+          <h1 className="page-title">
+            <span>
+              <span className="text-timeline-accent">RDev</span>{" "}
+              {t("index.heading")}
+            </span>
+          </h1>
+        </div>
         <p className="mt-1 text-sm text-muted-foreground">
           {t("index.subtitle")}
         </p>
@@ -462,8 +479,8 @@ export function DashboardPage() {
 
       {/* Stats */}
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-        {stats.map((s) => (
-          <Card key={s.label}>
+        {stats.map((s) => {
+          const content = (
             <CardContent className="p-3 sm:p-4">
               <div className="text-xs tracking-wide text-muted-foreground uppercase">
                 {s.label}
@@ -472,8 +489,21 @@ export function DashboardPage() {
                 {s.value}
               </div>
             </CardContent>
-          </Card>
-        ))}
+          );
+          if (s.to) {
+            return (
+              <Card key={s.label} className="transition-colors hover:bg-state-hover/50">
+                <Link
+                  to={s.to}
+                  className="block rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                >
+                  {content}
+                </Link>
+              </Card>
+            );
+          }
+          return <Card key={s.label}>{content}</Card>;
+        })}
       </div>
 
       {devicesError && (
@@ -498,8 +528,8 @@ export function DashboardPage() {
               {normalizedDeviceQuery ? `${visibleDevices.length}/${devices.length}` : devices.length}
             </span>
           </CardTitle>
-          <div className="flex w-full items-center gap-2 sm:w-auto">
-            {devices.length > 0 && (
+          <div className={cn("flex items-center gap-2", (devices.length > 0 || deviceQuery.length > 0) && "w-full sm:w-auto")}>
+            {(devices.length > 0 || deviceQuery.length > 0) && (
               <div className="relative min-w-0 flex-1 sm:w-56 sm:flex-none">
                 <Icon name="Search" className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" />
                 <Input
@@ -543,15 +573,24 @@ export function DashboardPage() {
             {visibleDevices.length === 0 && (
               <TableRow className="block md:table-row">
                 <TableCell colSpan={9} className="flex h-32 items-center justify-center text-center md:table-cell">
-                  <div className="flex flex-col items-center gap-2 text-muted-foreground">
-                    <Icon name={normalizedDeviceQuery ? "Search" : "Radio"} className="size-8 opacity-30" />
-                    <span className="text-sm">
-                      {devicesError
-                        ? t("common.error")
-                        : normalizedDeviceQuery
-                          ? t("rail.noMatches")
-                          : t("index.waitingDevices")}
-                    </span>
+                  <div className="flex flex-col items-center gap-2 text-muted-foreground" role="status">
+                    {devicesLoading && devices.length === 0 ? (
+                      <>
+                        <Icon name="Spinner" className="size-6 animate-spin motion-reduce:animate-none" />
+                        <span className="text-sm">{t("common.loading")}</span>
+                      </>
+                    ) : (
+                      <>
+                        <Icon name={normalizedDeviceQuery ? "Search" : "Radio"} className="size-8 opacity-30" />
+                        <span className="text-sm">
+                          {devicesError
+                            ? t("common.error")
+                            : normalizedDeviceQuery
+                              ? t("rail.noMatches")
+                              : t("index.waitingDevices")}
+                        </span>
+                      </>
+                    )}
                   </div>
                 </TableCell>
               </TableRow>
@@ -637,12 +676,12 @@ export function DashboardPage() {
                             size="sm"
                             className={cn(
                               copiedId?.startsWith("conn:") &&
-                                copiedId.endsWith(":" + d.id) &&
+                                copiedId.slice(copiedId.indexOf(":", 5) + 1) === d.id &&
                                 "border-success text-success-foreground",
                             )}
                           >
                             {copiedId?.startsWith("conn:") &&
-                            copiedId.endsWith(":" + d.id) ? (
+                            copiedId.slice(copiedId.indexOf(":", 5) + 1) === d.id ? (
                               <>
                                 <Icon name="Check" />
                                 {t("common.copied")}
@@ -698,40 +737,47 @@ export function DashboardPage() {
             <Icon name="Rocket" className="size-4 text-timeline-accent" />
             {t("index.installTitle")}
           </CardTitle>
-          <div className="flex flex-wrap items-center gap-3" role="group" aria-label={t("index.installTitle")}>
-            <label
-              className="flex cursor-pointer items-center gap-2 text-xs text-muted-foreground"
-              title={t("index.serverOnlyHint")}
-            >
-              <Switch
-                checked={serverOnly}
-                onCheckedChange={setServerOnly}
-                aria-label={t("index.serverOnly")}
-              />
-              <span>{t("index.serverOnly")}</span>
-            </label>
-            <div className="flex flex-wrap gap-1.5">
-              {flavorTags.map((f) => (
-                <button
-                  key={f.value}
-                  type="button"
-                  onClick={() => setFlavor(f.value)}
-                  aria-pressed={flavor === f.value}
-                  className={cn(
-                    "cursor-pointer rounded-full border px-3 py-1 text-xs transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
-                    flavor === f.value
-                      ? "border-timeline-accent/50 bg-timeline-accent/10 text-timeline-accent"
-                      : "border-border text-muted-foreground hover:text-foreground",
-                  )}
-                >
-                  {t(f.key)}
-                </button>
-              ))}
+          {installTab !== "android" && (
+            <div className="flex flex-wrap items-center gap-3" role="group" aria-label={t("index.installTitle")}>
+              <label
+                className="flex cursor-pointer items-center gap-2 text-xs text-muted-foreground max-md:pointer-coarse:min-h-10"
+                title={t("index.serverOnlyHint")}
+              >
+                <Switch
+                  checked={serverOnly}
+                  onCheckedChange={setServerOnly}
+                  aria-label={t("index.serverOnly")}
+                />
+                <span>{t("index.serverOnly")}</span>
+              </label>
+              <div className="flex flex-wrap gap-1.5">
+                {flavorTags.map((f) => (
+                  <button
+                    key={f.value}
+                    type="button"
+                    onClick={() => setFlavor(f.value)}
+                    aria-pressed={flavor === f.value}
+                    className={cn(
+                      "cursor-pointer rounded-full border px-3 py-1 text-xs transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring max-md:pointer-coarse:min-h-10 max-md:pointer-coarse:px-3.5",
+                      flavor === f.value
+                        ? "border-timeline-accent/50 bg-timeline-accent/10 text-timeline-accent"
+                        : "border-border text-muted-foreground hover:text-foreground",
+                    )}
+                  >
+                    {t(f.key)}
+                  </button>
+                ))}
+              </div>
             </div>
-          </div>
+          )}
         </CardHeader>
         <CardContent>
-          <Tabs defaultValue="linux">
+          {installTab !== "android" && serverOnly && (
+            <p className="mb-3 text-xs text-muted-foreground">
+              {t("index.serverOnlyHint")}
+            </p>
+          )}
+          <Tabs value={installTab} onValueChange={setInstallTab}>
             <TabsList className="max-w-full justify-start overflow-x-auto [&>button]:shrink-0">
               <TabsTrigger value="linux" className="gap-1.5">
                 <OsIcon os="linux" />

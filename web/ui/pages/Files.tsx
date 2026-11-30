@@ -9,7 +9,7 @@ import { createKeyedRequest } from "../lib/keyed-request";
 import { createTransferAttempts } from "../lib/file-transfer-attempts";
 import { createFileTransferController, type FileTransferController } from "../lib/file-transfer-controller";
 import { RecursiveTransferError, walkTransferFiles } from "../lib/file-transfer-route";
-import { BLOB_LIMIT_MESSAGE, type UploadSource } from "../lib/file-integrity";
+import { type UploadSource } from "../lib/file-integrity";
 import { createRemoteFileSources } from "../lib/file-copy-source";
 import { createFallbackDownloads } from "../lib/file-download-fallback";
 import { createFileRTCTransfers } from "../lib/file-webrtc";
@@ -1003,7 +1003,7 @@ export function FilesBrowser({
   return (
     <div className="page-workspace @container/files overflow-hidden">
       <TooltipProvider delayDuration={300}>
-      {!("showSaveFilePicker" in globalThis) && <p className="px-3 py-1 text-xs text-muted-foreground">{BLOB_LIMIT_MESSAGE}</p>}
+      {!("showSaveFilePicker" in globalThis) && <p className="px-3 py-1 text-xs text-muted-foreground">{t("files.blobLimit")}</p>}
       <div className="page-toolbar gap-1.5">
       {/* Device is picked from the left rail; keep the toolbar focused on navigation. */}
       <div className="flex h-8 min-w-0 max-w-48 items-center gap-1.5 rounded-md border border-border-seam bg-surface-recessed px-2 text-xs text-muted-foreground select-none">
@@ -1038,7 +1038,7 @@ export function FilesBrowser({
       <FileIconButton label={t("files.tasks")} variant={tasksOpen ? "secondary" : "ghost"} aria-expanded={tasksOpen} onClick={() => setTasksOpen((open) => !open)}>
         <span className="relative">
           <Icon name="Files" className="size-4" />
-          {sortedTasks.length > 0 && <span className="absolute -right-2 -top-2 min-w-3.5 rounded-full bg-foreground px-1 text-center text-[9px] font-medium leading-3.5 tabular-nums text-background">{sortedTasks.length > 99 ? "99+" : sortedTasks.length}</span>}
+          {sortedTasks.length > 0 && <span className="absolute -right-2 -top-2 min-w-3.5 rounded-full bg-foreground px-1 text-center text-2xs font-medium leading-3.5 tabular-nums text-background">{sortedTasks.length > 99 ? "99+" : sortedTasks.length}</span>}
         </span>
       </FileIconButton>
     </div>
@@ -1282,7 +1282,7 @@ export function FilesBrowser({
               <span className="truncate">{t("files.tasks")}</span>
               {sortedTasks.length > 0 && <Badge className="border-transparent bg-muted text-xs text-muted-foreground">{sortedTasks.length}</Badge>}
             </h2>
-            <FileIconButton label={t("files.tasks")} variant="ghost" onClick={() => setTasksOpen(false)}>
+            <FileIconButton label={t("common.close")} variant="ghost" onClick={() => setTasksOpen(false)}>
               <Icon name="X" className="size-4" />
             </FileIconButton>
           </div>
@@ -1345,7 +1345,7 @@ export function FilesBrowser({
                         variant="outline"
                         size="icon"
                         className="size-8 max-md:pointer-coarse:size-9"
-                        aria-label={t(`files.${action}`)}
+                        aria-label={`${t(`files.${action}`)} ${task.name}`}
                         onClick={() => taskAction(task, action)}
                       >
                         <Icon name={action === "pause" ? "Pause" : action === "resume" ? "Play" : "X"} />
@@ -1368,7 +1368,7 @@ export function FilesBrowser({
       </div>
 
       {/* Device password prompt */}
-      <AlertDialog open={!!pwDialog}>
+      <AlertDialog open={!!pwDialog} onOpenChange={(open) => { if (!open) cancelPassword(); }}>
         <AlertDialogContent>
           <AlertDialogHeader>
             <AlertDialogTitle>{t("common.password")}</AlertDialogTitle>

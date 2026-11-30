@@ -1594,7 +1594,7 @@ export function AgentPage() {
             <button
               type="button"
               aria-label={t("agent.closePane")}
-              className="flex h-5 w-5 shrink-0 cursor-pointer items-center justify-center rounded-sm text-muted-foreground transition-colors hover:bg-state-hover hover:text-foreground"
+              className="flex h-5 w-5 shrink-0 cursor-pointer items-center justify-center rounded-sm text-muted-foreground transition-colors hover:bg-state-hover hover:text-foreground max-md:pointer-coarse:h-9 max-md:pointer-coarse:w-9"
               onClick={() => setLayoutState((l) => removePane(l, pane.paneId))}
             >
               <Icon name="X" className="size-3.5" />
@@ -1668,6 +1668,7 @@ export function AgentPage() {
     <PanelResizeHandle
       key="handle"
       disabled={panelFull || !panelOpen}
+      aria-label={t("agent.paneArrangement")}
       aria-hidden={!panelOpen}
       tabIndex={panelOpen ? 0 : -1}
       className="group relative z-[25] w-0 shrink-0 overflow-visible bg-transparent transition-[width,opacity,background-color] duration-[var(--panel-collapse-duration,220ms)]"
@@ -1860,9 +1861,13 @@ export function AgentPage() {
         )}
       />
       {isNarrow && (
-        <div
+        <button
+          type="button"
+          aria-label={t("common.close")}
+          tabIndex={sidebarOpen ? 0 : -1}
+          aria-hidden={!sidebarOpen}
           className={cn(
-            "absolute inset-0 z-10 bg-transparent",
+            "absolute inset-0 z-10 border-0 bg-transparent p-0",
             transitionsReady &&
               "[transition:opacity_220ms_cubic-bezier(0.32,0.72,0,1),translate_220ms_cubic-bezier(0.32,0.72,0,1)] motion-reduce:transition-none",
             sidebarOpen
@@ -1908,6 +1913,7 @@ export function AgentPage() {
 
       <div
         ref={panelSizingRef}
+        inert={isNarrow && sidebarOpen}
         className={cn(
           "h-full min-w-0 flex-1",
           /* Compact shelves translate the conversation, never resize it. */
@@ -2004,7 +2010,7 @@ export function AgentPage() {
               </DropdownMenuItem>
               <DropdownMenuItem
                 disabled={!ready}
-                className="text-destructive-text focus:text-destructive-text"
+                variant="destructive"
                 onSelect={() => setDeleteTarget({ id: thread, device, title: currentThreadTitle, running: primary.state.running })}
               >
                 <Icon name="Trash2" className="size-4 shrink-0" />
@@ -2121,6 +2127,10 @@ export function AgentPage() {
         device={device}
         error={authError}
         onSubmit={submitPassword}
+        onCancel={() => {
+          setAuthError("");
+          disconnect();
+        }}
         t={t}
       />
 
@@ -2199,12 +2209,14 @@ function PasswordDialog({
   device,
   error,
   onSubmit,
+  onCancel,
   t,
 }: {
   open: boolean;
   device: string;
   error: string;
   onSubmit: (pw: string) => boolean | void;
+  onCancel: () => void;
   t: (k: string, v?: Record<string, string | number>) => string;
 }) {
   const { devicePasswordInputsHidden } = useServerCapabilities();
@@ -2213,7 +2225,7 @@ function PasswordDialog({
   });
 
   return (
-    <AlertDialog open={open}>
+    <AlertDialog open={open} onOpenChange={(next) => { if (!next) onCancel(); }}>
       <AlertDialogContent>
         <AlertDialogHeader>
           <AlertDialogTitle>{t("terminal.authTitle")}</AlertDialogTitle>
@@ -2229,13 +2241,18 @@ function PasswordDialog({
         >
           {!devicePasswordInputsHidden && <Input
             type="password"
+            aria-label={t("common.password")}
+            autoComplete="current-password"
             autoFocus
             value={value}
             placeholder={t("terminal.passwordPlaceholder")}
             onChange={(e) => setValue(e.target.value)}
           />}
-          {error && <div className="mt-2 text-xs text-destructive-text">{error}</div>}
+          {error && <div role="alert" className="mt-2 text-xs text-destructive-text">{error}</div>}
           <AlertDialogFooter className="mt-4">
+            <AlertDialogCancel type="button" onClick={onCancel}>
+              {t("common.cancel")}
+            </AlertDialogCancel>
             <AlertDialogAction type="submit" disabled={busy || (!devicePasswordInputsHidden && !value)}>
               {busy ? t("common.connecting") : t("common.connect")}
             </AlertDialogAction>
