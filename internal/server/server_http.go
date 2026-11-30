@@ -16,8 +16,6 @@ func (s *Server) HandleAPI(w http.ResponseWriter, r *http.Request) {
 	if !s.requireAuth(w, r) {
 		return
 	}
-	s.mu.RLock()
-	defer s.mu.RUnlock()
 
 	type clientInfo struct {
 		ID             string                        `json:"id"`
@@ -42,9 +40,18 @@ func (s *Server) HandleAPI(w http.ResponseWriter, r *http.Request) {
 	 * admin-token protected, and the dashboard's copy-connection action uses
 	 * it to substitute real credentials for the <password> placeholders. */
 	includePasswords := r.URL.Query().Get("passwords") == "1"
+	liveTelemetry := r.URL.Query().Get("live") == "1"
 
+	s.mu.RLock()
 	clients := make([]clientInfo, 0, len(s.clients))
+	var liveClients []*ClientConn
+	if liveTelemetry {
+		liveClients = make([]*ClientConn, 0, len(s.clients))
+	}
 	for _, c := range s.clients {
+		if liveTelemetry {
+			liveClients = append(liveClients, c)
+		}
 		c.mu.Lock()
 		n := len(c.Sessions)
 		f := len(c.Forwards)
@@ -70,6 +77,11 @@ func (s *Server) HandleAPI(w http.ResponseWriter, r *http.Request) {
 			info.Password = c.Password
 		}
 		clients = append(clients, info)
+	}
+	s.mu.RUnlock()
+
+	if liveTelemetry && len(liveClients) > 0 {
+		s.touchDashboardTelemetry(liveClients)
 	}
 
 	sort.Slice(clients, func(i, j int) bool {

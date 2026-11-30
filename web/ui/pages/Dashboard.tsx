@@ -309,7 +309,7 @@ function DesktopBadge({
 export function DashboardPage() {
   const { t } = useI18n();
   const { open: openMobileNav } = useContext(MobileNavContext);
-  const { devices, loading: devicesLoading, error: devicesError, refresh: refreshDevices } = useDevices();
+  const { devices, loading: devicesLoading, error: devicesError, refresh: refreshDevices, poll: pollDevices } = useDevices();
   const [deviceQuery, setDeviceQuery] = useState("");
   const [viewMode, setViewMode] = useState<DeviceViewMode>(() => {
     try {
@@ -339,15 +339,19 @@ export function DashboardPage() {
     }
   };
 
-  /* Beszel-style foreground live meter refresh (every 5s while tab visible). */
+  /* Beszel-style foreground live meter refresh (every 2s while tab visible,
+   * using silent polling so SSE stays connected without loading flashes). */
   useEffect(() => {
     if (devices.length === 0) return;
+    if (typeof document === "undefined" || document.visibilityState !== "hidden") {
+      pollDevices?.(true);
+    }
     const timer = window.setInterval(() => {
       if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
-      refreshDevices();
-    }, 5000);
+      pollDevices?.(true);
+    }, 2000);
     return () => window.clearInterval(timer);
-  }, [devices.length, refreshDevices]);
+  }, [devices.length, pollDevices]);
 
   const [cfg, setCfg] = useState<Required<ServerConfig>>({
     sshPort: "2222",

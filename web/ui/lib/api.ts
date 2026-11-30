@@ -305,8 +305,8 @@ export function triggerClientUpdate(
   });
 }
 
-export function fetchDevices(signal?: AbortSignal): Promise<DeviceInfo[]> {
-  return apiJSON<DeviceInfo[]>("/api/clients", { signal });
+export function fetchDevices(signal?: AbortSignal, options?: { live?: boolean }): Promise<DeviceInfo[]> {
+  return apiJSON<DeviceInfo[]>(options?.live ? "/api/clients?live=1" : "/api/clients", { signal });
 }
 
 export function fetchDeviceTelemetry(

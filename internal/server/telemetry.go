@@ -19,6 +19,7 @@ const (
 	telemetryLiveHistoryCapacity = 120 // ~4m at 2s cadence
 	telemetryHistoryMinSpacingMs = 10_000
 	telemetryLiveIntervalMs      = 2000
+	telemetryDashboardLease      = 6 * time.Second
 	telemetryUnsubscribeGrace    = 3 * time.Second
 	telemetryInspectTimeout      = 10 * time.Second
 )
@@ -74,14 +75,16 @@ func (r *metricsRing) snapshot() []protocol.HostMetrics {
 }
 
 type deviceTelemetry struct {
-	mu               sync.Mutex
-	profile          *protocol.HostProfile
-	latest           *protocol.HostMetrics
-	history          *metricsRing
-	liveHistory      *metricsRing
-	watchers         map[chan telemetryEvent]struct{}
-	unsubscribeTimer *time.Timer
-	liveSubscribed   bool
+	mu                sync.Mutex
+	profile           *protocol.HostProfile
+	latest            *protocol.HostMetrics
+	history           *metricsRing
+	liveHistory       *metricsRing
+	watchers          map[chan telemetryEvent]struct{}
+	unsubscribeTimer  *time.Timer
+	liveSubscribed    bool
+	summaryTimer      *time.Timer
+	summarySubscribed bool
 }
 
 func newDeviceTelemetry() *deviceTelemetry {
@@ -236,15 +239,20 @@ func (s *Server) subscribeDeviceTelemetry(client *ClientConn) (<-chan telemetryE
 				t.unsubscribeTimer = time.AfterFunc(telemetryUnsubscribeGrace, func() {
 					t.mu.Lock()
 					shouldDisable := len(t.watchers) == 0 && t.liveSubscribed
+					keepSummary := t.summarySubscribed
 					if shouldDisable {
 						t.liveSubscribed = false
 					}
 					t.unsubscribeTimer = nil
 					t.mu.Unlock()
 					if shouldDisable {
+						intervalMs := 0
+						if keepSummary {
+							intervalMs = telemetryLiveIntervalMs
+						}
 						_ = client.Send(&protocol.Message{
 							Type:              protocol.MsgMetricsSubscribe,
-							MetricsIntervalMs: 0,
+							MetricsIntervalMs: intervalMs,
 							MetricsDetail:     false,
 						})
 					}
@@ -252,6 +260,47 @@ func (s *Server) subscribeDeviceTelemetry(client *ClientConn) (<-chan telemetryE
 			}
 			t.mu.Unlock()
 		})
+	}
+}
+
+// touchDashboardTelemetry keeps lightweight summary metrics (detail=false)
+// streaming at 2s cadence while the homepage dashboard is actively polling,
+// then automatically returns devices to idle cadence once polling stops.
+func (s *Server) touchDashboardTelemetry(clients []*ClientConn) {
+	for _, client := range clients {
+		if client == nil {
+			continue
+		}
+		t := client.telemetryState()
+		t.mu.Lock()
+		if t.summaryTimer != nil {
+			t.summaryTimer.Stop()
+		}
+		needEnable := !t.summarySubscribed && !t.liveSubscribed
+		t.summarySubscribed = true
+		c := client
+		t.summaryTimer = time.AfterFunc(telemetryDashboardLease, func() {
+			t.mu.Lock()
+			shouldDisable := t.summarySubscribed && !t.liveSubscribed
+			t.summarySubscribed = false
+			t.summaryTimer = nil
+			t.mu.Unlock()
+			if shouldDisable {
+				_ = c.Send(&protocol.Message{
+					Type:              protocol.MsgMetricsSubscribe,
+					MetricsIntervalMs: 0,
+					MetricsDetail:     false,
+				})
+			}
+		})
+		t.mu.Unlock()
+		if needEnable {
+			_ = client.Send(&protocol.Message{
+				Type:              protocol.MsgMetricsSubscribe,
+				MetricsIntervalMs: telemetryLiveIntervalMs,
+				MetricsDetail:     false,
+			})
+		}
 	}
 }
 
