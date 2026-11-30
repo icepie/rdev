@@ -267,21 +267,23 @@ jobs:
         if: matrix.target == 'aarch64-pc-windows-msvc'
         shell: pwsh
         run: |
-          if (Get-Command pkg-config -ErrorAction SilentlyContinue) {
-            pkg-config --version
-            exit 0
+          $exe = Get-Command pkg-config.exe -ErrorAction SilentlyContinue
+          if (-not $exe) {
+            for ($i = 1; $i -le 3; $i++) {
+              choco install pkgconfiglite --yes --no-progress
+              if ($LASTEXITCODE -eq 0) {
+                $exe = Get-Command pkg-config.exe -ErrorAction SilentlyContinue
+                if ($exe) { break }
+              }
+              Write-Warning "choco install pkgconfiglite attempt $i failed (exit $LASTEXITCODE); retrying..."
+              Start-Sleep -Seconds (5 * $i)
+            }
           }
-          for ($i = 1; $i -le 3; $i++) {
-            choco install pkgconfiglite --yes --no-progress
-            if ($LASTEXITCODE -eq 0) { exit 0 }
-            Write-Warning "choco install pkgconfiglite attempt $i failed (exit $LASTEXITCODE); retrying..."
-            Start-Sleep -Seconds (5 * $i)
+          if (-not $exe) {
+            throw 'Failed to install pkg-config.exe'
           }
-          if (Test-Path 'C:\Strawberry\c\bin\pkg-config.bat') {
-            'C:\Strawberry\c\bin' | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
-            exit 0
-          }
-          throw 'Failed to install pkg-config'
+          Write-Output "Using pkg-config: $($exe.Source)"
+          & $exe.Source --version
 
       - uses: android-actions/setup-android@v4
         if: matrix.android == true
