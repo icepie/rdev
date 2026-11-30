@@ -71,6 +71,13 @@ const (
 	// GPU desktop tunnel over shared TCP/KCP transport.
 	MsgGPUDesktopTunnel MessageType = "gpu_desktop_tunnel"
 
+	// Host telemetry & monitoring (Beszel-style details, metrics, on-demand inspect)
+	MsgHostProfile       MessageType = "host_profile"        // C->S: static host hardware/OS profile
+	MsgHostMetrics       MessageType = "host_metrics"        // C->S: periodic/live telemetry sample
+	MsgMetricsSubscribe  MessageType = "metrics_subscribe"   // S->C: adjust live sampling interval & detail mode
+	MsgHostInspect       MessageType = "host_inspect"        // S->C: on-demand profile refresh or top processes
+	MsgHostInspectResult MessageType = "host_inspect_result" // C->S: on-demand inspect result
+
 	// Legacy text-frame data types (kept for reference, use binary frames instead)
 	MsgData       MessageType = "data"
 	MsgStderrData MessageType = "stderr"
@@ -240,6 +247,14 @@ type Message struct {
 	// Native Cua request/response; payloads are JSON objects, not base64.
 	CuaRequest json.RawMessage `json:"cuaRequest,omitempty"`
 	CuaResult  json.RawMessage `json:"cuaResult,omitempty"`
+
+	// Host telemetry & monitoring
+	HostProfile       *HostProfile       `json:"hostProfile,omitempty"`
+	HostMetrics       *HostMetrics       `json:"hostMetrics,omitempty"`
+	MetricsIntervalMs int                `json:"metricsIntervalMs,omitempty"`
+	MetricsDetail     bool               `json:"metricsDetail,omitempty"`
+	InspectAction     string             `json:"inspectAction,omitempty"`
+	InspectResult     *HostInspectResult `json:"inspectResult,omitempty"`
 
 	// Legacy fields (text frames)
 	Data   string `json:"data,omitempty"`

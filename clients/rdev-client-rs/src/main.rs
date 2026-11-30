@@ -48,6 +48,7 @@ struct ClientRuntime<'a> {
     rtc: &'a rdev_client_rs::desktop_rtc::DesktopRtcManager,
     file_rtc: &'a rdev_client_rs::file_rtc::FileRtcManager,
     terminal_rtc: &'a rdev_client_rs::terminal_rtc::TerminalRtcManager,
+    telemetry: &'a rdev_client_rs::telemetry::TelemetryRunner,
 }
 struct DesktopRtcCleanup(rdev_client_rs::desktop_rtc::DesktopRtcManager);
 
@@ -376,6 +377,8 @@ async fn run_once(
     let _rtc_cleanup = DesktopRtcCleanup(desktop_rtc.clone());
     let terminal_rtc = rdev_client_rs::terminal_rtc::TerminalRtcManager::new(sessions.clone());
     let _terminal_rtc_cleanup = TerminalRtcCleanup(terminal_rtc.clone());
+    let telemetry = rdev_client_rs::telemetry::TelemetryRunner::new();
+    let _telemetry_cleanup = rdev_client_rs::telemetry::TelemetryCleanup(telemetry.clone());
     let mut registered = false;
 
     let register = registration_message(args, instance_id);
@@ -413,6 +416,7 @@ async fn run_once(
                             rtc: &desktop_rtc,
                             file_rtc: &rtc,
                             terminal_rtc: &terminal_rtc,
+                            telemetry: &telemetry,
                             gpu_tunnel_device_tx,
                             connect_printed: connect_printed.clone(),
                             tunnel_base: &tunnel_base,
@@ -566,6 +570,8 @@ async fn run_once_stream(
     let _rtc_cleanup = DesktopRtcCleanup(desktop_rtc.clone());
     let terminal_rtc = rdev_client_rs::terminal_rtc::TerminalRtcManager::new(sessions.clone());
     let _terminal_rtc_cleanup = TerminalRtcCleanup(terminal_rtc.clone());
+    let telemetry = rdev_client_rs::telemetry::TelemetryRunner::new();
+    let _telemetry_cleanup = rdev_client_rs::telemetry::TelemetryCleanup(telemetry.clone());
     let mut registered = false;
     let register = registration_message(args, instance_id);
     stream_frame::write_frame(
@@ -605,7 +611,7 @@ async fn run_once_stream(
                 match frame.kind {
                     stream_frame::KIND_JSON => {
                         let text = String::from_utf8(frame.payload)?;
-                        let runtime = ClientRuntime { args, server_host, desktop_enabled, gpu_tunnel_device_tx, connect_printed: connect_printed.clone(), tunnel_base: &tunnel_base, rtc: &desktop_rtc, file_rtc: &rtc, terminal_rtc: &terminal_rtc };
+                        let runtime = ClientRuntime { args, server_host, desktop_enabled, gpu_tunnel_device_tx, connect_printed: connect_printed.clone(), tunnel_base: &tunnel_base, rtc: &desktop_rtc, file_rtc: &rtc, terminal_rtc: &terminal_rtc, telemetry: &telemetry };
                         if handle_text(&text, runtime, modules, &sessions, &forwards, &files, &out_tx).await? {
                             registered = true;
                         }
@@ -669,6 +675,7 @@ async fn handle_text(
                     .gpu_tunnel_device_tx
                     .send(Some(registered_id.to_string()));
             }
+            runtime.telemetry.start(out_tx.clone());
         }
         Some(MessageType::NewSession) => {
             let session_id = msg.session_id.clone();
@@ -778,6 +785,16 @@ async fn handle_text(
                     .rtc
                     .signal(msg, args.gpu_desktop_local.clone(), out_tx.clone());
             }
+        }
+        Some(MessageType::MetricsSubscribe) => {
+            runtime
+                .telemetry
+                .subscribe(msg.metrics_interval_ms, msg.metrics_detail);
+        }
+        Some(MessageType::HostInspect) => {
+            runtime
+                .telemetry
+                .handle_inspect(msg.request_id, msg.inspect_action, out_tx.clone());
         }
         other => debug!("ignored message type: {:?}", other),
     }

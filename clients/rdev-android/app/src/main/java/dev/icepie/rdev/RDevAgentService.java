@@ -65,6 +65,7 @@ public class RDevAgentService extends Service {
     private volatile int reconnectGeneration;
     private final Map<String, Socket> forwards = new HashMap<>();
     private int captureStopGeneration;
+    private AndroidTelemetryCollector telemetryCollector;
     private final SecureRandom reconnectRandom = new SecureRandom();
 
     @Override public void onCreate() {
@@ -74,6 +75,7 @@ public class RDevAgentService extends Service {
         loadIdentity(getSharedPreferences("rdev", MODE_PRIVATE));
 
         terminalManager = new AndroidTerminalManager(this);
+        telemetryCollector = new AndroidTelemetryCollector(this, this::sendText);
         acquireKeepAliveLocks();
         registerNetworkCallback();
         AndroidVideoHub.setDemandListener(this::handleVideoDemandChanged);
@@ -126,6 +128,9 @@ public class RDevAgentService extends Service {
 
     @Override public void onDestroy() {
         stopping = true;
+        if (telemetryCollector != null) {
+            telemetryCollector.stop();
+        }
         AndroidVideoHub.setDemandListener(null);
         AndroidVideoHub.setScreenshotProvider(null);
         if (capture != null) {
@@ -280,6 +285,7 @@ public class RDevAgentService extends Service {
             @Override public void onBinary(byte[] data) { if (!stopping && generation == reconnectGeneration) handleBinary(data, files); }
             @Override public void onClosed(Exception error) {
                 Log.i(TAG, "connection closed error=" + error);
+                if (telemetryCollector != null) telemetryCollector.stop();
                 files.closeAll();
                 closeAllForwards();
                 if (!stopping && generation == reconnectGeneration) scheduleReconnect();
@@ -360,6 +366,7 @@ public class RDevAgentService extends Service {
 				.put("type", "register")
 				.put("clientId", identityClientId)
 				.put("displayName", resolveDisplayName(prefs))
+				.put("clientOS", "android")
 				.put("clientVersion", "android/" + BuildConfig.VERSION_NAME)
 				.put("instanceId", instanceId)
 				.put("deviceIdentity", deviceIdentity)
@@ -382,6 +389,13 @@ public class RDevAgentService extends Service {
                 String registeredId = msg.optString("clientId", getSharedPreferences("rdev", MODE_PRIVATE).getString("id", "android"));
                 Log.i(TAG, "registered as " + registeredId);
                 startTunnel(registeredId);
+                if (telemetryCollector != null) telemetryCollector.start();
+            } else if ("metrics_subscribe".equals(type)) {
+                if (telemetryCollector != null) {
+                    telemetryCollector.subscribe(msg.optInt("metricsIntervalMs", 0), msg.optBoolean("metricsDetail", false));
+                }
+            } else if ("host_inspect".equals(type)) {
+                if (telemetryCollector != null) telemetryCollector.handleInspect(msg);
             } else if ("desktop_start".equals(type)) {
                 sendDesktopReady(msg.optString("sessionId", ""));
             } else if ("new_session".equals(type)) {

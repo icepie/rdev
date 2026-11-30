@@ -10,6 +10,7 @@ import { AppShell } from "./shell/AppShell";
 import { DevicesProvider } from "./lib/devices";
 import { UnauthorizedHandler } from "./shell/UnauthorizedHandler";
 const DashboardPage = lazy(() => import("./pages/Dashboard").then((m) => ({ default: m.DashboardPage })));
+const MonitorPage = lazy(() => import("./pages/Monitor").then((m) => ({ default: m.MonitorPage })));
 const AgentPage = lazy(() => import("./pages/Agent").then((m) => ({ default: m.AgentPage })));
 const TerminalPage = lazy(() => import("./pages/Terminal").then((m) => ({ default: m.TerminalPage })));
 const SessionsPage = lazy(() => import("./pages/Sessions").then((m) => ({ default: m.SessionsPage })));
@@ -29,7 +30,7 @@ function TitleSync() {
   const { pathname } = useLocation();
   useEffect(() => {
     const titles: Record<string, string> = {
-      "/browser": "nav.browser", "/terminal": "title.terminal", "/remote-desktop": "title.desktop",
+      "/monitor": "title.monitor", "/browser": "nav.browser", "/terminal": "title.terminal", "/remote-desktop": "title.desktop",
       "/batch": "title.batch", "/sessions": "title.sessions", "/files": "title.files", "/tasks": "tasks.title",
     };
     document.title = pathname === "/agent" || pathname.startsWith("/agent/") ? `RDev - ${t("nav.agent")}` : t(titles[pathname] ?? (pathname.startsWith("/tasks/") ? "tasks.title" : "title.index"));
@@ -51,6 +52,7 @@ createRoot(document.getElementById("root")!).render(
                 <Routes>
                   <Route element={<AppShell />}>
                     <Route path="/" element={<DashboardPage />} />
+                    <Route path="/monitor" element={<MonitorPage />} />
                     <Route path="/browser" element={<BrowserPage />} />
                     <Route path="/agent/:threadId?" element={<AgentPage />} />
                     <Route path="/terminal" element={<TerminalPage />} />

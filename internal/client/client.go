@@ -17,6 +17,7 @@ import (
 	"github.com/lxzan/gws"
 	gossh "golang.org/x/crypto/ssh"
 	"rdev/internal/protocol"
+	"rdev/internal/telemetry"
 )
 
 const (
@@ -137,6 +138,9 @@ type Client struct {
 	downloadFingerprints downloadFingerprintCache
 	fileRTC              map[string]*fileRTCSession // guarded by mu
 	desktopSessions      map[string]*desktopSession
+	telemetryCollector   *telemetry.Collector
+	telemetryStop        chan struct{}
+	telemetrySubCh       chan telemetrySubscription
 	mu                   sync.Mutex
 	done                 chan struct{}
 	reconnectReset       chan struct{}

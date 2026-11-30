@@ -97,6 +97,16 @@ pub enum MessageType {
     FileRTCSignal,
     #[serde(rename = "gpu_desktop_tunnel")]
     GpuDesktopTunnel,
+    #[serde(rename = "host_profile")]
+    HostProfile,
+    #[serde(rename = "host_metrics")]
+    HostMetrics,
+    #[serde(rename = "metrics_subscribe")]
+    MetricsSubscribe,
+    #[serde(rename = "host_inspect")]
+    HostInspect,
+    #[serde(rename = "host_inspect_result")]
+    HostInspectResult,
     #[serde(other)]
     Unknown,
 }
@@ -238,6 +248,18 @@ pub struct Message {
     // None keeps older servers' STUN default; Some([]) requests host candidates only.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ice_servers: Option<Vec<IceServer>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub host_profile: Option<serde_json::Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub host_metrics: Option<serde_json::Value>,
+    #[serde(default, skip_serializing_if = "is_zero_i32")]
+    pub metrics_interval_ms: i32,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub metrics_detail: bool,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub inspect_action: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub inspect_result: Option<serde_json::Value>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]

@@ -64,7 +64,7 @@ it("renders display names with distinct IDs and falls back for unnamed devices",
     "Build hosthost/one", "Build hosthost/two", "legacy", "empty", "same",
   ]);
   const row = deviceRows()[0];
-  const routes = ["terminal", "remote-desktop", "files", "agent"].map(page => `/${page}?device=host%2Fone`);
+  const routes = ["monitor", "monitor", "terminal", "remote-desktop", "files", "agent"].map(page => `/${page}?device=host%2Fone`);
   expect([...row.querySelectorAll("a")].map(link => link.getAttribute("href"))).toEqual(routes);
   devices = devices.map(device => device.id === "host/one" ? { ...device, displayName: "Renamed host" } : device);
   await act(render);

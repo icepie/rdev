@@ -15,6 +15,7 @@ pub mod rdev_desktop_service;
 pub mod session;
 pub mod sftp;
 pub mod stream_frame;
+pub mod telemetry;
 pub mod terminal_rtc;
 pub mod updater;
 pub mod version;

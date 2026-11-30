@@ -176,4 +176,32 @@ func (s *Server) HandleMetrics(w http.ResponseWriter, r *http.Request) {
 	gauge("rdev_schedule_storage_fault", "Whether scheduler persistence has a known fault.", schedulerFault)
 	gauge("rdev_history_faults", "Known history storage faults.", int64(h.History.Faulted))
 	_, _ = fmt.Fprintf(w, "# HELP rdev_transfer_failures_total File transfer failures observed since process start.\n# TYPE rdev_transfer_failures_total counter\nrdev_transfer_failures_total{reason=\"device\"} %d\nrdev_transfer_failures_total{reason=\"transport\"} %d\n", h.TransferFailures.Device, h.TransferFailures.Transport)
+
+	if samples := s.collectDevicePromSamples(); len(samples) > 0 {
+		_, _ = fmt.Fprintln(w, "# HELP rdev_device_cpu_percent Connected device CPU usage percentage.")
+		_, _ = fmt.Fprintln(w, "# TYPE rdev_device_cpu_percent gauge")
+		for _, item := range samples {
+			_, _ = fmt.Fprintf(w, "rdev_device_cpu_percent{device=\"%s\"} %.2f\n", promLabelEscape(item.id), item.summary.CPU)
+		}
+		_, _ = fmt.Fprintln(w, "# HELP rdev_device_memory_percent Connected device memory usage percentage.")
+		_, _ = fmt.Fprintln(w, "# TYPE rdev_device_memory_percent gauge")
+		for _, item := range samples {
+			_, _ = fmt.Fprintf(w, "rdev_device_memory_percent{device=\"%s\"} %.2f\n", promLabelEscape(item.id), item.summary.MemPct)
+		}
+		_, _ = fmt.Fprintln(w, "# HELP rdev_device_disk_percent Connected device primary disk usage percentage.")
+		_, _ = fmt.Fprintln(w, "# TYPE rdev_device_disk_percent gauge")
+		for _, item := range samples {
+			_, _ = fmt.Fprintf(w, "rdev_device_disk_percent{device=\"%s\"} %.2f\n", promLabelEscape(item.id), item.summary.DiskPct)
+		}
+		_, _ = fmt.Fprintln(w, "# HELP rdev_device_net_rx_bytes_per_sec Connected device network receive rate in bytes/sec.")
+		_, _ = fmt.Fprintln(w, "# TYPE rdev_device_net_rx_bytes_per_sec gauge")
+		for _, item := range samples {
+			_, _ = fmt.Fprintf(w, "rdev_device_net_rx_bytes_per_sec{device=\"%s\"} %d\n", promLabelEscape(item.id), item.summary.NetRxBps)
+		}
+		_, _ = fmt.Fprintln(w, "# HELP rdev_device_net_tx_bytes_per_sec Connected device network transmit rate in bytes/sec.")
+		_, _ = fmt.Fprintln(w, "# TYPE rdev_device_net_tx_bytes_per_sec gauge")
+		for _, item := range samples {
+			_, _ = fmt.Fprintf(w, "rdev_device_net_tx_bytes_per_sec{device=\"%s\"} %d\n", promLabelEscape(item.id), item.summary.NetTxBps)
+		}
+	}
 }

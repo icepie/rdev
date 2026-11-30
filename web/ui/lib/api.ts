@@ -119,6 +119,144 @@ export function forgetDevicePassword(deviceId: string) {
 
 /* ── Device list (shared shape with /api/clients) ── */
 
+export interface MetricsSummary {
+  ts: number;
+  uptimeSec?: number;
+  cpu: number;
+  memPct: number;
+  diskPct: number;
+  netRxBps?: number;
+  netTxBps?: number;
+  load1?: number;
+  tempMax?: number;
+  batteryPct?: number;
+  batteryState?: string;
+  gpuPct?: number;
+  osName?: string;
+  arch?: string;
+  clientFlavor?: string;
+}
+
+export interface HostGPUInfo {
+  id?: string;
+  name: string;
+  memTotalMB?: number;
+}
+
+export interface HostProfile {
+  collectedAt?: string;
+  hostname?: string;
+  clientFlavor?: string;
+  os?: string;
+  osName?: string;
+  kernel?: string;
+  arch?: string;
+  hostModel?: string;
+  cpuModel?: string;
+  cpuCores?: number;
+  cpuThreads?: number;
+  cpuSockets?: number;
+  memoryTotal?: number;
+  swapTotal?: number;
+  bootTime?: number;
+  timezone?: string;
+  localIps?: string[];
+  gpus?: HostGPUInfo[];
+}
+
+export interface HostDiskMetric {
+  mountpoint: string;
+  device?: string;
+  fsType?: string;
+  total: number;
+  used: number;
+  pct: number;
+  readBps?: number;
+  writeBps?: number;
+}
+
+export interface HostNetMetric {
+  name: string;
+  addrs?: string[];
+  rxBps?: number;
+  txBps?: number;
+  totalRx?: number;
+  totalTx?: number;
+}
+
+export interface HostGPUMetric {
+  id: string;
+  name: string;
+  usagePct: number;
+  memUsedMB?: number;
+  memTotalMB?: number;
+  tempC?: number;
+  powerW?: number;
+}
+
+export interface HostMetrics {
+  ts: number;
+  uptimeSec?: number;
+  cpu: number;
+  cpuBreakdown?: number[];
+  cpuPerCore?: number[];
+  loadAvg?: [number, number, number];
+  hasLoadAvg?: boolean;
+  memTotal: number;
+  memUsed: number;
+  memBuffCache?: number;
+  memPct: number;
+  swapTotal?: number;
+  swapUsed?: number;
+  diskTotal?: number;
+  diskUsed?: number;
+  diskPct?: number;
+  diskReadBps?: number;
+  diskWriteBps?: number;
+  disks?: HostDiskMetric[];
+  netRxBps?: number;
+  netTxBps?: number;
+  netRxTotal?: number;
+  netTxTotal?: number;
+  netIfaces?: HostNetMetric[];
+  temperatures?: Record<string, number>;
+  batteryPct?: number;
+  batteryState?: string;
+  gpus?: HostGPUMetric[];
+  clientRss?: number;
+}
+
+export interface HostProcess {
+  pid: number;
+  name: string;
+  user?: string;
+  cpuPct: number;
+  memBytes: number;
+  memPct: number;
+  command?: string;
+}
+
+export interface DeviceTelemetrySnapshot {
+  device: string;
+  displayName?: string;
+  online: boolean;
+  os?: string;
+  version?: string;
+  connectedAt?: string;
+  profile?: HostProfile | null;
+  latest?: HostMetrics | null;
+  history?: HostMetrics[];
+  liveHistory?: HostMetrics[];
+  error?: string;
+}
+
+export interface HostInspectResult {
+  action: string;
+  profile?: HostProfile;
+  processes?: HostProcess[];
+  error?: string;
+}
+
 export interface DeviceInfo {
   fileOperations?: string[];
   id: string;
@@ -132,9 +270,36 @@ export interface DeviceInfo {
   password?: string;
   connectedAt: string;
   remoteAddr?: string;
+  metrics?: MetricsSummary | null;
   [k: string]: unknown;
 }
 
 export function fetchDevices(signal?: AbortSignal): Promise<DeviceInfo[]> {
   return apiJSON<DeviceInfo[]>("/api/clients", { signal });
+}
+
+export function fetchDeviceTelemetry(
+  deviceId: string,
+  signal?: AbortSignal,
+): Promise<DeviceTelemetrySnapshot> {
+  return apiJSON<DeviceTelemetrySnapshot>(
+    `/api/telemetry?device=${encodeURIComponent(deviceId)}`,
+    { signal },
+  );
+}
+
+export function inspectDevice(
+  deviceId: string,
+  action: "profile" | "processes",
+  signal?: AbortSignal,
+): Promise<HostInspectResult> {
+  return apiJSON<HostInspectResult>(
+    `/api/telemetry/inspect?device=${encodeURIComponent(deviceId)}`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ action }),
+      signal,
+    },
+  );
 }

@@ -31,6 +31,7 @@ import { useRailControl } from "../lib/rail-control";
  * down the left edge, settings controls pinned to the bottom. */
 const NAV_ITEMS = [
   { to: "/", key: "nav.dashboard", icon: "Home", end: true },
+  { to: "/monitor", key: "nav.monitor", icon: "BarChart" },
   { to: "/terminal", key: "nav.terminal", icon: "Terminal" },
   { to: "/remote-desktop", key: "nav.desktop", icon: "Monitor" },
   { to: "/batch", key: "nav.batch", icon: "Workflow" },

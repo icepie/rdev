@@ -593,6 +593,7 @@ func (c *Client) teardownState() (uploads []*managedUpload, desktops map[string]
 	}
 	desktops = c.desktopSessions
 	c.desktopSessions = make(map[string]*desktopSession)
+	c.stopTelemetryLoopLocked()
 	c.conn = nil
 	c.transport = nil
 	return uploads, desktops
@@ -632,6 +633,7 @@ func (c *Client) handleMessage(msg *protocol.Message) {
 		c.httpHost = msg.HTTPHost
 		c.tunnelBase = msg.TunnelBase
 		c.reconnectBackoffReset()
+		c.startTelemetryLoop()
 		if c.OnConnect != nil {
 			c.OnConnect(c)
 		}
@@ -683,6 +685,10 @@ func (c *Client) handleMessage(msg *protocol.Message) {
 		c.handleDesktopClipboard(msg)
 	case protocol.MsgDesktopClose:
 		c.handleDesktopClose(msg.SessionID)
+	case protocol.MsgMetricsSubscribe:
+		c.handleMetricsSubscribe(msg)
+	case protocol.MsgHostInspect:
+		go c.handleHostInspect(msg)
 	}
 }
 

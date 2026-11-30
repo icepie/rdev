@@ -90,6 +90,7 @@ type ClientConn struct {
 	TerminalRTC       bool
 	Desktop           *protocol.DesktopCapabilities
 	ConfinedDownloads bool
+	Telemetry         *deviceTelemetry
 	writeMu           sync.Mutex
 	mu                sync.Mutex
 }
@@ -145,9 +146,11 @@ type Server struct {
 	fileResults         map[string]chan *protocol.Message
 	fileRequests        map[string]*fileRequestRoute
 	fileTasks           map[string]*fileTaskRoute
-	mediaMu             sync.Mutex
-	mediaGrants         map[string]mediaGrant
-	mediaSlots          chan struct{}
+	mediaMu                 sync.Mutex
+	mediaGrants             map[string]mediaGrant
+	mediaSlots              chan struct{}
+	telemetryInspectMu      sync.Mutex
+	telemetryInspectWaiters map[string]chan *protocol.HostInspectResult
 	fileMu              sync.RWMutex
 	agentFileReqs       map[string]chan *protocol.Message
 	agentFileTasks      map[string]*agentFileTask
@@ -623,6 +626,12 @@ func (s *Server) handleClientMessage(client *ClientConn, msg *protocol.Message) 
 		s.handleDesktopRTCSignal(client, msg)
 	case protocol.MsgTerminalRTCSignal:
 		s.handleTerminalRTCSignal(client, msg)
+	case protocol.MsgHostProfile:
+		s.handleHostProfile(client, msg)
+	case protocol.MsgHostMetrics:
+		s.handleHostMetrics(client, msg)
+	case protocol.MsgHostInspectResult:
+		s.handleHostInspectResult(msg)
 	}
 }
 

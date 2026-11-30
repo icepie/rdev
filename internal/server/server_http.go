@@ -34,6 +34,7 @@ func (s *Server) HandleAPI(w http.ResponseWriter, r *http.Request) {
 		FileOperations []string                      `json:"fileOperations,omitempty"`
 		Desktop        *protocol.DesktopCapabilities `json:"desktop,omitempty"`
 		GPUDesktop     bool                          `json:"gpuDesktop,omitempty"`
+		Metrics        *protocol.MetricsSummary      `json:"metrics,omitempty"`
 	}
 
 	/* ?passwords=1 includes each device's access password: the endpoint is
@@ -61,6 +62,7 @@ func (s *Server) HandleAPI(w http.ResponseWriter, r *http.Request) {
 			Desktop:        cloneDesktopCapabilities(c.Desktop),
 			FileOperations: c.FileOperations,
 			GPUDesktop:     s.clientGPUDesktopAvailable(c),
+			Metrics:        c.telemetrySummary(),
 		}
 		if includePasswords {
 			info.Password = c.Password
@@ -142,6 +144,7 @@ func (s *Server) HandleTerminalAPI(w http.ResponseWriter, r *http.Request) {
 		FileOperations []string                      `json:"fileOperations,omitempty"`
 		Desktop        *protocol.DesktopCapabilities `json:"desktop,omitempty"`
 		GPUDesktop     bool                          `json:"gpuDesktop,omitempty"`
+		Metrics        *protocol.MetricsSummary      `json:"metrics,omitempty"`
 	}
 
 	devices := make([]deviceInfo, 0, len(s.clients))
@@ -157,6 +160,7 @@ func (s *Server) HandleTerminalAPI(w http.ResponseWriter, r *http.Request) {
 			Desktop:        cloneDesktopCapabilities(c.Desktop),
 			FileOperations: c.FileOperations,
 			GPUDesktop:     s.clientGPUDesktopAvailable(c),
+			Metrics:        c.telemetrySummary(),
 		})
 	}
 

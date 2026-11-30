@@ -1,0 +1,191 @@
+package protocol
+
+import "math"
+
+// HostGPUInfo describes a static GPU device detected on the host.
+type HostGPUInfo struct {
+	ID         string  `json:"id,omitempty"`
+	Name       string  `json:"name"`
+	MemTotalMB float64 `json:"memTotalMB,omitempty"`
+}
+
+// HostProfile is the static/slow-changing host details snapshot (analogous to
+// Beszel's system.Details). Sent once after registration and on manual refresh.
+type HostProfile struct {
+	CollectedAt  string        `json:"collectedAt,omitempty"`
+	Hostname     string        `json:"hostname,omitempty"`
+	ClientFlavor string        `json:"clientFlavor,omitempty"` // "go" | "rust" | "android"
+	OS           string        `json:"os,omitempty"`           // canonical GOOS: linux/darwin/windows/android/freebsd
+	OSName       string        `json:"osName,omitempty"`       // e.g. "Ubuntu 24.04.1 LTS", "macOS 15.2"
+	Kernel       string        `json:"kernel,omitempty"`
+	Arch         string        `json:"arch,omitempty"`
+	HostModel    string        `json:"hostModel,omitempty"`
+	CPUModel     string        `json:"cpuModel,omitempty"`
+	CPUCores     int           `json:"cpuCores,omitempty"`
+	CPUThreads   int           `json:"cpuThreads,omitempty"`
+	CPUSockets   int           `json:"cpuSockets,omitempty"`
+	MemoryTotal  uint64        `json:"memoryTotal,omitempty"`
+	SwapTotal    uint64        `json:"swapTotal,omitempty"`
+	BootTime     uint64        `json:"bootTime,omitempty"`
+	Timezone     string        `json:"timezone,omitempty"`
+	LocalIPs     []string      `json:"localIps,omitempty"`
+	GPUs         []HostGPUInfo `json:"gpus,omitempty"`
+}
+
+// HostDiskMetric reports space usage and optional I/O throughput for one mount.
+type HostDiskMetric struct {
+	Mountpoint string  `json:"mountpoint"`
+	Device     string  `json:"device,omitempty"`
+	FSType     string  `json:"fsType,omitempty"`
+	Total      uint64  `json:"total"`
+	Used       uint64  `json:"used"`
+	Pct        float64 `json:"pct"`
+	ReadBps    uint64  `json:"readBps,omitempty"`
+	WriteBps   uint64  `json:"writeBps,omitempty"`
+}
+
+// HostNetMetric reports per-interface addresses and throughput counters.
+type HostNetMetric struct {
+	Name    string   `json:"name"`
+	Addrs   []string `json:"addrs,omitempty"`
+	RxBps   uint64   `json:"rxBps,omitempty"`
+	TxBps   uint64   `json:"txBps,omitempty"`
+	TotalRx uint64   `json:"totalRx,omitempty"`
+	TotalTx uint64   `json:"totalTx,omitempty"`
+}
+
+// HostGPUMetric reports live telemetry for a single GPU (Beszel GPUData model).
+type HostGPUMetric struct {
+	ID         string  `json:"id"`
+	Name       string  `json:"name"`
+	UsagePct   float64 `json:"usagePct"`
+	MemUsedMB  float64 `json:"memUsedMB,omitempty"`
+	MemTotalMB float64 `json:"memTotalMB,omitempty"`
+	TempC      float64 `json:"tempC,omitempty"`
+	PowerW     float64 `json:"powerW,omitempty"`
+}
+
+// HostMetrics is one time-series sample of host telemetry (analogous to
+// Beszel's system.Stats).
+type HostMetrics struct {
+	TS           int64              `json:"ts"` // unix milliseconds
+	UptimeSec    uint64             `json:"uptimeSec,omitempty"`
+	CPU          float64            `json:"cpu"`
+	CPUBreakdown []float64          `json:"cpuBreakdown,omitempty"` // [user, system, iowait, steal, idle, irq, softirq, nice]
+	CPUPerCore   []uint8            `json:"cpuPerCore,omitempty"`
+	LoadAvg      [3]float64         `json:"loadAvg,omitempty"`
+	HasLoadAvg   bool               `json:"hasLoadAvg,omitempty"`
+	MemTotal     uint64             `json:"memTotal"`
+	MemUsed      uint64             `json:"memUsed"`
+	MemBuffCache uint64             `json:"memBuffCache,omitempty"`
+	MemPct       float64            `json:"memPct"`
+	SwapTotal    uint64             `json:"swapTotal,omitempty"`
+	SwapUsed     uint64             `json:"swapUsed,omitempty"`
+	DiskTotal    uint64             `json:"diskTotal,omitempty"`
+	DiskUsed     uint64             `json:"diskUsed,omitempty"`
+	DiskPct      float64            `json:"diskPct,omitempty"`
+	DiskReadBps  uint64             `json:"diskReadBps,omitempty"`
+	DiskWriteBps uint64             `json:"diskWriteBps,omitempty"`
+	Disks        []HostDiskMetric   `json:"disks,omitempty"`
+	NetRxBps     uint64             `json:"netRxBps,omitempty"`
+	NetTxBps     uint64             `json:"netTxBps,omitempty"`
+	NetRxTotal   uint64             `json:"netRxTotal,omitempty"`
+	NetTxTotal   uint64             `json:"netTxTotal,omitempty"`
+	NetIfaces    []HostNetMetric    `json:"netIfaces,omitempty"`
+	Temperatures map[string]float64 `json:"temperatures,omitempty"`
+	BatteryPct   *float64           `json:"batteryPct,omitempty"`
+	BatteryState string             `json:"batteryState,omitempty"`
+	GPUs         []HostGPUMetric    `json:"gpus,omitempty"`
+	ClientRSS    uint64             `json:"clientRss,omitempty"`
+}
+
+// MetricsSummary is the compact per-device summary embedded on /api/clients
+// (analogous to Beszel's system.Info for the All Systems table).
+type MetricsSummary struct {
+	TS           int64    `json:"ts"`
+	UptimeSec    uint64   `json:"uptimeSec,omitempty"`
+	CPU          float64  `json:"cpu"`
+	MemPct       float64  `json:"memPct"`
+	DiskPct      float64  `json:"diskPct"`
+	NetRxBps     uint64   `json:"netRxBps,omitempty"`
+	NetTxBps     uint64   `json:"netTxBps,omitempty"`
+	Load1        *float64 `json:"load1,omitempty"`
+	TempMax      *float64 `json:"tempMax,omitempty"`
+	BatteryPct   *float64 `json:"batteryPct,omitempty"`
+	BatteryState string   `json:"batteryState,omitempty"`
+	GpuPct       *float64 `json:"gpuPct,omitempty"`
+	OSName       string   `json:"osName,omitempty"`
+	Arch         string   `json:"arch,omitempty"`
+	ClientFlavor string   `json:"clientFlavor,omitempty"`
+}
+
+// HostProcess is one row in the on-demand Top processes table.
+type HostProcess struct {
+	PID      int32   `json:"pid"`
+	Name     string  `json:"name"`
+	User     string  `json:"user,omitempty"`
+	CPUPct   float64 `json:"cpuPct"`
+	MemBytes uint64  `json:"memBytes"`
+	MemPct   float64 `json:"memPct"`
+	Command  string  `json:"command,omitempty"`
+}
+
+// HostInspectResult carries an on-demand host_inspect response.
+type HostInspectResult struct {
+	Action    string        `json:"action"` // "profile" | "processes"
+	Profile   *HostProfile  `json:"profile,omitempty"`
+	Processes []HostProcess `json:"processes,omitempty"`
+	Error     string        `json:"error,omitempty"`
+}
+
+// SummarizeMetrics distills a full HostMetrics + optional HostProfile into the
+// compact table summary used by /api/clients.
+func SummarizeMetrics(m *HostMetrics, p *HostProfile) *MetricsSummary {
+	if m == nil {
+		return nil
+	}
+	s := &MetricsSummary{
+		TS:           m.TS,
+		UptimeSec:    m.UptimeSec,
+		CPU:          m.CPU,
+		MemPct:       m.MemPct,
+		DiskPct:      m.DiskPct,
+		NetRxBps:     m.NetRxBps,
+		NetTxBps:     m.NetTxBps,
+		BatteryState: m.BatteryState,
+	}
+	if m.HasLoadAvg {
+		v := m.LoadAvg[0]
+		s.Load1 = &v
+	}
+	if m.BatteryPct != nil {
+		v := *m.BatteryPct
+		s.BatteryPct = &v
+	}
+	if len(m.Temperatures) > 0 {
+		maxT := math.Inf(-1)
+		for _, t := range m.Temperatures {
+			if t > maxT && t > 0 && t < 200 {
+				maxT = t
+			}
+		}
+		if !math.IsInf(maxT, -1) {
+			s.TempMax = &maxT
+		}
+	}
+	if len(m.GPUs) > 0 {
+		maxG := 0.0
+		for _, g := range m.GPUs {
+			if g.UsagePct > maxG {
+				maxG = g.UsagePct
+			}
+		}
+		s.GpuPct = &maxG
+	}
+	if p != nil {
+		s.OSName = p.OSName
+		s.Arch = p.Arch
+		s.ClientFlavor = p.ClientFlavor
+	}
+	return s
+}

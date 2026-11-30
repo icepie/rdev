@@ -41,6 +41,8 @@ import { Icon } from "../components/icon";
 import { OsIcon } from "../components/os-icon";
 import { CodeBlock } from "../components/code-block";
 import { Switch } from "../components/switch";
+import { MetricMeter } from "../components/monitor/metric-meter";
+import { formatRate, formatUptime } from "../components/monitor/format";
 import { useCopy } from "../lib/clipboard";
 import { COARSE_POINTER_HEADER_ICON_BUTTON_CLASS } from "../components/coarse-pointer-sizing";
 
@@ -69,6 +71,10 @@ interface DesktopCaps {
 }
 
 type ClientFlavor = "go" | "rs";
+type DeviceViewMode = "table" | "grid";
+type DeviceSortKey = "default" | "name" | "cpu" | "memory" | "disk" | "net" | "connected";
+
+const DASHBOARD_VIEW_KEY = "rdev.dashboard.viewMode";
 
 function shellQuote(value: string): string {
   return `'${value.replaceAll("'", "'\\''")}'`;
@@ -250,6 +256,43 @@ export function DashboardPage() {
   const { open: openMobileNav } = useContext(MobileNavContext);
   const { devices, loading: devicesLoading, error: devicesError, refresh: refreshDevices } = useDevices();
   const [deviceQuery, setDeviceQuery] = useState("");
+  const [viewMode, setViewMode] = useState<DeviceViewMode>(() => {
+    try {
+      return localStorage.getItem(DASHBOARD_VIEW_KEY) === "grid" ? "grid" : "table";
+    } catch {
+      return "table";
+    }
+  });
+  const [sortKey, setSortKey] = useState<DeviceSortKey>("default");
+  const [sortDesc, setSortDesc] = useState(false);
+
+  const handleViewMode = (mode: DeviceViewMode) => {
+    setViewMode(mode);
+    try {
+      localStorage.setItem(DASHBOARD_VIEW_KEY, mode);
+    } catch {
+      /* ignore storage errors */
+    }
+  };
+
+  const toggleSort = (key: DeviceSortKey) => {
+    if (sortKey === key) {
+      setSortDesc((prev) => !prev);
+    } else {
+      setSortKey(key);
+      setSortDesc(key === "cpu" || key === "memory" || key === "disk" || key === "net");
+    }
+  };
+
+  /* Beszel-style foreground live meter refresh (every 5s while tab visible). */
+  useEffect(() => {
+    if (devices.length === 0) return;
+    const timer = window.setInterval(() => {
+      if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
+      refreshDevices();
+    }, 5000);
+    return () => window.clearInterval(timer);
+  }, [devices.length, refreshDevices]);
 
   const [cfg, setCfg] = useState<Required<ServerConfig>>({
     sshPort: "2222",
@@ -426,17 +469,38 @@ export function DashboardPage() {
   ];
 
   const normalizedDeviceQuery = deviceQuery.trim().toLowerCase();
-  const visibleDevices = useMemo(
-    () =>
-      normalizedDeviceQuery
-        ? devices.filter((d) =>
-            [d.id, d.displayName, d.os, d.version].some((v) =>
-              v?.toLowerCase().includes(normalizedDeviceQuery),
-            ),
-          )
-        : devices,
-    [devices, normalizedDeviceQuery],
-  );
+  const visibleDevices = useMemo(() => {
+    const filtered = normalizedDeviceQuery
+      ? devices.filter((d) =>
+          [d.id, d.displayName, d.os, d.version, d.metrics?.osName].some((v) =>
+            v?.toLowerCase().includes(normalizedDeviceQuery),
+          ),
+        )
+      : devices;
+    if (sortKey === "default") return filtered;
+    const dir = sortDesc ? -1 : 1;
+    return filtered.slice().sort((a, b) => {
+      switch (sortKey) {
+        case "name":
+          return (a.displayName || a.id).localeCompare(b.displayName || b.id) * dir;
+        case "cpu":
+          return ((a.metrics?.cpu ?? -1) - (b.metrics?.cpu ?? -1)) * dir;
+        case "memory":
+          return ((a.metrics?.memPct ?? -1) - (b.metrics?.memPct ?? -1)) * dir;
+        case "disk":
+          return ((a.metrics?.diskPct ?? -1) - (b.metrics?.diskPct ?? -1)) * dir;
+        case "net": {
+          const an = (a.metrics?.netRxBps ?? 0) + (a.metrics?.netTxBps ?? 0);
+          const bn = (b.metrics?.netRxBps ?? 0) + (b.metrics?.netTxBps ?? 0);
+          return (an - bn) * dir;
+        }
+        case "connected":
+          return (new Date(a.connectedAt).getTime() - new Date(b.connectedAt).getTime()) * dir;
+        default:
+          return 0;
+      }
+    });
+  }, [devices, normalizedDeviceQuery, sortKey, sortDesc]);
 
   const flavorTags: { value: ClientFlavor; key: string }[] = [
     { value: "go", key: "index.clientCompat" },
@@ -541,6 +605,40 @@ export function DashboardPage() {
                 />
               </div>
             )}
+            <div
+              className="inline-flex shrink-0 rounded-md border border-border-seam bg-muted/40 p-0.5"
+              role="group"
+              aria-label={t("index.viewTable")}
+            >
+              <button
+                type="button"
+                aria-label={t("index.viewTable")}
+                aria-pressed={viewMode === "table"}
+                onClick={() => handleViewMode("table")}
+                className={cn(
+                  "flex size-7 cursor-pointer items-center justify-center rounded-sm transition-colors",
+                  viewMode === "table"
+                    ? "bg-background text-foreground shadow-xs"
+                    : "text-muted-foreground hover:text-foreground",
+                )}
+              >
+                <Icon name="ListView" className="size-3.5" />
+              </button>
+              <button
+                type="button"
+                aria-label={t("index.viewGrid")}
+                aria-pressed={viewMode === "grid"}
+                onClick={() => handleViewMode("grid")}
+                className={cn(
+                  "flex size-7 cursor-pointer items-center justify-center rounded-sm transition-colors",
+                  viewMode === "grid"
+                    ? "bg-background text-foreground shadow-xs"
+                    : "text-muted-foreground hover:text-foreground",
+                )}
+              >
+                <Icon name="GridView" className="size-3.5" />
+              </button>
+            </div>
             <Button
               variant="outline"
               size="sm"
@@ -553,15 +651,181 @@ export function DashboardPage() {
             </Button>
           </div>
         </CardHeader>
+        {viewMode === "grid" ? (
+          visibleDevices.length === 0 ? (
+            <div className="flex h-32 items-center justify-center text-center">
+              <div className="flex flex-col items-center gap-2 text-muted-foreground" role="status">
+                {devicesLoading && devices.length === 0 ? (
+                  <>
+                    <Icon name="Spinner" className="size-6 animate-spin motion-reduce:animate-none" />
+                    <span className="text-sm">{t("common.loading")}</span>
+                  </>
+                ) : (
+                  <>
+                    <Icon name={normalizedDeviceQuery ? "Search" : "Radio"} className="size-8 opacity-30" />
+                    <span className="text-sm">
+                      {devicesError
+                        ? t("common.error")
+                        : normalizedDeviceQuery
+                          ? t("rail.noMatches")
+                          : t("index.waitingDevices")}
+                    </span>
+                  </>
+                )}
+              </div>
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 gap-3 p-4 md:grid-cols-2 xl:grid-cols-3">
+              {visibleDevices.map((d) => {
+                const netRate =
+                  d.metrics && (d.metrics.netRxBps !== undefined || d.metrics.netTxBps !== undefined)
+                    ? `↓ ${formatRate(d.metrics.netRxBps)} · ↑ ${formatRate(d.metrics.netTxBps)}`
+                    : "-";
+                return (
+                  <div
+                    key={d.id}
+                    className="flex flex-col justify-between gap-3 rounded-lg border border-border-seam bg-card p-3.5 transition-colors hover:border-border"
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <Link
+                        to={`/monitor?device=${encodeURIComponent(d.id)}`}
+                        className="flex min-w-0 items-center gap-2 font-semibold hover:underline"
+                      >
+                        <span className="relative flex size-2.5 shrink-0">
+                          <span className="absolute inline-flex size-full animate-ping rounded-full bg-success opacity-50 motion-reduce:animate-none" />
+                          <span className="relative inline-flex size-2.5 rounded-full bg-success" />
+                        </span>
+                        <OsIcon os={d.os} className="size-4 shrink-0 text-muted-foreground" />
+                        <span className="min-w-0">
+                          <span className="block truncate text-sm text-foreground">{d.displayName || d.id}</span>
+                          <span className="block truncate text-2xs font-normal text-muted-foreground">
+                            {[
+                              d.displayName && d.displayName !== d.id ? d.id : "",
+                              d.metrics?.osName || d.version || "",
+                            ]
+                              .filter(Boolean)
+                              .join(" · ") || ago(d.connectedAt, t)}
+                          </span>
+                        </span>
+                      </Link>
+                      <div className="flex shrink-0 items-center gap-1">
+                        {d.metrics?.uptimeSec ? (
+                          <span className="font-mono text-[11px] text-muted-foreground">
+                            {formatUptime(d.metrics.uptimeSec)}
+                          </span>
+                        ) : null}
+                        <DesktopBadge d={d} t={t} />
+                      </div>
+                    </div>
+
+                    <div className="space-y-1.5">
+                      <div className="flex items-center gap-2 text-xs">
+                        <span className="w-12 shrink-0 text-muted-foreground">{t("index.cpu")}</span>
+                        <MetricMeter value={d.metrics?.cpu} compact className="min-w-0 flex-1" />
+                      </div>
+                      <div className="flex items-center gap-2 text-xs">
+                        <span className="w-12 shrink-0 text-muted-foreground">{t("index.memory")}</span>
+                        <MetricMeter value={d.metrics?.memPct} compact className="min-w-0 flex-1" />
+                      </div>
+                      <div className="flex items-center gap-2 text-xs">
+                        <span className="w-12 shrink-0 text-muted-foreground">{t("index.disk")}</span>
+                        <MetricMeter value={d.metrics?.diskPct} warn={75} crit={90} compact className="min-w-0 flex-1" />
+                      </div>
+                    </div>
+
+                    <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border-seam/70 pt-2 text-[11px] text-muted-foreground tabular-nums">
+                      <span className="truncate font-mono">{netRate}</span>
+                      <div className="flex items-center gap-2">
+                        {d.metrics?.tempMax !== undefined && (
+                          <span>{d.metrics.tempMax.toFixed(0)}°C</span>
+                        )}
+                        {d.metrics?.batteryPct !== undefined && (
+                          <span>{d.metrics.batteryPct.toFixed(0)}%</span>
+                        )}
+                      </div>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <Button variant="outline" size="sm" className="h-7 px-2 text-xs" asChild>
+                        <Link to={`/monitor?device=${encodeURIComponent(d.id)}`}>
+                          <Icon name="BarChart" className="size-3.5" />
+                          {t("index.navMonitor")}
+                        </Link>
+                      </Button>
+                      <Button variant="outline" size="sm" className="h-7 px-2 text-xs" asChild>
+                        <Link to={`/terminal?device=${encodeURIComponent(d.id)}`}>
+                          <Icon name="Terminal" className="size-3.5" />
+                          {t("index.navTerminal")}
+                        </Link>
+                      </Button>
+                      <Button variant="outline" size="sm" className="h-7 px-2 text-xs" asChild>
+                        <Link to={`/remote-desktop?device=${encodeURIComponent(d.id)}`}>
+                          <Icon name="Monitor" className="size-3.5" />
+                          {t("index.navDesktop")}
+                        </Link>
+                      </Button>
+                      <Button variant="outline" size="sm" className="h-7 px-2 text-xs" asChild>
+                        <Link to={`/files?device=${encodeURIComponent(d.id)}`}>
+                          <Icon name="Folder" className="size-3.5" />
+                          {t("index.navFiles")}
+                        </Link>
+                      </Button>
+                      <Button variant="outline" size="sm" className="h-7 px-2 text-xs" asChild>
+                        <Link to={`/agent?device=${encodeURIComponent(d.id)}`}>
+                          <Icon name="Bot" className="size-3.5" />
+                          {t("index.agent")}
+                        </Link>
+                      </Button>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )
+        ) : (
         <Table aria-label={t("index.onlineDevices")} className="block md:table">
           <TableHeader className="hidden md:table-header-group">
             <TableRow>
               <TableHead>{t("index.status")}</TableHead>
-              <TableHead>{t("index.deviceId")}</TableHead>
+              <TableHead>
+                <button type="button" className="inline-flex cursor-pointer items-center gap-1 hover:text-foreground" onClick={() => toggleSort("name")}>
+                  {t("index.deviceId")}
+                  {sortKey === "name" && <Icon name={sortDesc ? "ArrowDown" : "ArrowUp"} className="size-3" />}
+                </button>
+              </TableHead>
+              <TableHead className="hidden lg:table-cell">
+                <button type="button" className="inline-flex cursor-pointer items-center gap-1 hover:text-foreground" onClick={() => toggleSort("cpu")}>
+                  {t("index.cpu")}
+                  {sortKey === "cpu" && <Icon name={sortDesc ? "ArrowDown" : "ArrowUp"} className="size-3" />}
+                </button>
+              </TableHead>
+              <TableHead className="hidden lg:table-cell">
+                <button type="button" className="inline-flex cursor-pointer items-center gap-1 hover:text-foreground" onClick={() => toggleSort("memory")}>
+                  {t("index.memory")}
+                  {sortKey === "memory" && <Icon name={sortDesc ? "ArrowDown" : "ArrowUp"} className="size-3" />}
+                </button>
+              </TableHead>
+              <TableHead className="hidden xl:table-cell">
+                <button type="button" className="inline-flex cursor-pointer items-center gap-1 hover:text-foreground" onClick={() => toggleSort("disk")}>
+                  {t("index.disk")}
+                  {sortKey === "disk" && <Icon name={sortDesc ? "ArrowDown" : "ArrowUp"} className="size-3" />}
+                </button>
+              </TableHead>
+              <TableHead className="hidden 2xl:table-cell">
+                <button type="button" className="inline-flex cursor-pointer items-center gap-1 hover:text-foreground" onClick={() => toggleSort("net")}>
+                  {t("index.network")}
+                  {sortKey === "net" && <Icon name={sortDesc ? "ArrowDown" : "ArrowUp"} className="size-3" />}
+                </button>
+              </TableHead>
               <TableHead className="hidden md:table-cell">{t("index.version")}</TableHead>
-              <TableHead className="hidden md:table-cell">{t("index.connectedAt")}</TableHead>
-              <TableHead className="hidden md:table-cell">{t("index.sessions")}</TableHead>
-              <TableHead className="hidden md:table-cell">{t("index.forwards")}</TableHead>
+              <TableHead className="hidden md:table-cell">
+                <button type="button" className="inline-flex cursor-pointer items-center gap-1 hover:text-foreground" onClick={() => toggleSort("connected")}>
+                  {t("index.connectedAt")}
+                  {sortKey === "connected" && <Icon name={sortDesc ? "ArrowDown" : "ArrowUp"} className="size-3" />}
+                </button>
+              </TableHead>
+              <TableHead className="hidden xl:table-cell">{t("index.sessions")}</TableHead>
+              <TableHead className="hidden xl:table-cell">{t("index.forwards")}</TableHead>
               <TableHead>{t("index.auth")}</TableHead>
               <TableHead>{t("index.desktop")}</TableHead>
               <TableHead className="text-right">
@@ -572,7 +836,7 @@ export function DashboardPage() {
           <TableBody className="block md:table-row-group">
             {visibleDevices.length === 0 && (
               <TableRow className="block md:table-row">
-                <TableCell colSpan={9} className="flex h-32 items-center justify-center text-center md:table-cell">
+                <TableCell colSpan={13} className="flex h-32 items-center justify-center text-center md:table-cell">
                   <div className="flex flex-col items-center gap-2 text-muted-foreground" role="status">
                     {devicesLoading && devices.length === 0 ? (
                       <>
@@ -605,13 +869,31 @@ export function DashboardPage() {
                     </span>
                   </TableCell>
                   <TableCell className="col-start-1 row-start-1 block min-w-0 font-semibold md:table-cell" aria-label={t("index.deviceId")}>
-                    <span className="inline-flex max-w-full items-center gap-1.5 md:max-w-48" title={d.displayName && d.displayName !== d.id ? `${d.displayName} (${d.id})` : d.id}>
+                    <Link
+                      to={`/monitor?device=${encodeURIComponent(d.id)}`}
+                      className="inline-flex max-w-full items-center gap-1.5 hover:underline md:max-w-48"
+                      title={d.displayName && d.displayName !== d.id ? `${d.displayName} (${d.id})` : d.id}
+                    >
                       <OsIcon os={d.os} className="size-4 shrink-0 text-muted-foreground" />
                       <span className="min-w-0">
                         <span className="block truncate">{d.displayName || d.id}</span>
                         {d.displayName && d.displayName !== d.id && <span className="block truncate text-xs font-normal text-muted-foreground">{d.id}</span>}
                       </span>
-                    </span>
+                    </Link>
+                  </TableCell>
+                  <TableCell className="hidden lg:table-cell">
+                    <MetricMeter value={d.metrics?.cpu} compact />
+                  </TableCell>
+                  <TableCell className="hidden lg:table-cell">
+                    <MetricMeter value={d.metrics?.memPct} compact />
+                  </TableCell>
+                  <TableCell className="hidden xl:table-cell">
+                    <MetricMeter value={d.metrics?.diskPct} warn={75} crit={90} compact />
+                  </TableCell>
+                  <TableCell className="hidden font-mono text-xs tabular-nums text-muted-foreground 2xl:table-cell">
+                    {d.metrics && (d.metrics.netRxBps !== undefined || d.metrics.netTxBps !== undefined)
+                      ? `↓${formatRate(d.metrics.netRxBps)} ↑${formatRate(d.metrics.netTxBps)}`
+                      : "-"}
                   </TableCell>
                   <TableCell className="hidden text-muted-foreground md:table-cell">
                     {d.version || "-"}
@@ -619,8 +901,8 @@ export function DashboardPage() {
                   <TableCell className="hidden text-muted-foreground md:table-cell">
                     {ago(d.connectedAt, t)}
                   </TableCell>
-                  <TableCell className="hidden tabular-nums md:table-cell">{Number(d.sessions ?? 0)}</TableCell>
-                  <TableCell className="hidden tabular-nums md:table-cell">{Number(d.forwards ?? 0)}</TableCell>
+                  <TableCell className="hidden tabular-nums xl:table-cell">{Number(d.sessions ?? 0)}</TableCell>
+                  <TableCell className="hidden tabular-nums xl:table-cell">{Number(d.forwards ?? 0)}</TableCell>
                   <TableCell className="block md:table-cell" aria-label={t("index.auth")}>
                     <Badge
                       variant="outline"
@@ -641,6 +923,12 @@ export function DashboardPage() {
                   </TableCell>
                   <TableCell className="col-span-2 block md:table-cell">
                     <div className="flex flex-wrap items-center gap-1.5 md:min-w-60 md:justify-end">
+                      <Button variant="outline" size="sm" asChild>
+                        <Link to={`/monitor?device=${encodeURIComponent(d.id)}`}>
+                          <Icon name="BarChart" />
+                          {t("index.navMonitor")}
+                        </Link>
+                      </Button>
                       <Button variant="outline" size="sm" asChild>
                         <Link
                           to={`/terminal?device=${encodeURIComponent(d.id)}`}
@@ -728,6 +1016,7 @@ export function DashboardPage() {
             })}
           </TableBody>
         </Table>
+        )}
       </Card>
 
       {/* One-click install */}

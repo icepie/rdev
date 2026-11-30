@@ -443,8 +443,12 @@ Examples:
 	mux.HandleFunc("/agent/", srv.StaticPageHandler("app.html"))
 	mux.HandleFunc("/sessions", srv.StaticPageHandler("app.html"))
 	mux.HandleFunc("/remote-desktop", srv.StaticPageHandler("app.html"))
+	mux.HandleFunc("/monitor", srv.StaticPageHandler("app.html"))
 	mux.HandleFunc("/api/clients", srv.HandleAPI)
 	mux.HandleFunc("/api/clients/events", srv.HandleDeviceEvents)
+	mux.HandleFunc("/api/telemetry", srv.HandleDeviceTelemetry)
+	mux.HandleFunc("/api/telemetry/stream", srv.HandleDeviceTelemetryStream)
+	mux.HandleFunc("/api/telemetry/inspect", srv.HandleDeviceInspect)
 	mux.HandleFunc("/api/sessions", srv.HandleSessionsAPI)
 	mux.HandleFunc("/api/devices", srv.HandleTerminalAPI)
 	// Security: batch device listing requires the admin token like every
