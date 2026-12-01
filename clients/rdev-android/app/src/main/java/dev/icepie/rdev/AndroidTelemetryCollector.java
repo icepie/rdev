@@ -78,6 +78,8 @@ final class AndroidTelemetryCollector {
         }
     };
     private volatile String cachedGpuName;
+    private volatile Map<String, String> cachedThermalZones;
+    private volatile boolean thermalZonesProbed;
 
     AndroidTelemetryCollector(Context context, Sender sender) {
         this.context = context.getApplicationContext();
@@ -438,15 +440,26 @@ final class AndroidTelemetryCollector {
 
     private void collectRootThermalsAndGpu(JSONObject metrics, JSONObject temps, boolean detail) {
         try {
-            String cmd = "for z in /sys/class/thermal/thermal_zone*; do "
-                + "[ -r \"$z/type\" ] && [ -r \"$z/temp\" ] && printf 'T:%s=%s\\n' \"$(cat \"$z/type\" 2>/dev/null)\" \"$(cat \"$z/temp\" 2>/dev/null)\"; "
-                + "done; "
-                + "if [ -r /sys/class/kgsl/kgsl-3d0/gpu_busy_percentage ]; then "
-                + "printf 'G:Adreno=%s\\n' \"$(cat /sys/class/kgsl/kgsl-3d0/gpu_busy_percentage 2>/dev/null)\"; "
-                + "elif [ -r /sys/class/misc/mali0/device/utilization ]; then "
-                + "printf 'G:Mali=%s\\n' \"$(cat /sys/class/misc/mali0/device/utilization 2>/dev/null)\"; "
-                + "fi";
-            AndroidRootManager.ExecResult res = AndroidRootManager.getInstance().exec(cmd, 2500);
+            if (!thermalZonesProbed) {
+                discoverRootThermalZones();
+            }
+            Map<String, String> zones = cachedThermalZones;
+            StringBuilder cmd = new StringBuilder();
+            if (zones != null && !zones.isEmpty()) {
+                for (Map.Entry<String, String> e : zones.entrySet()) {
+                    String path = e.getKey();
+                    String type = e.getValue();
+                    cmd.append("read v < ").append(AndroidRootManager.shellQuote(path + "/temp"))
+                        .append(" 2>/dev/null && printf 'T:%s=%s\\n' ")
+                        .append(AndroidRootManager.shellQuote(type)).append(" \"$v\"; ");
+                }
+            }
+            cmd.append("if [ -r /sys/class/kgsl/kgsl-3d0/gpu_busy_percentage ]; then ")
+                .append("read g < /sys/class/kgsl/kgsl-3d0/gpu_busy_percentage 2>/dev/null && printf 'G:Adreno=%s\\n' \"$g\"; ")
+                .append("elif [ -r /sys/class/misc/mali0/device/utilization ]; then ")
+                .append("read g < /sys/class/misc/mali0/device/utilization 2>/dev/null && printf 'G:Mali=%s\\n' \"$g\"; ")
+                .append("fi");
+            AndroidRootManager.ExecResult res = AndroidRootManager.getInstance().exec(cmd.toString(), 2500);
             if (!res.ok() || res.stdout.isEmpty()) return;
             Map<String, Double> parsedTemps = parseRootThermalLines(res.stdout);
             for (Map.Entry<String, Double> e : parsedTemps.entrySet()) {
@@ -465,6 +478,54 @@ final class AndroidTelemetryCollector {
             }
         } catch (Exception ignored) {
         }
+    }
+
+    private void discoverRootThermalZones() {
+        thermalZonesProbed = true;
+        // Pure-shell scan (zero cat subprocess forks) to find representative CPU/GPU/SoC/skin/battery zones once.
+        String discoverCmd = "for z in /sys/class/thermal/thermal_zone*; do "
+            + "read t < \"$z/type\" 2>/dev/null || continue; "
+            + "[ -r \"$z/temp\" ] && printf 'Z:%s=%s\\n' \"$z\" \"$t\"; "
+            + "done";
+        AndroidRootManager.ExecResult res = AndroidRootManager.getInstance().exec(discoverCmd, 4000);
+        if (!res.ok() || res.stdout.isEmpty()) return;
+        Map<String, String> selected = new LinkedHashMap<>();
+        int cpuCount = 0;
+        int gpuCount = 0;
+        int socCount = 0;
+        int batCount = 0;
+        for (String raw : res.stdout.split("\n")) {
+            String line = raw.trim();
+            if (!line.startsWith("Z:")) continue;
+            int eq = line.indexOf('=');
+            if (eq <= 2 || eq + 1 >= line.length()) continue;
+            String path = line.substring(2, eq).trim();
+            String type = line.substring(eq + 1).trim();
+            String lower = type.toLowerCase(Locale.ROOT);
+            if (lower.contains("cpu") || lower.contains("tsens") || lower.contains("big") || lower.contains("little")) {
+                if (cpuCount < 3) {
+                    selected.put(path, type);
+                    cpuCount++;
+                }
+            } else if (lower.contains("gpu")) {
+                if (gpuCount < 2) {
+                    selected.put(path, type);
+                    gpuCount++;
+                }
+            } else if (lower.contains("soc") || lower.contains("skin") || lower.contains("quiet") || lower.contains("xo-therm")) {
+                if (socCount < 2) {
+                    selected.put(path, type);
+                    socCount++;
+                }
+            } else if (lower.contains("battery") || lower.contains("bms")) {
+                if (batCount < 1) {
+                    selected.put(path, type);
+                    batCount++;
+                }
+            }
+            if (selected.size() >= 8) break;
+        }
+        cachedThermalZones = selected;
     }
 
     private void populateProcessesInspect(JSONObject result) throws Exception {

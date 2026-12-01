@@ -33,6 +33,8 @@ final class AndroidRootManager {
     static final String PREF_ROOT_FILES = "root_files";
     private static final String[] SU_CANDIDATES = {
         "su",
+        "/product/bin/su",
+        "/debug_ramdisk/su",
         "/system/bin/su",
         "/system/xbin/su",
         "/sbin/su",
@@ -40,6 +42,8 @@ final class AndroidRootManager {
         "/data/adb/ap/bin/su",
         "/su/bin/su"
     };
+    private static final long ROOT_PROBE_TIMEOUT_MS = 15_000L;
+    private static final long NEGATIVE_CACHE_RETRY_MS = 15_000L;
 
     static final class ExecResult {
         final int exitCode;
@@ -104,6 +108,8 @@ final class AndroidRootManager {
 
     private final Object shellLock = new Object();
     private volatile Boolean rootAvailable;
+    private volatile long lastNegativeProbeMs;
+    private volatile boolean suBinaryDetectedOnDisk;
     private volatile String suBinary;
     private volatile boolean autoGrantsApplied;
     private Process persistentProcess;
@@ -116,7 +122,14 @@ final class AndroidRootManager {
 
     boolean isRootAvailable() {
         Boolean cached = rootAvailable;
-        if (cached != null) return cached;
+        if (Boolean.TRUE.equals(cached)) return true;
+        if (Boolean.FALSE.equals(cached)) {
+            // If a su binary exists on disk (e.g. user hasn't tapped Magisk Grant yet),
+            // retry periodically instead of permanently disabling root for the process lifetime.
+            if (!suBinaryDetectedOnDisk) return false;
+            if (System.currentTimeMillis() - lastNegativeProbeMs < NEGATIVE_CACHE_RETRY_MS) return false;
+            return probeRoot(false);
+        }
         return probeRoot(false);
     }
 
@@ -125,25 +138,45 @@ final class AndroidRootManager {
         return Boolean.TRUE.equals(rootAvailable);
     }
 
+    private static boolean hasSuBinaryOnDisk() {
+        for (int i = 1; i < SU_CANDIDATES.length; i++) {
+            if (new File(SU_CANDIDATES[i]).exists()) return true;
+        }
+        String path = System.getenv("PATH");
+        if (path != null) {
+            for (String dir : path.split(":")) {
+                if (!dir.isEmpty() && new File(dir, "su").exists()) return true;
+            }
+        }
+        return false;
+    }
+
     boolean probeRoot(boolean force) {
         synchronized (shellLock) {
-            if (!force && rootAvailable != null) return rootAvailable;
+            if (!force && Boolean.TRUE.equals(rootAvailable)) return true;
+            if (!force && Boolean.FALSE.equals(rootAvailable)) {
+                if (!suBinaryDetectedOnDisk || System.currentTimeMillis() - lastNegativeProbeMs < NEGATIVE_CACHE_RETRY_MS) {
+                    return false;
+                }
+            }
             if (force) {
                 closePersistentLocked();
                 rootAvailable = null;
                 suBinary = null;
                 autoGrantsApplied = false;
             }
+            suBinaryDetectedOnDisk = hasSuBinaryOnDisk();
             for (String candidate : SU_CANDIDATES) {
                 if (!"su".equals(candidate) && !new File(candidate).exists()) continue;
                 try {
                     Process p = new ProcessBuilder(candidate, "-c", "id").redirectErrorStream(true).start();
-                    String out = readAllText(p.getInputStream(), 3000);
-                    boolean exited = waitProcess(p, 3000);
+                    String out = readAllText(p.getInputStream(), ROOT_PROBE_TIMEOUT_MS);
+                    boolean exited = waitProcess(p, 2000L);
                     int code = exited ? p.exitValue() : -1;
                     if (exited && code == 0 && out.contains("uid=0")) {
                         suBinary = candidate;
                         rootAvailable = true;
+                        lastNegativeProbeMs = 0L;
                         Log.i(TAG, "root available via " + candidate + ": " + out.trim());
                         return true;
                     }
@@ -152,7 +185,8 @@ final class AndroidRootManager {
                 }
             }
             rootAvailable = false;
-            Log.i(TAG, "root not available on this device");
+            lastNegativeProbeMs = System.currentTimeMillis();
+            Log.i(TAG, "root not available on this device (suOnDisk=" + suBinaryDetectedOnDisk + ")");
             return false;
         }
     }
@@ -230,6 +264,7 @@ final class AndroidRootManager {
         String pkg = context.getPackageName();
         StringBuilder script = new StringBuilder();
         script.append("appops set ").append(pkg).append(" PROJECT_MEDIA allow 2>/dev/null || true\n");
+        script.append("appops set ").append(pkg).append(" SYSTEM_ALERT_WINDOW allow 2>/dev/null || true\n");
         script.append("appops set ").append(pkg).append(" MANAGE_EXTERNAL_STORAGE allow 2>/dev/null || true\n");
         script.append("appops set ").append(pkg).append(" RUN_IN_BACKGROUND allow 2>/dev/null || true\n");
         script.append("appops set ").append(pkg).append(" RUN_ANY_IN_BACKGROUND allow 2>/dev/null || true\n");
@@ -291,10 +326,15 @@ final class AndroidRootManager {
     }
 
     private ExecResult runOnPersistentLocked(String command, long timeoutMs) throws IOException {
+        final OutputStream stdin = persistentStdin;
+        final BufferedReader stdout = persistentStdout;
+        if (stdin == null || stdout == null) {
+            throw new IOException("persistent root shell streams unavailable");
+        }
         String marker = "__RDEV_DONE_" + UUID.randomUUID().toString().replace("-", "") + "__";
         String payload = command + "\nprintf '\\n" + marker + ":%d\\n' $?\n";
-        persistentStdin.write(payload.getBytes(StandardCharsets.UTF_8));
-        persistentStdin.flush();
+        stdin.write(payload.getBytes(StandardCharsets.UTF_8));
+        stdin.flush();
 
         final StringBuilder out = new StringBuilder();
         final int[] exitCode = new int[]{-1};
@@ -304,7 +344,7 @@ final class AndroidRootManager {
         Thread reader = new Thread(() -> {
             try {
                 String line;
-                while ((line = persistentStdout.readLine()) != null) {
+                while ((line = stdout.readLine()) != null) {
                     int idx = line.indexOf(marker + ":");
                     if (idx >= 0) {
                         if (idx > 0) {
@@ -326,6 +366,8 @@ final class AndroidRootManager {
                 readError[0] = new IOException("root shell EOF");
             } catch (IOException e) {
                 readError[0] = e;
+            } catch (Throwable t) {
+                readError[0] = new IOException("root shell read error: " + t.getMessage(), t);
             }
         }, "rdev-root-read");
         reader.start();

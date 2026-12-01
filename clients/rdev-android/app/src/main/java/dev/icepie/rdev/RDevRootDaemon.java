@@ -1,6 +1,7 @@
 package dev.icepie.rdev;
 
 import android.graphics.Rect;
+import android.hardware.display.VirtualDisplay;
 import android.media.MediaCodec;
 import android.media.MediaCodecInfo;
 import android.media.MediaCodecList;
@@ -12,6 +13,7 @@ import android.os.Bundle;
 import android.os.IBinder;
 import android.os.Looper;
 import android.os.SystemClock;
+import android.view.Display;
 import android.view.InputDevice;
 import android.view.InputEvent;
 import android.view.KeyCharacterMap;
@@ -27,6 +29,7 @@ import java.io.DataInputStream;
 import java.io.DataOutputStream;
 import java.io.IOException;
 import java.lang.reflect.Method;
+import java.lang.reflect.Modifier;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.util.Locale;
@@ -68,8 +71,30 @@ public final class RDevRootDaemon {
     private final AtomicBoolean captureRunning = new AtomicBoolean(false);
     private Thread captureThread;
     private volatile MediaCodec activeCodec;
-    private IBinder displayToken;
+    private VirtualDisplayHandle displayHandle;
     private Surface inputSurface;
+    private static volatile Class<?> cachedDisplayControlClass;
+
+    private static final class VirtualDisplayHandle {
+        final IBinder surfaceControlToken;
+        final VirtualDisplay virtualDisplay;
+        final String backend;
+
+        VirtualDisplayHandle(IBinder token, VirtualDisplay vd, String backend) {
+            this.surfaceControlToken = token;
+            this.virtualDisplay = vd;
+            this.backend = backend;
+        }
+
+        void release() {
+            if (virtualDisplay != null) {
+                try { virtualDisplay.release(); } catch (Throwable ignored) {}
+            }
+            if (surfaceControlToken != null) {
+                destroySurfaceControlDisplay(surfaceControlToken);
+            }
+        }
+    }
 
     private RDevRootDaemon(DataOutputStream out) {
         this.out = out;
@@ -77,8 +102,12 @@ public final class RDevRootDaemon {
     }
 
     public static void main(String[] args) {
+        if (args != null && args.length == 1 && "--selftest".equals(args[0])) {
+            System.exit(runSelfTest());
+            return;
+        }
         if (args == null || args.length < 2) {
-            System.err.println("usage: RDevRootDaemon <socketName> <token>");
+            System.err.println("usage: RDevRootDaemon <socketName> <token> | --selftest");
             System.exit(2);
             return;
         }
@@ -101,6 +130,74 @@ public final class RDevRootDaemon {
         } finally {
             try { socket.close(); } catch (Throwable ignored) {}
             System.exit(0);
+        }
+    }
+
+    private static int runSelfTest() {
+        try { Looper.prepareMainLooper(); } catch (Throwable ignored) {}
+        RDevRootDaemon d = new RDevRootDaemon(null);
+        System.out.println("sdk=" + Build.VERSION.SDK_INT);
+        System.out.println("inputManager=" + (d.inputManagerInstance != null ? d.inputManagerInstance.getClass().getName() : "NULL"));
+        int[] size = queryDisplaySize();
+        System.out.println("displaySize=" + size[0] + "x" + size[1]);
+        String enc = chooseAvcEncoder();
+        System.out.println("encoder=" + enc);
+        MediaCodec codec = null;
+        Surface surface = null;
+        VirtualDisplayHandle handle = null;
+        try {
+            int encW = align16(Math.min(720, size[0]));
+            int encH = align16(Math.round(encW * (size[1] / (float) Math.max(1, size[0]))));
+            codec = enc != null ? MediaCodec.createByCodecName(enc) : MediaCodec.createEncoderByType("video/avc");
+            MediaFormat fmt = MediaFormat.createVideoFormat("video/avc", encW, encH);
+            fmt.setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface);
+            fmt.setInteger(MediaFormat.KEY_BIT_RATE, 2_000_000);
+            fmt.setInteger(MediaFormat.KEY_FRAME_RATE, 30);
+            fmt.setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 1);
+            codec.configure(fmt, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE);
+            surface = codec.createInputSurface();
+            codec.start();
+            handle = createVirtualDisplay(size[0], size[1], encW, encH, surface);
+            System.out.println("virtualDisplay=" + handle.backend + " size=" + encW + "x" + encH);
+            Bundle b = new Bundle();
+            b.putInt(MediaCodec.PARAMETER_KEY_REQUEST_SYNC_FRAME, 0);
+            try { codec.setParameters(b); } catch (Throwable ignored) {}
+            MediaCodec.BufferInfo info = new MediaCodec.BufferInfo();
+            boolean gotConfig = false;
+            int frames = 0;
+            long deadline = SystemClock.uptimeMillis() + 2500L;
+            while (SystemClock.uptimeMillis() < deadline && frames < 2) {
+                int idx = codec.dequeueOutputBuffer(info, 50_000);
+                if (idx == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
+                    MediaFormat outFmt = codec.getOutputFormat();
+                    byte[] sps = bufferBytes(outFmt.getByteBuffer("csd-0"));
+                    byte[] pps = bufferBytes(outFmt.getByteBuffer("csd-1"));
+                    System.out.println("videoConfig sps=" + sps.length + " pps=" + pps.length);
+                    gotConfig = sps.length > 0;
+                } else if (idx >= 0) {
+                    if (info.size > 0 && (info.flags & MediaCodec.BUFFER_FLAG_CODEC_CONFIG) == 0) {
+                        frames++;
+                        System.out.println("frame#" + frames + " bytes=" + info.size + " key=" + ((info.flags & MediaCodec.BUFFER_FLAG_KEY_FRAME) != 0));
+                    }
+                    codec.releaseOutputBuffer(idx, false);
+                }
+            }
+            System.out.println("selftest_result=" + (d.inputManagerInstance != null && gotConfig && frames > 0 ? "PASS" : "PARTIAL")
+                + " config=" + gotConfig + " frames=" + frames);
+            return (d.inputManagerInstance != null && gotConfig) ? 0 : 1;
+        } catch (Throwable t) {
+            System.out.println("selftest_error=" + t);
+            t.printStackTrace(System.out);
+            return 1;
+        } finally {
+            if (handle != null) handle.release();
+            if (codec != null) {
+                try { codec.stop(); } catch (Throwable ignored) {}
+                try { codec.release(); } catch (Throwable ignored) {}
+            }
+            if (surface != null) {
+                try { surface.release(); } catch (Throwable ignored) {}
+            }
         }
     }
 
@@ -398,7 +495,7 @@ public final class RDevRootDaemon {
     private void runCaptureLoop(int maxShort, int maxLong, int fps, int bitrate) {
         while (captureRunning.get()) {
             MediaCodec codec = null;
-            IBinder token = null;
+            VirtualDisplayHandle handle = null;
             Surface surface = null;
             try {
                 int[] displaySize = queryDisplaySize();
@@ -429,16 +526,13 @@ public final class RDevRootDaemon {
                 surface = codec.createInputSurface();
                 codec.start();
 
-                token = createVirtualDisplaySurfaceControl(srcW, srcH, encW, encH, surface);
-                if (token == null) {
-                    throw new IllegalStateException("SurfaceControl createDisplay unavailable on this ROM");
-                }
+                handle = createVirtualDisplay(srcW, srcH, encW, encH, surface);
                 synchronized (captureLock) {
                     activeCodec = codec;
-                    displayToken = token;
+                    displayHandle = handle;
                     inputSurface = surface;
                 }
-                sendCaptureStatus(true, "android-root-surfacecontrol " + encW + "x" + encH);
+                sendCaptureStatus(true, "android-root-" + handle.backend + " " + encW + "x" + encH);
                 requestKeyFrame();
 
                 MediaCodec.BufferInfo info = new MediaCodec.BufferInfo();
@@ -490,10 +584,10 @@ public final class RDevRootDaemon {
             } finally {
                 synchronized (captureLock) {
                     if (activeCodec == codec) activeCodec = null;
-                    if (displayToken == token) displayToken = null;
+                    if (displayHandle == handle) displayHandle = null;
                     if (inputSurface == surface) inputSurface = null;
                 }
-                destroyVirtualDisplay(token);
+                if (handle != null) handle.release();
                 if (codec != null) {
                     try { codec.stop(); } catch (Throwable ignored) {}
                     try { codec.release(); } catch (Throwable ignored) {}
@@ -506,8 +600,10 @@ public final class RDevRootDaemon {
     }
 
     private void cleanupCaptureResources() {
-        destroyVirtualDisplay(displayToken);
-        displayToken = null;
+        if (displayHandle != null) {
+            displayHandle.release();
+            displayHandle = null;
+        }
         if (inputSurface != null) {
             try { inputSurface.release(); } catch (Throwable ignored) {}
             inputSurface = null;
@@ -557,27 +653,63 @@ public final class RDevRootDaemon {
         return new int[]{1080, 1920};
     }
 
-    private static IBinder createVirtualDisplaySurfaceControl(int srcW, int srcH, int dstW, int dstH, Surface surface) throws Exception {
-        Class<?> sc = Class.forName("android.view.SurfaceControl");
-        IBinder token = null;
-        boolean secure = Build.VERSION.SDK_INT < 31;
-        // Android 7..13: SurfaceControl.createDisplay(String, boolean)
+    private static VirtualDisplayHandle createVirtualDisplay(int srcW, int srcH, int dstW, int dstH, Surface surface) throws Exception {
+        StringBuilder errors = new StringBuilder();
+
+        // Strategy 1 (Android 14+ / API 34+): DisplayManager.createVirtualDisplay(String, int, int, int, Surface)
+        // Works cleanly on Android 14 & 15 without loading services.jar or SurfaceControl.createDisplay.
+        if (Build.VERSION.SDK_INT >= 34) {
+            try {
+                Class<?> dmCls = Class.forName("android.hardware.display.DisplayManager");
+                Method m = dmCls.getMethod("createVirtualDisplay", String.class, int.class, int.class, int.class, Surface.class);
+                if (Modifier.isStatic(m.getModifiers())) {
+                    Object res = m.invoke(null, "rdev", dstW, dstH, Display.DEFAULT_DISPLAY, surface);
+                    if (res instanceof VirtualDisplay) {
+                        return new VirtualDisplayHandle(null, (VirtualDisplay) res, "displaymanager");
+                    }
+                }
+            } catch (Throwable t) {
+                errors.append("DisplayManager=").append(rootCauseSummary(t)).append("; ");
+            }
+        }
+
+        // Strategy 2 (Android 7..13): SurfaceControl.createDisplay(String, boolean)
         try {
+            Class<?> sc = Class.forName("android.view.SurfaceControl");
+            boolean secure = Build.VERSION.SDK_INT < 31;
             Method create = sc.getMethod("createDisplay", String.class, boolean.class);
-            token = (IBinder) create.invoke(null, "rdev", secure);
+            IBinder token = (IBinder) create.invoke(null, "rdev", secure);
             if (token == null && secure) {
                 token = (IBinder) create.invoke(null, "rdev", false);
             }
-        } catch (NoSuchMethodException ignored) {
-            // Android 14+: com.android.server.display.DisplayControl.createDisplay(String, boolean)
-            try {
-                Class<?> dc = Class.forName("com.android.server.display.DisplayControl");
-                Method create = dc.getMethod("createDisplay", String.class, boolean.class);
-                token = (IBinder) create.invoke(null, "rdev", false);
-            } catch (Throwable ignored2) {}
+            if (token != null) {
+                configureSurfaceControlDisplay(sc, token, srcW, srcH, dstW, dstH, surface);
+                return new VirtualDisplayHandle(token, null, "surfacecontrol");
+            }
+        } catch (Throwable t) {
+            errors.append("SurfaceControl=").append(rootCauseSummary(t)).append("; ");
         }
-        if (token == null) return null;
 
+        // Strategy 3 (Android 14 fallback): services.jar com.android.server.display.DisplayControl + libandroid_servers.so
+        try {
+            Class<?> dc = loadDisplayControlClass();
+            if (dc != null) {
+                Method create = dc.getMethod("createDisplay", String.class, boolean.class);
+                IBinder token = (IBinder) create.invoke(null, "rdev", false);
+                if (token != null) {
+                    Class<?> sc = Class.forName("android.view.SurfaceControl");
+                    configureSurfaceControlDisplay(sc, token, srcW, srcH, dstW, dstH, surface);
+                    return new VirtualDisplayHandle(token, null, "displaycontrol");
+                }
+            }
+        } catch (Throwable t) {
+            errors.append("DisplayControl=").append(rootCauseSummary(t)).append("; ");
+        }
+
+        throw new IllegalStateException("Virtual display unavailable: " + errors);
+    }
+
+    private static void configureSurfaceControlDisplay(Class<?> sc, IBinder token, int srcW, int srcH, int dstW, int dstH, Surface surface) throws Exception {
         Rect deviceRect = new Rect(0, 0, srcW, srcH);
         Rect displayRect = new Rect(0, 0, dstW, dstH);
         sc.getMethod("openTransaction").invoke(null);
@@ -589,10 +721,34 @@ public final class RDevRootDaemon {
         } finally {
             sc.getMethod("closeTransaction").invoke(null);
         }
-        return token;
     }
 
-    private static void destroyVirtualDisplay(IBinder token) {
+    private static Class<?> loadDisplayControlClass() throws Exception {
+        Class<?> cached = cachedDisplayControlClass;
+        if (cached != null) return cached;
+        Class<?> dc = null;
+        try {
+            dc = Class.forName("com.android.server.display.DisplayControl");
+        } catch (ClassNotFoundException ignored) {
+            Class<?> clf = Class.forName("com.android.internal.os.ClassLoaderFactory");
+            Method createCl = clf.getDeclaredMethod("createClassLoader",
+                String.class, String.class, String.class, ClassLoader.class, int.class, boolean.class, String.class);
+            ClassLoader cl = (ClassLoader) createCl.invoke(null,
+                "/system/framework/services.jar", null, null, ClassLoader.getSystemClassLoader(), 0, true, null);
+            dc = cl.loadClass("com.android.server.display.DisplayControl");
+            try {
+                Method loadLib = Runtime.class.getDeclaredMethod("loadLibrary0", Class.class, String.class);
+                loadLib.setAccessible(true);
+                loadLib.invoke(Runtime.getRuntime(), dc, "android_servers");
+            } catch (Throwable ignored2) {
+                try { System.loadLibrary("android_servers"); } catch (Throwable ignored3) {}
+            }
+        }
+        cachedDisplayControlClass = dc;
+        return dc;
+    }
+
+    private static void destroySurfaceControlDisplay(IBinder token) {
         if (token == null) return;
         try {
             Class<?> sc = Class.forName("android.view.SurfaceControl");
@@ -600,9 +756,17 @@ public final class RDevRootDaemon {
             return;
         } catch (Throwable ignored) {}
         try {
-            Class<?> dc = Class.forName("com.android.server.display.DisplayControl");
+            Class<?> dc = cachedDisplayControlClass != null
+                ? cachedDisplayControlClass
+                : Class.forName("com.android.server.display.DisplayControl");
             dc.getMethod("destroyDisplay", IBinder.class).invoke(null, token);
         } catch (Throwable ignored) {}
+    }
+
+    private static String rootCauseSummary(Throwable t) {
+        Throwable cur = t;
+        while (cur.getCause() != null) cur = cur.getCause();
+        return cur.getClass().getSimpleName() + (cur.getMessage() != null ? "(" + cur.getMessage() + ")" : "");
     }
 
     private static String chooseAvcEncoder() {
