@@ -331,7 +331,7 @@ Web UI 是 React 19 + Tailwind CSS v4 + Radix UI 单页应用，组件/设计令
 - 构建顺序：`bun run build`（vite → `internal/server/static/`，go:embed）必须在 `go build` 之前。`internal/server/static/` 是被 `.gitignore` 忽略的生成目录，不能作为源码手工编辑；安装器源文件只维护在 `web/public/`，构建会同步 `run.sh`、`run.ps1` 和 `mustreademe.md`。
 - 前端构建会先清空并重新生成整个嵌入目录；不要与 `go test`、`go vet` 或 `go build` 并发执行，否则 Go 可能在资源被替换的中间状态读取 `go:embed` 文件并失败。CI 与 `make build` 按前端构建完成后再运行 Go 检查；`make test`、`make vet`、`make server` 共用 `web` 依赖，先把嵌入资源生成一次。
 - 构建时生成 Brotli/gzip 静态资源；服务端按 `Accept-Encoding` 协商并设置 `Vary`，不在请求中压缩。带构建哈希的资源缓存一年且 `immutable`；HTML、安装脚本和缺失资源不使用不可变缓存。
-- 生成 gzip 副本后构建会删除对应的原始文件，Go 只嵌入压缩副本；不带 `Accept-Encoding` 的请求由服务端解压回原文，因此二进制体积从约 36 MB 降到约 29 MB，且不需要 UPX（UPX 改写 ELF 会破坏解释器/加固兼容性）。Go 构建统一使用 `-trimpath -ldflags "-s -w"`。
+- 生成 gzip 副本后构建会删除对应的原始文件，Go 只嵌入压缩副本；不带 `Accept-Encoding` 的请求由服务端解压回原文，全平台均不使用 UPX（UPX 改写可执行文件会破坏签名/解释器/加固兼容性）。Go 构建统一使用 `-trimpath -buildvcs=false -gcflags="all=-l" -ldflags "-s -w -buildid="`。
 - Dashboard 不再预加载 Markdown 渲染器及完整扩展图标集；进入相关功能时才加载。
 - HTTP 请求头超时 5 秒、keep-alive 空闲超时 60 秒；不设置整次请求的读写时限，以保留长时间文件传输、SSE 和 WebSocket。
 
@@ -400,7 +400,7 @@ CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -o rdev-client-arm64 ./cmd/rdev-c
 
 发布标签前应通过 Rust 的格式检查、Clippy、单元测试及 `make rust-client-rs-smoke`；GPU 发布流程要求这些检查和跨平台构建、Windows 包启动检查全部成功。文件传输冒烟使用必需的 SHA-256 上传摘要，并核对上传完成及下载元数据中的摘要。已发布标签不重写；发布检查修复使用新的补丁版本。
 
-macOS 产物在标签构建中必须带操作系统签名（Developer ID + 公证），签名凭据与 `nicecode-tools` 共用，失败即阻断发布；macOS 产物因此不再做 UPX 压缩。Windows Authenticode 签名默认跳过，如需开启可设置仓库变量 `ENABLE_WINDOWS_SIGNING=true`（全平台 `.sig` 升级包签名不受影响）。细节见 [docs/release-signing.md](docs/release-signing.md)。
+macOS 产物在标签构建中必须带操作系统签名（Developer ID + 公证），签名凭据与 `nicecode-tools` 共用，失败即阻断发布；全平台产物均不再做 UPX 压缩，统一靠编译与链接参数减小体积。Windows Authenticode 签名默认跳过，如需开启可设置仓库变量 `ENABLE_WINDOWS_SIGNING=true`（全平台 `.sig` 升级包签名不受影响）。细节见 [docs/release-signing.md](docs/release-signing.md)。
 
 ### Go 客户端桌面编码
 

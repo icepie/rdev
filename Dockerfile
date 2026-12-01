@@ -22,7 +22,7 @@ COPY cmd/rdev-server ./cmd/rdev-server
 COPY internal ./internal
 COPY --from=web-build /src/internal/server/static ./internal/server/static
 RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH \
-    go build -trimpath -ldflags "-s -w -X main.version=${VERSION}" \
+    go build -trimpath -buildvcs=false -gcflags="all=-l" -ldflags "-s -w -buildid= -X main.version=${VERSION}" \
     -o /out/rdev-server ./cmd/rdev-server
 
 FROM alpine:3.22

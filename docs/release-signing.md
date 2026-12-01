@@ -49,12 +49,11 @@ Windows Authenticode 签名**默认跳过**，如需启用可在 GitHub 仓库 V
 
 ## 约束
 
-- **macOS 产物不再 UPX 压缩**：自解压 stub 无法保留有效的 Developer ID 签名与
-  公证记录，`build.yml` 对 darwin 显式使用 `none` 压缩策略（体积变大是预期）。
+- **全平台产物均不使用 UPX 压缩**：改由 Go/Rust 编译与链接参数及归档压缩减小体积，既保留 Developer ID 签名/公证与 Android `PT_INTERP`，也避免 Windows 误报与外部 UPX 下载抖动。
 - 裸 Mach-O（rdev 发布的 `rdev-server` / `rdev-client`）无法 staple 票据，公证
   记录由 Apple 在线校验；只有 `.app`、`.dmg`、`.pkg` 支持 stapling。
 - 公证需要 Apple 服务可访问；`notarytool --wait` 失败即视为签名失败。
-- Windows 的 UPX 压缩保留，签名在压缩后的最终字节上进行。
+- Windows 产物直接对未加壳的最终 PE 文件进行签名。
 
 ## 本地校验
 

@@ -56,3 +56,23 @@ windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_Globa
 [target.'cfg(not(windows))'.dependencies]
 rustls = { version = "0.23.40", default-features = false, features = ["ring"] }
 tokio-tungstenite = { version = "0.30.0", default-features = false, features = ["connect", "rustls-tls-webpki-roots"] }
+
+[profile.release]
+opt-level = "z"
+lto = "thin"
+codegen-units = 1
+strip = "symbols"
+debug = false
+# Do not set panic = "abort": rdev-desktop and cua-driver-bridge rely on
+# std::panic::catch_unwind to isolate capture, encoder, and FFI panics.
+
+# Keep hot pixel/crypto crates fast while shrinking control-plane dependencies
+# (tokio, webrtc, clap, hyper, rustls, serde, etc.). FFmpeg/x264 are C/ASM.
+[profile.release.package.rdev-desktop]
+opt-level = 3
+
+[profile.release.package.image]
+opt-level = 3
+
+[profile.release.package.ring]
+opt-level = 3

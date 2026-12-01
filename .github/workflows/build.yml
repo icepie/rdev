@@ -12,10 +12,8 @@ permissions:
 
 env:
   GO_WIN7_VERSION: 'patched-1.26.4'
-  UPX_VERSION: '4.2.4'
-  # Shared release linker flags for every Go target. Compression is chosen per
-  # platform by scripts/ci/build-go.sh, never implied by these flags.
-  RDEV_LDFLAGS: '-s -w -X main.version=${{ github.ref_name }}'
+  # Shared release linker flags for every Go target (used by scripts/ci/build-go.sh).
+  RDEV_LDFLAGS: '-s -w -buildid= -X main.version=${{ github.ref_name }}'
 
 jobs:
   # ── Web assets are built exactly once and reused by every Go job ──
@@ -113,21 +111,15 @@ jobs:
           - goos: linux
             goarch: amd64
             ext: ""
-            compress: upx
           - goos: linux
             goarch: arm64
             ext: ""
-            compress: upx
-          # Signed and notarized macOS binaries must not be UPX-packed: the
-          # self-extracting stub cannot carry a valid Developer ID signature.
           - goos: darwin
             goarch: amd64
             ext: ""
-            compress: none
           - goos: darwin
             goarch: arm64
             ext: ""
-            compress: none
     steps:
       - uses: actions/checkout@v7
 
@@ -141,26 +133,19 @@ jobs:
           name: web-dist
           path: internal/server/static
 
-      - name: Install UPX
-        run: |
-          curl -fSL --retry 3 -o /tmp/upx.tar.xz \
-            "https://github.com/upx/upx/releases/download/v${UPX_VERSION}/upx-${UPX_VERSION}-amd64_linux.tar.xz"
-          tar xf /tmp/upx.tar.xz -C /tmp
-          sudo cp "/tmp/upx-${UPX_VERSION}-amd64_linux/upx" /usr/local/bin/
-
-      - name: Build & compress server
+      - name: Build server
         env:
           GOOS: ${{ matrix.goos }}
           GOARCH: ${{ matrix.goarch }}
           CGO_ENABLED: 0
-        run: scripts/ci/build-go.sh ./cmd/rdev-server "rdev-server${{ matrix.ext }}" "${{ matrix.compress }}"
+        run: scripts/ci/build-go.sh ./cmd/rdev-server "rdev-server${{ matrix.ext }}"
 
-      - name: Build & compress client
+      - name: Build client
         env:
           GOOS: ${{ matrix.goos }}
           GOARCH: ${{ matrix.goarch }}
           CGO_ENABLED: 0
-        run: scripts/ci/build-go.sh ./cmd/rdev-client "rdev-client${{ matrix.ext }}" "${{ matrix.compress }}"
+        run: scripts/ci/build-go.sh ./cmd/rdev-client "rdev-client${{ matrix.ext }}"
 
       - name: Upload artifacts
         uses: actions/upload-artifact@v7
@@ -315,9 +300,7 @@ jobs:
           export PATH="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin:$PATH"
           if [ -n "${{ matrix.goarm }}" ]; then export GOARM="${{ matrix.goarm }}"; fi
           # Pion's anet dependency accesses net.zoneCache on Android; Go 1.23+ requires this opt-in.
-          # Compression is explicitly disabled: UPX strips PT_INTERP (/system/bin/linker64)
-          # and Android 10+ blocks the self-decompressing stub, so this ships as a PIE.
-          scripts/ci/build-go.sh ./cmd/rdev-client rdev-client none "-checklinkname=0"
+          scripts/ci/build-go.sh ./cmd/rdev-client rdev-client "-checklinkname=0"
           file rdev-client
           readelf -l rdev-client | grep -q 'program interpreter' || {
             echo "Android client lost its PT_INTERP interpreter" >&2
@@ -357,7 +340,7 @@ jobs:
       - name: Download go-win7
         if: steps.cache-go-win7.outputs.cache-hit != 'true'
         run: |
-          curl -fSL --retry 5 --retry-delay 10 --connect-timeout 30 --max-time 300 \
+          curl -fSL --retry 5 --retry-delay 10 --retry-all-errors --connect-timeout 30 --max-time 300 \
             -o go-win7.zip \
             "https://github.com/XTLS/go-win7/releases/download/${GO_WIN7_VERSION}/go-for-win7-linux-amd64.zip"
           mkdir -p /home/runner/go-win7
@@ -365,14 +348,7 @@ jobs:
           test -x /home/runner/go-win7/bin/go
           /home/runner/go-win7/bin/go version
 
-      - name: Install UPX
-        run: |
-          curl -fSL --retry 3 -o /tmp/upx.tar.xz \
-            "https://github.com/upx/upx/releases/download/v${UPX_VERSION}/upx-${UPX_VERSION}-amd64_linux.tar.xz"
-          tar xf /tmp/upx.tar.xz -C /tmp
-          sudo cp "/tmp/upx-${UPX_VERSION}-amd64_linux/upx" /usr/local/bin/
-
-      - name: Build & compress windows/amd64
+      - name: Build windows/amd64
         env:
           GOOS: windows
           GOARCH: amd64
@@ -380,10 +356,10 @@ jobs:
           GOROOT: /home/runner/go-win7
         run: |
           export PATH="/home/runner/go-win7/bin:$PATH"
-          scripts/ci/build-go.sh ./cmd/rdev-server dist/windows-amd64/rdev-server.exe upx
-          scripts/ci/build-go.sh ./cmd/rdev-client dist/windows-amd64/rdev-client.exe upx
+          scripts/ci/build-go.sh ./cmd/rdev-server dist/windows-amd64/rdev-server.exe
+          scripts/ci/build-go.sh ./cmd/rdev-client dist/windows-amd64/rdev-client.exe
 
-      - name: Build & compress windows/386 client
+      - name: Build windows/386 client
         env:
           GOOS: windows
           GOARCH: 386
@@ -391,16 +367,16 @@ jobs:
           GOROOT: /home/runner/go-win7
         run: |
           export PATH="/home/runner/go-win7/bin:$PATH"
-          scripts/ci/build-go.sh ./cmd/rdev-client dist/windows-386/rdev-client.exe upx
+          scripts/ci/build-go.sh ./cmd/rdev-client dist/windows-386/rdev-client.exe
 
-      - name: Build & compress windows/arm64
+      - name: Build windows/arm64
         env:
           GOOS: windows
           GOARCH: arm64
           CGO_ENABLED: 0
         run: |
-          scripts/ci/build-go.sh ./cmd/rdev-server dist/windows-arm64/rdev-server.exe upx
-          scripts/ci/build-go.sh ./cmd/rdev-client dist/windows-arm64/rdev-client.exe upx
+          scripts/ci/build-go.sh ./cmd/rdev-server dist/windows-arm64/rdev-server.exe
+          scripts/ci/build-go.sh ./cmd/rdev-client dist/windows-arm64/rdev-client.exe
 
       - name: Upload windows/amd64
         uses: actions/upload-artifact@v7
@@ -452,8 +428,8 @@ jobs:
           CGO_ENABLED: 0
         run: |
           mkdir -p "$RUNNER_TEMP/bin"
-          scripts/ci/build-go.sh ./cmd/rdev-server "$RUNNER_TEMP/bin/rdev-server" none
-          scripts/ci/build-go.sh ./cmd/rdev-client "$RUNNER_TEMP/bin/rdev-client" none
+          scripts/ci/build-go.sh ./cmd/rdev-server "$RUNNER_TEMP/bin/rdev-server"
+          scripts/ci/build-go.sh ./cmd/rdev-client "$RUNNER_TEMP/bin/rdev-client"
 
       - name: Install Playwright Chromium
         run: |

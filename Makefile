@@ -2,9 +2,9 @@
 
 BINS = rdev-server rdev-client
 VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo "dev")
-LDFLAGS = -s -w -X main.version=$(VERSION)
+LDFLAGS = -s -w -buildid= -X main.version=$(VERSION)
 # Static embeds ship gzip-only (see vite.config.ts), so no UPX is needed or wanted.
-GO_TRIMPATH ?= -trimpath
+GO_BUILD_FLAGS ?= -trimpath -buildvcs=false -gcflags="all=-l"
 GO264_TAGS ?=
 GO_WIN7 ?= go
 WIN7_SERVICE_DIST = target/win7-service
@@ -27,10 +27,10 @@ web-install:
 
 # go:embed needs internal/server/static, which only the web build produces.
 server: web
-	go build $(GO_TRIMPATH) -ldflags "$(LDFLAGS)" -o rdev-server ./cmd/rdev-server
+	go build $(GO_BUILD_FLAGS) -ldflags "$(LDFLAGS)" -o rdev-server ./cmd/rdev-server
 
 client:
-	go build $(GO_TRIMPATH) $(GO264_TAGS) -ldflags "$(LDFLAGS)" -o rdev-client ./cmd/rdev-client
+	go build $(GO_BUILD_FLAGS) $(GO264_TAGS) -ldflags "$(LDFLAGS)" -o rdev-client ./cmd/rdev-client
 
 
 clean:
@@ -39,11 +39,11 @@ clean:
 
 win7-go-client:
 	mkdir -p $(WIN7_SERVICE_DIST)
-	CGO_ENABLED=0 GOOS=windows GOARCH=amd64 $(GO_WIN7) build $(GO264_TAGS) -ldflags "$(LDFLAGS)" -o $(WIN7_SERVICE_DIST)/rdev-client.exe ./cmd/rdev-client
+	CGO_ENABLED=0 GOOS=windows GOARCH=amd64 $(GO_WIN7) build $(GO_BUILD_FLAGS) $(GO264_TAGS) -ldflags "$(LDFLAGS)" -o $(WIN7_SERVICE_DIST)/rdev-client.exe ./cmd/rdev-client
 
 win7-service-wrapper:
 	mkdir -p $(WIN7_SERVICE_DIST)
-	CGO_ENABLED=0 GOOS=windows GOARCH=amd64 $(GO_WIN7) build -ldflags "$(LDFLAGS)" -o $(WIN7_SERVICE_DIST)/rdev-service-wrapper.exe ./cmd/rdev-service-wrapper
+	CGO_ENABLED=0 GOOS=windows GOARCH=amd64 $(GO_WIN7) build $(GO_BUILD_FLAGS) -ldflags "$(LDFLAGS)" -o $(WIN7_SERVICE_DIST)/rdev-service-wrapper.exe ./cmd/rdev-service-wrapper
 
 rust-client-rs:
 	RDEV_VERSION=$(VERSION) cargo build --release --manifest-path $(RUST_CLIENT_RS_MANIFEST) --features embedded-rdev-desktop
@@ -111,25 +111,25 @@ cross-windows: \
 	rdev-client-windows-386.exe
 
 rdev-server-linux-%: web
-	CGO_ENABLED=0 GOOS=linux GOARCH=$* go build $(GO_TRIMPATH) -ldflags "$(LDFLAGS)" -o $@ ./cmd/rdev-server
+	CGO_ENABLED=0 GOOS=linux GOARCH=$* go build $(GO_BUILD_FLAGS) -ldflags "$(LDFLAGS)" -o $@ ./cmd/rdev-server
 
 rdev-client-linux-%:
-	CGO_ENABLED=0 GOOS=linux GOARCH=$* go build $(GO_TRIMPATH) $(GO264_TAGS) -ldflags "$(LDFLAGS)" -o $@ ./cmd/rdev-client
+	CGO_ENABLED=0 GOOS=linux GOARCH=$* go build $(GO_BUILD_FLAGS) $(GO264_TAGS) -ldflags "$(LDFLAGS)" -o $@ ./cmd/rdev-client
 
 rdev-server-darwin-%: web
-	CGO_ENABLED=0 GOOS=darwin GOARCH=$* go build $(GO_TRIMPATH) -ldflags "$(LDFLAGS)" -o $@ ./cmd/rdev-server
+	CGO_ENABLED=0 GOOS=darwin GOARCH=$* go build $(GO_BUILD_FLAGS) -ldflags "$(LDFLAGS)" -o $@ ./cmd/rdev-server
 
 rdev-client-darwin-%:
-	CGO_ENABLED=0 GOOS=darwin GOARCH=$* go build $(GO_TRIMPATH) $(GO264_TAGS) -ldflags "$(LDFLAGS)" -o $@ ./cmd/rdev-client
+	CGO_ENABLED=0 GOOS=darwin GOARCH=$* go build $(GO_BUILD_FLAGS) $(GO264_TAGS) -ldflags "$(LDFLAGS)" -o $@ ./cmd/rdev-client
 
 rdev-server-windows-amd64.exe: web
-	CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build $(GO_TRIMPATH) -ldflags "$(LDFLAGS)" -o $@ ./cmd/rdev-server
+	CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build $(GO_BUILD_FLAGS) -ldflags "$(LDFLAGS)" -o $@ ./cmd/rdev-server
 
 rdev-client-windows-amd64.exe:
-	CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build $(GO_TRIMPATH) $(GO264_TAGS) -ldflags "$(LDFLAGS)" -o $@ ./cmd/rdev-client
+	CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build $(GO_BUILD_FLAGS) $(GO264_TAGS) -ldflags "$(LDFLAGS)" -o $@ ./cmd/rdev-client
 
 rdev-client-windows-386.exe:
-	CGO_ENABLED=0 GOOS=windows GOARCH=386 go build $(GO_TRIMPATH) $(GO264_TAGS) -ldflags "$(LDFLAGS)" -o $@ ./cmd/rdev-client
+	CGO_ENABLED=0 GOOS=windows GOARCH=386 go build $(GO_BUILD_FLAGS) $(GO264_TAGS) -ldflags "$(LDFLAGS)" -o $@ ./cmd/rdev-client
 
 test: web
 	go test $(GO264_TAGS) ./...

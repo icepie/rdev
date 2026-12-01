@@ -324,7 +324,7 @@ jobs:
           LLVM_MINGW_VERSION=20260602
           LLVM_MINGW_CRT='${{ matrix.llvm_mingw }}'
           LLVM_MINGW_URL="https://github.com/mstorsjo/llvm-mingw/releases/download/${LLVM_MINGW_VERSION}/llvm-mingw-${LLVM_MINGW_VERSION}-${LLVM_MINGW_CRT}-ubuntu-22.04-x86_64.tar.xz"
-          curl -fSL --retry 5 --retry-delay 10 -o /tmp/llvm-mingw.tar.xz "$LLVM_MINGW_URL"
+          curl -fSL --retry 5 --retry-delay 10 --retry-all-errors -o /tmp/llvm-mingw.tar.xz "$LLVM_MINGW_URL"
           mkdir -p /opt/llvm-mingw
           tar -xf /tmp/llvm-mingw.tar.xz -C /opt/llvm-mingw --strip-components=1
           echo /opt/llvm-mingw/bin >> "$GITHUB_PATH"
@@ -373,16 +373,6 @@ jobs:
       - name: Install macOS build dependencies
         if: startsWith(matrix.target, 'x86_64-apple') || startsWith(matrix.target, 'aarch64-apple')
         run: brew install nasm yasm pkg-config
-
-      - name: Install UPX
-        if: runner.os == 'Linux'
-        run: |
-          arch=$(dpkg --print-architecture)
-          curl -fSL --retry 5 --retry-delay 10 -o /tmp/upx.tar.xz \
-            "https://github.com/upx/upx/releases/download/v4.2.4/upx-4.2.4-${arch}_linux.tar.xz"
-          tar xf /tmp/upx.tar.xz -C /tmp
-          sudo cp "/tmp/upx-4.2.4-${arch}_linux/upx" /usr/local/bin/
-          upx --version | head -1
 
       - name: Cache Cargo
         uses: Swatinem/rust-cache@v2
@@ -493,6 +483,18 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          zip_deflate() {
+            python3 - "$1" "$2" <<'PY'
+          import os, sys, zipfile
+          src, out = sys.argv[1], sys.argv[2]
+          base = os.path.dirname(os.path.abspath(src))
+          with zipfile.ZipFile(out, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=9) as zf:
+              for root, _, files in os.walk(src):
+                  for name in sorted(files):
+                      path = os.path.join(root, name)
+                      zf.write(path, os.path.relpath(path, base))
+          PY
+          }
           mkdir -p dist
           if [ "${{ matrix.package_linux }}" = "true" ]; then
             found=0
@@ -501,8 +503,7 @@ jobs:
               found=1
               package_name="$(basename "$package_dir")"
               [ -s "$package_dir/VERSION.txt" ] || echo "rdev-client-rs" > "$package_dir/VERSION.txt"
-              upx --best "$package_dir/rdev-client-rs" || true
-              tar -C dist -czf "dist/${package_name}.tar.gz" "$package_name"
+              GZIP=-9 tar -C dist -czf "dist/${package_name}.tar.gz" "$package_name"
             done
             [ "$found" = "1" ] || { echo "no Linux packages found for ${{ matrix.asset }}" >&2; exit 1; }
           elif [ "${{ matrix.win7 }}" = "true" ]; then
@@ -519,18 +520,17 @@ jobs:
               --dll libunwind.dll \
               --dll libwinpthread-1.dll
             echo "rdev-client-rs ${GITHUB_REF_NAME}" > "dist/${{ matrix.asset }}/VERSION.txt"
-            (cd dist && python3 -m zipfile -c "${{ matrix.asset }}.zip" "${{ matrix.asset }}")
+            zip_deflate "dist/${{ matrix.asset }}" "dist/${{ matrix.asset }}.zip"
           elif [ "${{ matrix.android }}" = "true" ]; then
             mkdir -p "dist/${{ matrix.asset }}"
             cp "target/${{ matrix.target }}/release/${{ matrix.artifact }}" "dist/${{ matrix.asset }}/rdev-client-rs"
             chmod +x "dist/${{ matrix.asset }}/rdev-client-rs"
-            # UPX removes PT_INTERP; Android 10+ refuses to run its stub.
             readelf -l "dist/${{ matrix.asset }}/rdev-client-rs" | grep -q 'program interpreter' || {
               echo "Android Rust client lost its PT_INTERP interpreter" >&2
               exit 1
             }
             echo "rdev-client-rs ${GITHUB_REF_NAME}" > "dist/${{ matrix.asset }}/VERSION.txt"
-            tar -C dist -czf "dist/${{ matrix.asset }}.tar.gz" "${{ matrix.asset }}"
+            GZIP=-9 tar -C dist -czf "dist/${{ matrix.asset }}.tar.gz" "${{ matrix.asset }}"
           elif [[ "${{ matrix.target }}" == x86_64-pc-windows-gnu ]]; then
             mkdir -p "dist/${{ matrix.asset }}"
             cp "target/${{ matrix.target }}/release/${{ matrix.artifact }}" "dist/${{ matrix.asset }}/rdev-client-rs.exe"
@@ -538,15 +538,13 @@ jobs:
               --dist-dir "dist/${{ matrix.asset }}" \
               --search-root /usr/x86_64-w64-mingw32 \
               --search-root /usr/lib/gcc/x86_64-w64-mingw32
-            # Keep Windows binaries unpacked: the UPX-packed release crashed at process start (0xC0000005).
             echo "rdev-client-rs ${GITHUB_REF_NAME}" > "dist/${{ matrix.asset }}/VERSION.txt"
-            (cd dist && python3 -m zipfile -c "${{ matrix.asset }}.zip" "${{ matrix.asset }}")
+            zip_deflate "dist/${{ matrix.asset }}" "dist/${{ matrix.asset }}.zip"
           elif [[ "${{ matrix.target }}" == *windows* ]]; then
             mkdir -p "dist/${{ matrix.asset }}"
             cp "target/${{ matrix.target }}/release/${{ matrix.artifact }}" "dist/${{ matrix.asset }}/rdev-client-rs.exe"
-            # Keep Windows binaries unpacked: the UPX-packed release crashed at process start (0xC0000005).
             echo "rdev-client-rs ${GITHUB_REF_NAME}" > "dist/${{ matrix.asset }}/VERSION.txt"
-            (cd dist && python3 -m zipfile -c "${{ matrix.asset }}.zip" "${{ matrix.asset }}")
+            zip_deflate "dist/${{ matrix.asset }}" "dist/${{ matrix.asset }}.zip"
           else
             mkdir -p "dist/${{ matrix.asset }}"
             cp "target/${{ matrix.target }}/release/${{ matrix.artifact }}" "dist/${{ matrix.asset }}/rdev-client-rs"
@@ -570,7 +568,7 @@ jobs:
               otool -L "dist/${{ matrix.asset }}/rdev-client-rs" > "dist/${{ matrix.asset }}/BUILD_INFO.txt" || true
             fi
             "dist/${{ matrix.asset }}/rdev-client-rs" --version
-            tar -C dist -czf "dist/${{ matrix.asset }}.tar.gz" "${{ matrix.asset }}"
+            GZIP=-9 tar -C dist -czf "dist/${{ matrix.asset }}.tar.gz" "${{ matrix.asset }}"
           fi
 
       - name: Upload artifact
