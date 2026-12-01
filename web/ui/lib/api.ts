@@ -134,6 +134,7 @@ export interface MetricsSummary {
   gpuPct?: number;
   powerW?: number;
   osName?: string;
+  osId?: string;
   arch?: string;
   clientFlavor?: string;
 }
@@ -151,6 +152,7 @@ export interface HostProfile {
   clientFlavor?: string;
   os?: string;
   osName?: string;
+  osId?: string;
   kernel?: string;
   arch?: string;
   hostModel?: string;
@@ -340,6 +342,8 @@ export interface DeviceInfo {
   displayName?: string;
   hostname?: string;
   os?: string;
+  osName?: string;
+  osId?: string;
   arch?: string;
   version?: string;
   hasPassword: boolean;

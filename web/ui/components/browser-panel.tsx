@@ -9,6 +9,7 @@ import { Button } from "./button";
 import { Input } from "./input";
 import { Icon } from "./icon";
 import { DeviceIcon } from "./device-icon";
+import { deviceOsProps } from "./os-icon-paths";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "./select";
 
 interface Target { id: string; title: string; url: string }
@@ -200,7 +201,7 @@ export function BrowserPanel({ device, visible = true, deviceSelection = "inline
       <p className="text-sm text-muted-foreground">{t("browser.intro")}</p>
       {deviceSelection === "sidebar" ? (
         exitDevice ? <div className="flex min-w-0 items-center gap-2 text-sm">
-          <DeviceIcon device={exitDevice} os={devices.find(d => d.id === exitDevice)?.os} />
+          <DeviceIcon device={exitDevice} {...deviceOsProps(devices.find(d => d.id === exitDevice))} />
           <span className="min-w-0 truncate" title={deviceLabel}>{deviceLabel}</span>
         </div> : <p className="text-sm text-muted-foreground">{t("browser.selectFromSidebar")}</p>
       ) : <label className="flex flex-col gap-1 text-xs">{t("browser.exitDevice")}

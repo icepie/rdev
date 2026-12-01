@@ -17,7 +17,8 @@ type HostProfile struct {
 	Hostname     string        `json:"hostname,omitempty"`
 	ClientFlavor string        `json:"clientFlavor,omitempty"` // "go" | "rust" | "android"
 	OS           string        `json:"os,omitempty"`           // canonical GOOS: linux/darwin/windows/android/freebsd
-	OSName       string        `json:"osName,omitempty"`       // e.g. "Ubuntu 24.04.1 LTS", "macOS 15.2"
+	OSName       string        `json:"osName,omitempty"`       // e.g. "Ubuntu 24.04.1 LTS", "fnOS 0.8.45", "macOS 15.2"
+	OSID         string        `json:"osId,omitempty"`         // e.g. "ubuntu", "fnos", "proxmox", "synology"
 	Kernel       string        `json:"kernel,omitempty"`
 	Arch         string        `json:"arch,omitempty"`
 	HostModel    string        `json:"hostModel,omitempty"`
@@ -151,6 +152,7 @@ type MetricsSummary struct {
 	GpuPct       *float64 `json:"gpuPct,omitempty"`
 	PowerW       *float64 `json:"powerW,omitempty"`
 	OSName       string   `json:"osName,omitempty"`
+	OSID         string   `json:"osId,omitempty"`
 	Arch         string   `json:"arch,omitempty"`
 	ClientFlavor string   `json:"clientFlavor,omitempty"`
 }
@@ -270,6 +272,7 @@ func SummarizeMetrics(m *HostMetrics, p *HostProfile) *MetricsSummary {
 	}
 	if p != nil {
 		s.OSName = p.OSName
+		s.OSID = p.OSID
 		s.Arch = p.Arch
 		s.ClientFlavor = p.ClientFlavor
 	}

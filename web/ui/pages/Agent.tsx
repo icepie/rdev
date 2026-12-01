@@ -1559,6 +1559,8 @@ export function AgentPage() {
       onPermModeChange: selectPermMode,
       device,
       deviceOs: currentDevice?.os,
+      deviceOsName: currentDevice?.osName || currentDevice?.metrics?.osName,
+      deviceOsId: currentDevice?.osId || currentDevice?.metrics?.osId,
       connStatus: status,
       contextWindow: models.find(item => item.id === paneModel)?.contextWindow,
       onOpenFile: openFileInPanel,

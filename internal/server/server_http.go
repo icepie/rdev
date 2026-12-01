@@ -24,6 +24,8 @@ func (s *Server) HandleAPI(w http.ResponseWriter, r *http.Request) {
 		InstanceID     string                        `json:"instanceId,omitempty"`
 		Version        string                        `json:"version,omitempty"`
 		OS             string                        `json:"os,omitempty"`
+		OSName         string                        `json:"osName,omitempty"`
+		OSID           string                        `json:"osId,omitempty"`
 		ConnectedAt    string                        `json:"connectedAt"`
 		Sessions       int                           `json:"sessions"`
 		Forwards       int                           `json:"forwards"`
@@ -56,6 +58,7 @@ func (s *Server) HandleAPI(w http.ResponseWriter, r *http.Request) {
 		n := len(c.Sessions)
 		f := len(c.Forwards)
 		c.mu.Unlock()
+		osName, osID := c.telemetryOSInfo()
 		info := clientInfo{
 			ID:             c.ID,
 			DisplayName:    clientDisplayName(c),
@@ -63,6 +66,8 @@ func (s *Server) HandleAPI(w http.ResponseWriter, r *http.Request) {
 			InstanceID:     c.InstanceID,
 			Version:        c.Version,
 			OS:             clientOS(c),
+			OSName:         osName,
+			OSID:           osID,
 			ConnectedAt:    c.ConnectedAt.Format(time.RFC3339),
 			Sessions:       n,
 			Forwards:       f,
@@ -164,6 +169,8 @@ func (s *Server) HandleTerminalAPI(w http.ResponseWriter, r *http.Request) {
 		ConnectedAt    string                        `json:"connectedAt"`
 		Version        string                        `json:"version,omitempty"`
 		OS             string                        `json:"os,omitempty"`
+		OSName         string                        `json:"osName,omitempty"`
+		OSID           string                        `json:"osId,omitempty"`
 		HasPassword    bool                          `json:"hasPassword"`
 		FileOperations []string                      `json:"fileOperations,omitempty"`
 		Desktop        *protocol.DesktopCapabilities `json:"desktop,omitempty"`
@@ -174,6 +181,7 @@ func (s *Server) HandleTerminalAPI(w http.ResponseWriter, r *http.Request) {
 
 	devices := make([]deviceInfo, 0, len(s.clients))
 	for _, c := range s.clients {
+		osName, osID := c.telemetryOSInfo()
 		devices = append(devices, deviceInfo{
 			ID:             c.ID,
 			DisplayName:    clientDisplayName(c),
@@ -181,6 +189,8 @@ func (s *Server) HandleTerminalAPI(w http.ResponseWriter, r *http.Request) {
 			ConnectedAt:    c.ConnectedAt.Format(time.RFC3339),
 			Version:        c.Version,
 			OS:             clientOS(c),
+			OSName:         osName,
+			OSID:           osID,
 			HasPassword:    c.Password != "",
 			Desktop:        cloneDesktopCapabilities(c.Desktop),
 			FileOperations: c.FileOperations,

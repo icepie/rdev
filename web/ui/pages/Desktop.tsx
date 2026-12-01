@@ -1,4 +1,13 @@
-import { attachDesktopMediaSource, desktopEncoderRecoveryFormat, desktopEncoderStatus, desktopRuntimeEncoderStatus, desktopStreamRates } from "../lib/desktop-media";
+import {
+  attachDesktopMediaSource,
+  desktopDecoderStatus,
+  desktopEncoderRecoveryFormat,
+  desktopEncoderStatus,
+  desktopRuntimeEncoderStatus,
+  desktopStreamRates,
+  goDesktopHardwareBackends,
+  resolveGoDesktopCodecRequest,
+} from "../lib/desktop-media";
 import { connectDesktopRTC, sendGPUDesktopMessage, type DesktopRTCConnection } from "../lib/desktop-webrtc";
 import { DesktopCanvasInput } from "../lib/desktop-input";
 import { isImeComposing } from "../lib/keyboard";
@@ -65,6 +74,7 @@ import {
   SelectValue,
 } from "../components/select";
 import { OsIcon } from "../components/os-icon";
+import { deviceOsProps } from "../components/os-icon-paths";
 
 /* Port of web/desktop.html + web/src/desktop.ts (vanilla remote desktop page).
  * Both stream modes are preserved: the legacy JPEG/H264 canvas stream over
@@ -253,6 +263,8 @@ function DesktopSession({
     if (deviceRef.current) localStorage.setItem(P + "device", deviceRef.current);
     localStorage.setItem(P + "mode", s.mode);
     localStorage.setItem(P + "source", s.source);
+    localStorage.setItem(P + "encoderBackend", s.encoderBackend);
+    localStorage.setItem(P + "decoderMode", s.decoderMode);
     localStorage.setItem(P + "inputBackend", s.inputBackend);
     localStorage.setItem(P + "fit", s.fit);
     localStorage.setItem(P + "control", String(s.control));
@@ -319,6 +331,13 @@ function DesktopSession({
     const manual = s.mode === "manual";
     const adaptive = adaptiveSize();
     const videoCodecs = selectedDevice()?.desktop?.videoCodecs;
+    const codecReq = resolveGoDesktopCodecRequest({
+      encoderBackend: s.encoderBackend,
+      decoderMode: s.decoderMode,
+      forcedFormat: forcedFormatRef.current,
+      videoCodecs,
+      hasVideoDecoder: typeof VideoDecoder === "function",
+    });
     return {
       mode: s.mode,
       source: s.source,
@@ -327,11 +346,8 @@ function DesktopSession({
       height: manual ? clampInt(s.maxHeight, 0, 8640, 0) : adaptive.height,
       inputBackend: s.inputBackend || "auto",
       showCursor: s.showCursor,
-      format:
-        forcedFormatRef.current ||
-        (Array.isArray(videoCodecs) && videoCodecs.includes("h264") && typeof VideoDecoder === "function"
-          ? "h264"
-          : "mjpeg"),
+      format: codecReq.format,
+      encoderBackend: codecReq.encoderBackend,
     };
   };
 
@@ -349,6 +365,7 @@ function DesktopSession({
       showCursor: String(opts.showCursor),
       format: opts.format,
     });
+    if (opts.encoderBackend) q.set("encoderBackend", opts.encoderBackend);
     return q.toString();
   };
 
@@ -1148,7 +1165,10 @@ function DesktopSession({
         }
         setCanvasShown(true);
         currentSourceRef.current = msg.source || "";
-        if (msg.format === "h264" && !h264().setup(msg)) fallbackToMjpeg();
+        const rawDecMode = settingsRef.current.decoderMode;
+        const h264DecoderMode =
+          rawDecMode === "webcodecs-hw" || rawDecMode === "webcodecs-sw" ? rawDecMode : "auto";
+        if (msg.format === "h264" && !h264().setup({ ...msg, decoderMode: h264DecoderMode })) fallbackToMjpeg();
         if (msg.inputBackend && msg.inputBackend !== settingsRef.current.inputBackend)
           updateSettings({ inputBackend: msg.inputBackend });
         remoteInputRef.current = !!(msg.desktop && msg.desktop.input);
@@ -1163,9 +1183,12 @@ function DesktopSession({
         updateFrameInfo();
         const source = currentSourceRef.current ? ` · ${currentSourceRef.current}` : "";
         const encoder = desktopEncoderStatus(msg, tt);
+        const decoder = desktopDecoderStatus(msg.format, rawDecMode, tt);
         const w = canvas?.width || 0;
         const h = canvas?.height || 0;
-        setSessionInfo(`${w}×${h}${source}${encoder ? ` · ${encoder}` : ""}`);
+        setSessionInfo(
+          `${w}×${h}${source}${encoder ? ` · ${encoder}` : ""}${decoder ? ` · ${tt("desktop.decoder")}: ${decoder}` : ""}`,
+        );
         setStatus(tt("index.desktopReady"), "ok");
         setClipboardCapabilities(
           msg.desktop && msg.desktop.clipboard
@@ -1570,7 +1593,7 @@ function DesktopSession({
         {/* Device comes from the left rail; the bar only shows it. */}
         <div className="flex h-8 items-center gap-1.5 rounded-md border border-border-seam px-2.5 text-xs text-muted-foreground select-none">
           <OsIcon
-            os={devices.find((d) => d.id === device)?.os}
+            {...deviceOsProps(devices.find((d) => d.id === device))}
             className="shrink-0"
           />
           <span className="max-w-48 truncate">
@@ -1662,6 +1685,61 @@ function DesktopSession({
                 </SelectContent>
               </Select>
             </label>
+            {(() => {
+              const hwBackends = goDesktopHardwareBackends(selectedDevice()?.desktop?.encoderBackends);
+              const hwLabel = hwBackends.length > 0
+                ? `${t("desktop.encoderH264HW")} (${hwBackends.join("/")})`
+                : t("desktop.encoderH264HW");
+              const hasWebCodecs = typeof VideoDecoder === "function";
+              return (
+                <>
+                  <label className="inline-flex items-center gap-1.5 whitespace-nowrap">
+                    <span>{t("desktop.encoder")}</span>
+                    <Select
+                      value={settings.encoderBackend}
+                      onValueChange={(v) => {
+                        forcedFormatRef.current = null;
+                        updateSettings({ encoderBackend: v });
+                        saveDesktopSettings();
+                        scheduleReconnectIfActive();
+                      }}
+                    >
+                      <SelectTrigger aria-label={t("desktop.encoder")} className="h-7 w-auto text-xs">
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="auto">{t("desktop.modeAuto")}</SelectItem>
+                        <SelectItem value="hardware">{hwLabel}</SelectItem>
+                        <SelectItem value="cpu">{t("desktop.encoderH264CPU")}</SelectItem>
+                        <SelectItem value="mjpeg">{t("desktop.encoderMJPEG")}</SelectItem>
+                      </SelectContent>
+                    </Select>
+                  </label>
+                  <label className="inline-flex items-center gap-1.5 whitespace-nowrap">
+                    <span>{t("desktop.decoder")}</span>
+                    <Select
+                      value={settings.decoderMode}
+                      onValueChange={(v) => {
+                        forcedFormatRef.current = null;
+                        updateSettings({ decoderMode: v });
+                        saveDesktopSettings();
+                        scheduleReconnectIfActive();
+                      }}
+                    >
+                      <SelectTrigger aria-label={t("desktop.decoder")} className="h-7 w-auto text-xs">
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="auto">{t("desktop.modeAuto")}</SelectItem>
+                        <SelectItem value="webcodecs-hw" disabled={!hasWebCodecs}>{t("desktop.decoderWebCodecsHW")}</SelectItem>
+                        <SelectItem value="webcodecs-sw" disabled={!hasWebCodecs}>{t("desktop.decoderWebCodecsSW")}</SelectItem>
+                        <SelectItem value="mjpeg">{t("desktop.decoderMJPEG")}</SelectItem>
+                      </SelectContent>
+                    </Select>
+                  </label>
+                </>
+              );
+            })()}
             <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-2">
               <label className="inline-flex items-center gap-1 whitespace-nowrap">
                 <span>{t("desktop.fps")}</span>

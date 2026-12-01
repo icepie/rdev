@@ -217,6 +217,8 @@ export function ThreadSidebar({
     id: string;
     displayName?: string;
     os?: string;
+    osName?: string;
+    osId?: string;
     online: boolean;
     count?: number;
   }[] = useMemo(() => {
@@ -224,6 +226,8 @@ export function ThreadSidebar({
       id: string;
       displayName?: string;
       os?: string;
+      osName?: string;
+      osId?: string;
       online: boolean;
       count?: number;
     }>();
@@ -241,6 +245,8 @@ export function ThreadSidebar({
         id: d.id,
         displayName: d.displayName,
         os: d.os ?? previous?.os,
+        osName: d.osName || d.metrics?.osName,
+        osId: d.osId || d.metrics?.osId,
         online: true,
         count: previous?.count,
       });
@@ -252,6 +258,14 @@ export function ThreadSidebar({
         a.id.localeCompare(b.id),
     );
   }, [allThreads, devices, device]);
+
+  const deviceOsMeta = useMemo(() => {
+    const map = new Map<string, { os?: string; osName?: string; osId?: string }>();
+    for (const d of sidebarDevices) {
+      map.set(d.id, { os: d.os, osName: d.osName, osId: d.osId });
+    }
+    return map;
+  }, [sidebarDevices]);
 
   /* Filter (All/Running) + title search + sort with the direction
    * multiplier. */
@@ -389,7 +403,14 @@ export function ThreadSidebar({
         onSelectThread(th.device, th.id);
       }}
     >
-      {sidebarView.organize === "flat" && <DeviceIcon device={th.device} os={th.os} />}
+      {sidebarView.organize === "flat" && (
+        <DeviceIcon
+          device={th.device}
+          os={th.os ?? deviceOsMeta.get(th.device)?.os}
+          osName={deviceOsMeta.get(th.device)?.osName}
+          osId={deviceOsMeta.get(th.device)?.osId}
+        />
+      )}
       {renamingId === `${th.device}:${th.id}` ? (
         /* bb inline rename: input replaces the title; Enter/blur commits,
          * Escape cancels. */
@@ -738,7 +759,12 @@ export function ThreadSidebar({
                       className="flex min-h-9 min-w-0 flex-1 cursor-pointer items-center gap-1.5 rounded-md px-1 text-left hover:bg-state-hover hover:text-foreground"
                     >
                       <Icon name="ChevronRight" className={cn("size-3 shrink-0 transition-transform", !collapsed && "rotate-90")} />
-                      <DeviceIcon device={g.device} os={g.os} />
+                      <DeviceIcon
+                        device={g.device}
+                        os={g.os ?? deviceOsMeta.get(g.device)?.os}
+                        osName={deviceOsMeta.get(g.device)?.osName}
+                        osId={deviceOsMeta.get(g.device)?.osId}
+                      />
                       <span className="min-w-0 flex-1 truncate font-medium">{g.device === SERVER_AGENT_ID ? t("agent.server") : g.device}</span>
                       <span className="shrink-0 text-2xs tabular-nums text-subtle-foreground">{g.rows.length}</span>
                       <span className={cn("size-1.5 shrink-0 rounded-full", sidebarDevices.some((d) => d.id === g.device && d.online) ? "bg-success" : "bg-muted-foreground/40")} />
@@ -841,7 +867,7 @@ export function ThreadSidebar({
               <DropdownMenuContent side="top" align="start">
                 <DropdownMenuItem onSelect={() => updateSidebarView({ deviceFilter: "" })}>{t("agent.allThreads")}</DropdownMenuItem>
                 <DropdownMenuSeparator />
-                {sidebarDevices.map((d) => <DropdownMenuItem key={d.id} onSelect={() => { updateSidebarView({ deviceFilter: "" }); onSelectDevice(d.id); }}><DeviceIcon device={d.id} os={d.os} /><span className="max-w-64 truncate">{d.id === SERVER_AGENT_ID ? t("agent.server") : d.displayName && d.displayName !== d.id ? `${d.displayName} (${d.id})` : d.id}</span>{d.id === device && <Icon name="Check" className="size-3.5" />}</DropdownMenuItem>)}
+                {sidebarDevices.map((d) => <DropdownMenuItem key={d.id} onSelect={() => { updateSidebarView({ deviceFilter: "" }); onSelectDevice(d.id); }}><DeviceIcon device={d.id} os={d.os} osName={d.osName} osId={d.osId} /><span className="max-w-64 truncate">{d.id === SERVER_AGENT_ID ? t("agent.server") : d.displayName && d.displayName !== d.id ? `${d.displayName} (${d.id})` : d.id}</span>{d.id === device && <Icon name="Check" className="size-3.5" />}</DropdownMenuItem>)}
               </DropdownMenuContent>
             </DropdownMenu>
           </div>

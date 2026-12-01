@@ -49,6 +49,7 @@ import {
 import { DisclosureBody } from "../components/disclosure-body";
 import { Icon } from "../components/icon";
 import { OsIcon } from "../components/os-icon";
+import { deviceOsProps } from "../components/os-icon-paths";
 import { CodeBlock } from "../components/code-block";
 import { SegmentedControl } from "../components/segmented-control";
 import { Switch } from "../components/switch";
@@ -932,7 +933,7 @@ export function DashboardPage() {
                         className="flex min-w-0 items-center gap-2 font-semibold hover:underline"
                       >
                         <StatusDot online pulse className="size-2.5" />
-                        <OsIcon os={d.os} className="size-4 shrink-0 text-muted-foreground" />
+                        <OsIcon {...deviceOsProps(d)} className="size-4 shrink-0 text-muted-foreground" />
                         <span className="min-w-0">
                           <span className="block truncate text-sm text-foreground">{d.displayName || d.id}</span>
                           <span className="block truncate text-2xs font-normal text-muted-foreground">
@@ -1219,7 +1220,7 @@ export function DashboardPage() {
                       title={d.displayName && d.displayName !== d.id ? `${d.displayName} (${d.id})` : d.id}
                     >
                       <StatusDot online />
-                      <OsIcon os={d.os} className="size-4 shrink-0 text-muted-foreground" />
+                      <OsIcon {...deviceOsProps(d)} className="size-4 shrink-0 text-muted-foreground" />
                       <span className="min-w-0">
                         <span className="block truncate text-foreground">{d.displayName || d.id}</span>
                         {d.displayName && d.displayName !== d.id && (

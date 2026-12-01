@@ -2,6 +2,7 @@ import type { ReactNode } from "react";
 import { useDevices } from "../../lib/devices";
 import { useI18n } from "../../lib/i18n";
 import { DeviceIcon } from "../device-icon";
+import { deviceOsProps } from "../os-icon-paths";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../select";
 
 /** Tool tabs choose a client independently of the Agent conversation host. */
@@ -25,7 +26,7 @@ export function PanelDevice({ device, onChange, children }: {
           {available.map(d => (
             <SelectItem key={d.id} value={d.id} textValue={d.displayName && d.displayName !== d.id ? `${d.displayName} (${d.id})` : d.id} className="[&>span:last-child]:min-w-0 [&>span:last-child]:flex-1">
               <span className="flex min-w-0 items-center gap-2">
-                <DeviceIcon device={d.id} os={d.os} />
+                <DeviceIcon device={d.id} {...deviceOsProps(d)} />
                 <span className="min-w-0 truncate">{d.displayName && d.displayName !== d.id ? `${d.displayName} (${d.id})` : d.id}</span>
               </span>
             </SelectItem>

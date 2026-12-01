@@ -30,6 +30,7 @@ import {
 } from "../components/alert-dialog";
 import { Icon } from "../components/icon";
 import { OsIcon } from "../components/os-icon";
+import { deviceOsProps } from "../components/os-icon-paths";
 
 /* ── /api/batch/devices shape (distinct from /api/clients) ── */
 
@@ -668,7 +669,7 @@ export function BatchPage() {
                       />
                       <span className="size-1.5 shrink-0 rounded-full bg-success shadow-[0_0_5px_var(--success)]" />
                       <span className="flex min-w-0 items-center gap-1.5">
-                        <OsIcon os={d.os} className="text-muted-foreground" />
+                        <OsIcon {...deviceOsProps(d)} className="text-muted-foreground" />
                         <span className="truncate" title={d.id}>{d.displayName && d.displayName !== d.id ? `${d.displayName} (${d.id})` : d.id}</span>
                         {d.hasPassword && (
                           <Icon

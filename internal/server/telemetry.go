@@ -116,6 +116,23 @@ func (c *ClientConn) telemetrySummary() *protocol.MetricsSummary {
 	return protocol.SummarizeMetrics(t.latest, t.profile)
 }
 
+// telemetryOSInfo returns the host's detected osName and osId from HostProfile
+// even before the first live metrics sample arrives.
+func (c *ClientConn) telemetryOSInfo() (string, string) {
+	c.mu.Lock()
+	t := c.Telemetry
+	c.mu.Unlock()
+	if t == nil {
+		return "", ""
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.profile == nil {
+		return "", ""
+	}
+	return t.profile.OSName, t.profile.OSID
+}
+
 func (s *Server) handleHostProfile(client *ClientConn, msg *protocol.Message) {
 	if client == nil || msg == nil || msg.HostProfile == nil {
 		return

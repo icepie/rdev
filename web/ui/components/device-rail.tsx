@@ -5,6 +5,7 @@ import { cn } from "../lib/utils";
 import { Input } from "./input";
 import { Icon } from "./icon";
 import { OsIcon } from "./os-icon";
+import { deviceOsProps } from "./os-icon-paths";
 import { SIDEBAR_ROW_CLASS } from "./workspace-sidebar";
 
 /* Left device-list rail shared by the Terminal / Files / Desktop pages,
@@ -126,7 +127,7 @@ export function DeviceRail({
             )}
           >
             <OsIcon
-              os={d.os}
+              {...deviceOsProps(d)}
               className="size-3.5 shrink-0 text-subtle-foreground"
             />
             <span className="min-w-0 flex-1 truncate">{d.displayName && d.displayName !== d.id ? `${d.displayName} (${d.id})` : d.id}</span>

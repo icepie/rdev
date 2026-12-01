@@ -83,6 +83,7 @@ import {
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "../components/tooltip";
 import { Icon } from "../components/icon";
 import { OsIcon } from "../components/os-icon";
+import { deviceOsProps } from "../components/os-icon-paths";
 
 /* ── Shared transfer-task model (see lib/file-task-model) ── */
 
@@ -1007,7 +1008,7 @@ export function FilesBrowser({
       <div className="page-toolbar gap-1.5">
       {/* Device is picked from the left rail; keep the toolbar focused on navigation. */}
       <div className="flex h-8 min-w-0 max-w-48 items-center gap-1.5 rounded-md border border-border-seam bg-surface-recessed px-2 text-xs text-muted-foreground select-none">
-        <OsIcon os={devices.find((d) => d.id === device)?.os} className="size-3.5 shrink-0" />
+        <OsIcon {...deviceOsProps(devices.find((d) => d.id === device))} className="size-3.5 shrink-0" />
         <span className="truncate">{device || t("terminal.devicePlaceholder")}</span>
       </div>
       <div className="relative min-w-0 flex-1">

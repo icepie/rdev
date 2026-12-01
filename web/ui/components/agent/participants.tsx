@@ -3,6 +3,7 @@ import { Popover, PopoverContent, PopoverTrigger } from "../popover";
 import { Button } from "../button";
 import { Input } from "../input";
 import { DeviceIcon } from "../device-icon";
+import { deviceOsProps } from "../os-icon-paths";
 import { Icon } from "../icon";
 import { useDevices } from "../../lib/devices";
 import { getDevicePassword } from "../../lib/api";
@@ -98,7 +99,7 @@ export function Participants({
         >
           <DeviceIcon
             device={primary}
-            os={devices.find((d) => d.id === primary)?.os}
+            {...deviceOsProps(devices.find((d) => d.id === primary))}
             className="size-3"
           />
           <span className="truncate">{deviceLabel(primary)}</span>
@@ -127,7 +128,7 @@ export function Participants({
             >
               <DeviceIcon
                 device={row.device}
-                os={devices.find((d) => d.id === row.device)?.os}
+                {...deviceOsProps(devices.find((d) => d.id === row.device))}
               />
               <div className="min-w-0 flex-1">
                 <div className="truncate">
@@ -194,7 +195,7 @@ export function Participants({
                   onClick={() => edit(d.id)}
                   className="flex w-full items-center gap-2 rounded px-2 py-1.5 text-left text-xs hover:bg-state-hover"
                 >
-                  <DeviceIcon device={d.id} os={d.os} />
+                  <DeviceIcon device={d.id} {...deviceOsProps(d)} />
                   <span className="truncate">{deviceLabel(d.id)}</span>
                   <Icon name="Plus" className="ml-auto size-3.5" />
                 </button>

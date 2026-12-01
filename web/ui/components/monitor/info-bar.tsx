@@ -357,7 +357,7 @@ export function MonitorInfoBar({
             const inner = (
               <span className="inline-flex max-w-full items-center gap-1.5 truncate sm:max-w-64">
                 {spec.isOs ? (
-                  <OsIcon os={profile?.os || os} className="size-3.5 shrink-0" />
+                  <OsIcon os={profile?.os || os} osName={profile?.osName} osId={profile?.osId} className="size-3.5 shrink-0" />
                 ) : (
                   spec.icon && <Icon name={spec.icon} className="size-3.5 shrink-0 opacity-75" />
                 )}

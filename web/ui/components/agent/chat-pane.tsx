@@ -120,6 +120,8 @@ export interface ChatPaneViewProps {
   onPermModeChange: (mode: PermMode) => void;
   device: string;
   deviceOs?: string;
+  deviceOsName?: string;
+  deviceOsId?: string;
   connStatus: Status;
   contextWindow?: number;
   /* Current-thread-only extras (project picker needs the live cwd): omit
@@ -162,6 +164,8 @@ export function ChatPaneView({
   onPermModeChange,
   device,
   deviceOs,
+  deviceOsName,
+  deviceOsId,
   connStatus,
   contextWindow,
   cwd,
@@ -1347,7 +1351,7 @@ export function ChatPaneView({
         {/* bb footer strip: device + connection | permission mode + context usage */}
         <div className="mt-1 max-md:mt-0 flex min-h-6 max-h-6 max-md:pointer-coarse:min-h-11 max-md:pointer-coarse:max-h-11 select-none items-center justify-between gap-2 overflow-hidden pl-[15px] pr-3.5">
           <span className="flex min-w-0 flex-1 items-center gap-1 overflow-hidden text-xs text-muted-foreground">
-            {device && <DeviceIcon device={device} os={deviceOs} className="size-4" />}
+            {device && <DeviceIcon device={device} os={deviceOs} osName={deviceOsName} osId={deviceOsId} className="size-4" />}
             <span className="min-w-0 truncate">
               {/* Short placeholder: the empty body above already shows the
                * full guidance; repeating it here duplicates the line. */}
