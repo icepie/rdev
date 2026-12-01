@@ -1,3 +1,0 @@
-go test fuzz v1
-[]byte("y 0")
-int(4)

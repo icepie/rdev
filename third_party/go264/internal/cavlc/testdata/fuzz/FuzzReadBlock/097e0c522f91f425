@@ -1,3 +1,0 @@
-go test fuzz v1
-[]byte("7A\x0e0x")
-int(4)

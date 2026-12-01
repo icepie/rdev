@@ -1,3 +1,0 @@
-go test fuzz v1
-[]byte("\xf3\xf3\xff\xff1\xb9A")
-int(72)

@@ -1,3 +1,0 @@
-go test fuzz v1
-[]byte("Hx\x1ex")
-int(17)

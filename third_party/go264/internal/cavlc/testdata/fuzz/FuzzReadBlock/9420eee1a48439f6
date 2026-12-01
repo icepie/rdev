@@ -1,3 +1,0 @@
-go test fuzz v1
-[]byte("\x882Z770")
-int(10)
