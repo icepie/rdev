@@ -89,4 +89,4 @@ require (
 
 replace github.com/gliderlabs/ssh => ./internal/sshlib
 
-replace github.com/oops1/go.264 => github.com/icepie/go.264 v1.14.3-rdev.1
+replace github.com/oops1/go.264 => ./third_party/go264
