@@ -217,6 +217,51 @@ public class MainActivity extends Activity {
         permissions.addView(appSettings, topMarginParams(dp(10)));
         root.addView(permissions, sectionParams());
 
+        LinearLayout rootCard = card("Root 增强（Magisk / KernelSU）", "已 Root 设备可免弹窗桌面、免无障碍触控、Root 终端、完整进程/CPU 监控及远程静默 OTA 更新。", colors);
+        android.widget.Switch rootEnableSwitch = new android.widget.Switch(this);
+        rootEnableSwitch.setText("启用 Root 增强");
+        rootEnableSwitch.setTextColor(colors.text);
+        rootEnableSwitch.setChecked(AndroidRootManager.isRootEnabled(this));
+        rootEnableSwitch.setOnCheckedChangeListener((btn, checked) -> {
+            AndroidRootManager.setRootEnabled(this, checked);
+            updateStatus();
+        });
+        rootCard.addView(rootEnableSwitch, matchWrap());
+
+        android.widget.Switch rootShellSwitch = new android.widget.Switch(this);
+        rootShellSwitch.setText("终端默认使用 Root Shell (#)");
+        rootShellSwitch.setTextColor(colors.text);
+        rootShellSwitch.setChecked(AndroidRootManager.isRootShellEnabled(this));
+        rootShellSwitch.setOnCheckedChangeListener((btn, checked) -> AndroidRootManager.setRootShellEnabled(this, checked));
+        rootCard.addView(rootShellSwitch, topMarginParams(dp(6)));
+
+        android.widget.Switch rootFilesSwitch = new android.widget.Switch(this);
+        rootFilesSwitch.setText("允许文件管理 Root 访问系统目录");
+        rootFilesSwitch.setTextColor(colors.text);
+        rootFilesSwitch.setChecked(AndroidRootManager.isRootFilesEnabled(this));
+        rootFilesSwitch.setOnCheckedChangeListener((btn, checked) -> AndroidRootManager.setRootFilesEnabled(this, checked));
+        rootCard.addView(rootFilesSwitch, topMarginParams(dp(6)));
+
+        Button rootGrantBtn = button("检测 Root 并一键自动授权", false, colors);
+        rootGrantBtn.setOnClickListener(v -> {
+            setStatus("正在检测 Root 权限并执行自动授权…");
+            new Thread(() -> {
+                boolean hasRoot = AndroidRootManager.getInstance().probeRoot(true);
+                if (hasRoot && AndroidRootManager.isRootEnabled(this)) {
+                    AndroidRootManager.getInstance().applyAutoGrants(this);
+                    RootDaemonClient daemon = RDevAgentService.getActiveRootDaemon();
+                    if (daemon != null) daemon.ensureStarted();
+                    runOnUiThread(() -> setStatus("Root 授权完成：已自动配置无障碍、录屏权限、存储与后台保活"));
+                } else if (!hasRoot) {
+                    runOnUiThread(() -> setStatus("未检测到 Root 权限（设备未 Root 或拒绝了 su 授权）"));
+                } else {
+                    runOnUiThread(() -> setStatus("Root 增强开关已关闭"));
+                }
+            }, "rdev-ui-root-grant").start();
+        });
+        rootCard.addView(rootGrantBtn, topMarginParams(dp(10)));
+        root.addView(rootCard, sectionParams());
+
         LinearLayout status = card("当前状态", "刷新页面或返回应用时自动更新权限状态。", colors);
         statusView = text("", 14, colors.text, Typeface.NORMAL);
         statusView.setLineSpacing(dp(2), 1.0f);
@@ -406,6 +451,13 @@ public class MainActivity extends Activity {
     @Override protected void onResume() {
         super.onResume();
         updateStatus();
+        if (AndroidRootManager.isRootEnabled(this) && !AndroidRootManager.getInstance().isRootAvailableCached()) {
+            new Thread(() -> {
+                if (AndroidRootManager.getInstance().probeRoot(false)) {
+                    runOnUiThread(this::updateStatus);
+                }
+            }, "rdev-ui-root-probe").start();
+        }
     }
 
     private void setStatus(String message) {
@@ -419,10 +471,15 @@ public class MainActivity extends Activity {
     }
 
     private String statusText(String message) {
+        RootDaemonClient daemon = RDevAgentService.getActiveRootDaemon();
+        boolean rootEnabled = AndroidRootManager.isRootEnabled(this);
+        boolean rootOk = rootEnabled && AndroidRootManager.getInstance().isRootAvailableCached();
+        String rootLine = !rootEnabled ? "已手动关闭" : (rootOk ? "已就绪 (" + (daemon != null ? daemon.statusSummary() : "待连接") + ")" : "未 Root / 未授权");
         return message
-            + "\n\n触控控制：" + (RDevAccessibilityService.isActive() ? "已开启" : "未开启，需启用 RDev Remote Input")
+            + "\n\nRoot 增强：" + rootLine
+            + "\n触控控制：" + ((daemon != null && daemon.isConnected()) ? "已开启 (Root InputManager)" : (RDevAccessibilityService.isActive() ? "已开启 (无障碍)" : "未开启，需 Root 或启用 RDev Remote Input"))
             + "\nAutoJs 6.8.0：" + (new org.autojs.autojs.core.accessibility.AccessibilityTool(this).isOperational() ? "脚本控件操作已就绪" : "引擎已内置；控件操作需启用 RDev AutoJs Scripts")
-            + "\n键盘输入：" + (RDevInputMethodService.isActive() ? "RDev HID Keyboard 已连接" : "可选，启用后文本和特殊按键更稳定")
+            + "\n键盘输入：" + ((daemon != null && daemon.isConnected()) ? "Root 底层按键注入已就绪" : (RDevInputMethodService.isActive() ? "RDev HID Keyboard 已连接" : "可选，启用后文本和特殊按键更稳定"))
             + "\n文件访问：" + fileAccessStatus()
             + "\n后台保活：" + batteryStatus();
     }

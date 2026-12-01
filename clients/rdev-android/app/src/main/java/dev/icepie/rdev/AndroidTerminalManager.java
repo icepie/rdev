@@ -238,10 +238,28 @@ final class AndroidTerminalManager {
         }
     }
 
+    private boolean useRootShell() {
+        return AndroidRootManager.isRootShellEnabled(service) && AndroidRootManager.getInstance().isRootAvailable();
+    }
+
     private boolean handleCd(Session session, String command) {
         if (!"cd".equals(command) && !command.startsWith("cd ")) return false;
         String target = command.length() == 2 ? homePath() : command.substring(3).trim();
         if (target.length() == 0 || "~".equals(target)) target = homePath();
+        if (useRootShell()) {
+            String resolvedTarget = target.startsWith("/") ? target : (session.cwd.endsWith("/") ? session.cwd + target : session.cwd + "/" + target);
+            AndroidRootManager.ExecResult res = AndroidRootManager.getInstance().exec(
+                "cd " + AndroidRootManager.shellQuote(resolvedTarget) + " && pwd", 3000
+            );
+            if (!res.ok() || res.stdout.trim().isEmpty()) {
+                sendLine(session, "cd: " + target + ": No such directory\n", true);
+            } else {
+                String[] lines = res.stdout.trim().split("\n");
+                session.cwd = lines[lines.length - 1].trim();
+            }
+            sendPrompt(session);
+            return true;
+        }
         java.io.File dir = target.startsWith("/") ? new java.io.File(target) : new java.io.File(session.cwd, target);
         dir = safeDirectory(dir.getAbsolutePath());
         if (!dir.isDirectory()) {
@@ -256,12 +274,19 @@ final class AndroidTerminalManager {
     }
 
     private ProcessBuilder shellBuilder(String command, String cwd) {
-        ProcessBuilder builder = new ProcessBuilder("/system/bin/sh", "-c", command);
-        builder.directory(safeDirectory(cwd));
+        ProcessBuilder builder;
+        if (useRootShell()) {
+            String fullCmd = "export PATH=/data/adb/magisk:/data/adb/ksu/bin:/data/adb/ap/bin:/sbin:/system/bin:/system/xbin:/vendor/bin:/product/bin:/apex/com.android.runtime/bin:/data/data/com.termux/files/usr/bin:$PATH; "
+                + "cd " + AndroidRootManager.shellQuote(cwd) + " 2>/dev/null; " + command;
+            builder = new ProcessBuilder(AndroidRootManager.getInstance().getSuBinary(), "-c", fullCmd);
+        } else {
+            builder = new ProcessBuilder("/system/bin/sh", "-c", command);
+            builder.directory(safeDirectory(cwd));
+            builder.environment().put("PATH", "/system/bin:/system/xbin:/vendor/bin:/product/bin:/apex/com.android.runtime/bin");
+        }
         builder.environment().put("TERM", "xterm-256color");
         builder.environment().put("HOME", homePath());
         builder.environment().put("TMPDIR", service.getCacheDir().getAbsolutePath());
-        builder.environment().put("PATH", "/system/bin:/system/xbin:/vendor/bin:/product/bin:/apex/com.android.runtime/bin");
         builder.redirectErrorStream(false);
         return builder;
     }
@@ -322,7 +347,11 @@ final class AndroidTerminalManager {
     }
 
     private void sendBanner(Session session) {
-        sendRaw(session, "RDev Android shell (/system/bin/sh, virtual PTY line mode)\r\n");
+        if (useRootShell()) {
+            sendRaw(session, "RDev Android shell (root via su, virtual PTY line mode)\r\n");
+        } else {
+            sendRaw(session, "RDev Android shell (/system/bin/sh, virtual PTY line mode)\r\n");
+        }
         sendPrompt(session);
     }
 
@@ -371,7 +400,7 @@ final class AndroidTerminalManager {
         synchronized (session) {
             session.awaitingPrompt = false;
             if (!session.lineStart) sendRawLocked(session, "\r\n", false);
-            sendRawLocked(session, session.cwd + " $ ", false);
+            sendRawLocked(session, session.cwd + (useRootShell() ? " # " : " $ "), false);
             session.promptVisible = true;
         }
     }

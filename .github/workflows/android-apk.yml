@@ -41,6 +41,19 @@ jobs:
           ANDROID_HOME: ${{ env.ANDROID_HOME }}
         run: sh third_party/autojs6/gradlew -p clients/rdev-android --no-daemon test
 
+      - name: Restore stable Android debug keystore (if configured)
+        env:
+          RDEV_ANDROID_DEBUG_KEYSTORE_B64: ${{ secrets.RDEV_ANDROID_DEBUG_KEYSTORE_B64 }}
+        run: |
+          if [ -n "$RDEV_ANDROID_DEBUG_KEYSTORE_B64" ]; then
+            mkdir -p "$HOME/.android"
+            printf '%s' "$RDEV_ANDROID_DEBUG_KEYSTORE_B64" | base64 -d > "$HOME/.android/debug.keystore"
+            chmod 600 "$HOME/.android/debug.keystore"
+            echo "Restored persistent debug.keystore for compatible in-place OTA upgrades"
+          else
+            echo "RDEV_ANDROID_DEBUG_KEYSTORE_B64 not set; Gradle will generate an ephemeral debug keystore"
+          fi
+
       - name: Build debug APK
         env:
           ANDROID_HOME: ${{ env.ANDROID_HOME }}

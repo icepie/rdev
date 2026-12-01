@@ -651,6 +651,23 @@ final class RDevGpuTunnel {
                 return;
             }
             int pointerId = pointer != null ? pointer.optInt("pointer_id", 0) : 0;
+            RootDaemonClient rootDaemon = RDevAgentService.getActiveRootDaemon();
+            if (rootDaemon != null && rootDaemon.isConnected()) {
+                if ("pointerdown".equals(eventType) || "mouse_down".equals(eventType)) {
+                    rootDaemon.injectPointerDown(pointerId, x, y);
+                    return;
+                } else if ("pointermove".equals(eventType) || "mouse_move".equals(eventType)) {
+                    rootDaemon.injectPointerMove(pointerId, x, y);
+                    return;
+                } else if ("pointerup".equals(eventType) || "mouse_up".equals(eventType) || "pointercancel".equals(eventType)) {
+                    rootDaemon.injectPointerUp(pointerId, x, y);
+                    return;
+                } else if ("click".equals(eventType)) {
+                    rootDaemon.injectPointerDown(pointerId, x, y);
+                    rootDaemon.injectPointerUp(pointerId, x, y);
+                    return;
+                }
+            }
             if ("pointerdown".equals(eventType) || "mouse_down".equals(eventType)) {
                 synchronized (activePointers) {
                     activePointers.put(pointerId, new PointerTrace(x, y, System.currentTimeMillis()));
@@ -721,6 +738,10 @@ final class RDevGpuTunnel {
             if (wheel == null) return;
             double dy = wheel.optDouble("dy", 0);
             if (Math.abs(dy) < 1) return;
+            RootDaemonClient rootDaemon = RDevAgentService.getActiveRootDaemon();
+            if (rootDaemon != null && rootDaemon.isConnected() && rootDaemon.injectWheelSwipe(dy)) {
+                return;
+            }
             double amount = Math.max(-0.35, Math.min(0.35, dy / 1200.0));
             boolean ok = RDevAccessibilityService.swipeNormalized(0.5, 0.5, 0.5, 0.5 - amount, 140);
             Log.i(TAG, "accessibility wheel swipe " + ok + " dy=" + dy);
@@ -735,16 +756,20 @@ final class RDevGpuTunnel {
             JSONObject textInput = root.optJSONObject("TextInputEvent");
             if (textInput != null) {
                 String value = textInput.optString("text", "");
-                boolean ok = RDevInputMethodService.commitText(value);
+                RootDaemonClient rootDaemon = RDevAgentService.getActiveRootDaemon();
+                boolean ok = (rootDaemon != null && rootDaemon.isConnected() && rootDaemon.injectText(value));
+                if (!ok) ok = RDevInputMethodService.commitText(value);
                 if (!ok) ok = RDevAccessibilityService.inputText(value);
-                Log.i(TAG, "keyboard text " + ok + " ime=" + RDevInputMethodService.isActive());
+                Log.i(TAG, "keyboard text " + ok + " root=" + (rootDaemon != null && rootDaemon.isConnected()) + " ime=" + RDevInputMethodService.isActive());
                 return;
             }
             JSONObject keyboard = root.optJSONObject("KeyboardEvent");
             if (keyboard == null || !"down".equals(keyboard.optString("event_type", ""))) return;
             String key = keyboard.optString("key", "");
-            boolean ok = handleKeyboardKey(key);
-            Log.i(TAG, "keyboard key " + ok + " key=" + key + " ime=" + RDevInputMethodService.isActive());
+            RootDaemonClient rootDaemon = RDevAgentService.getActiveRootDaemon();
+            boolean ok = (rootDaemon != null && rootDaemon.isConnected() && rootDaemon.injectKeyName(key));
+            if (!ok) ok = handleKeyboardKey(key);
+            Log.i(TAG, "keyboard key " + ok + " key=" + key + " root=" + (rootDaemon != null && rootDaemon.isConnected()));
         } catch (Exception e) {
             Log.w(TAG, "keyboard event failed", e);
         }
@@ -874,7 +899,12 @@ final class RDevGpuTunnel {
     }
 
     private String inputCapabilities() throws Exception {
-        org.json.JSONArray options = new org.json.JSONArray()
+        RootDaemonClient rootDaemon = RDevAgentService.getActiveRootDaemon();
+        org.json.JSONArray options = new org.json.JSONArray();
+        if (rootDaemon != null && rootDaemon.isConnected()) {
+            options.put(new JSONObject().put("value", "android-root").put("label", "Android Root InputManager").put("kinds", new org.json.JSONArray().put("pointer").put("keyboard").put("text")));
+        }
+        options
             .put(new JSONObject().put("value", "android-accessibility").put("label", "Android Accessibility").put("kinds", new org.json.JSONArray().put("pointer").put("keyboard").put("text")))
             .put(new JSONObject().put("value", "auto").put("label", "自动"));
         return new JSONObject().put("InputCapabilities", new JSONObject()
@@ -884,19 +914,27 @@ final class RDevGpuTunnel {
     }
 
     private String runtimeStatus() throws Exception {
+        RootDaemonClient rootDaemon = RDevAgentService.getActiveRootDaemon();
+        boolean rootInput = rootDaemon != null && rootDaemon.isConnected();
+        boolean rootCap = rootDaemon != null && rootDaemon.isCaptureActive();
+        boolean inputReadyNow = rootInput || RDevAccessibilityService.isActive();
+        String inputBackend = rootInput ? "android-root" : (RDevAccessibilityService.isActive() ? "android-accessibility" : "view-only");
+        String keyboardBackend = rootInput ? "android-root" : (RDevInputMethodService.isActive() ? "android-ime" : (RDevAccessibilityService.isActive() ? "android-accessibility" : "view-only"));
         return new JSONObject().put("RuntimeStatus", new JSONObject()
-            .put("captureBackend", "android-mediaprojection")
-            .put("inputBackend", RDevAccessibilityService.isActive() ? "android-accessibility" : "view-only")
-            .put("keyboardBackend", RDevInputMethodService.isActive() ? "android-ime" : (RDevAccessibilityService.isActive() ? "android-accessibility" : "view-only"))
-            .put("inputReady", RDevAccessibilityService.isActive())
-            .put("keyboardReady", RDevInputMethodService.isActive())).toString();
+            .put("captureBackend", rootCap ? "android-root-surfacecontrol" : "android-mediaprojection")
+            .put("inputBackend", inputBackend)
+            .put("keyboardBackend", keyboardBackend)
+            .put("inputReady", inputReadyNow)
+            .put("keyboardReady", rootInput || RDevInputMethodService.isActive())).toString();
     }
 
     private boolean inputReady() {
+        RootDaemonClient rootDaemon = RDevAgentService.getActiveRootDaemon();
+        if (rootDaemon != null && rootDaemon.isConnected()) return true;
         if (RDevAccessibilityService.isActive()) return true;
         if (!inputPermissionWarned) {
             inputPermissionWarned = true;
-            Log.w(TAG, "remote pointer input ignored: enable Android Accessibility service RDev Remote Input");
+            Log.w(TAG, "remote pointer input ignored: enable Root mode or Android Accessibility service RDev Remote Input");
         }
         return false;
     }

@@ -42,11 +42,20 @@ public class RDevAgentService extends Service {
     private static final int NOTIFICATION_ID = 1701;
     private static final String CHANNEL_ID = "rdev-agent";
 
+    private static volatile RootDaemonClient activeRootDaemon;
+
+    static RootDaemonClient getActiveRootDaemon() {
+        return activeRootDaemon;
+    }
+
     private ScreenCapturePipeline capture;
+    private RootDaemonClient rootDaemon;
     private RDevControlConnection client;
     private RDevGpuTunnel tunnel;
     private AndroidTerminalManager terminalManager;
     private AndroidFileManager fileManager;
+    private volatile String advertisedUpdateServerUrl = "";
+    private volatile boolean advertisedServerUpdateOnly;
     private PowerManager.WakeLock wakeLock;
     private WifiManager.WifiLock wifiLock;
     private ConnectivityManager.NetworkCallback networkCallback;
@@ -76,9 +85,30 @@ public class RDevAgentService extends Service {
 
         terminalManager = new AndroidTerminalManager(this);
         telemetryCollector = new AndroidTelemetryCollector(this, this::sendText);
+        rootDaemon = new RootDaemonClient(this);
+        activeRootDaemon = rootDaemon;
         acquireKeepAliveLocks();
         registerNetworkCallback();
         AndroidVideoHub.setDemandListener(this::handleVideoDemandChanged);
+        bootstrapRootEnhancements();
+    }
+
+    private void bootstrapRootEnhancements() {
+        new Thread(() -> {
+            if (!AndroidRootManager.getInstance().isActive(this)) return;
+            AndroidRootManager.getInstance().applyAutoGrants(this);
+            if (capture == null) {
+                AndroidVideoHub.setScreenshotProvider(RootDaemonClient::captureRootScreenshot);
+            }
+            RootDaemonClient daemon = rootDaemon;
+            if (daemon != null) {
+                boolean ok = daemon.ensureStarted();
+                Log.i(TAG, "root bootstrap complete daemonConnected=" + ok);
+                if (ok && videoDemandActive && capture == null) {
+                    startCaptureIfNeeded();
+                }
+            }
+        }, "rdev-root-bootstrap").start();
     }
     private void loadIdentity(SharedPreferences prefs) {
         identityServer = prefs.getString("server", "");
@@ -136,6 +166,11 @@ public class RDevAgentService extends Service {
         if (capture != null) {
             capture.releaseProjection();
             capture = null;
+        }
+        if (rootDaemon != null) {
+            rootDaemon.stop();
+            if (activeRootDaemon == rootDaemon) activeRootDaemon = null;
+            rootDaemon = null;
         }
         if (client != null) {
             client.close();
@@ -350,32 +385,43 @@ public class RDevAgentService extends Service {
     private void sendRegister() {
         SharedPreferences prefs = getSharedPreferences("rdev", MODE_PRIVATE);
         try {
+            boolean rootActive = AndroidRootManager.getInstance().isActive(this);
+            boolean inputAvailable = RDevAccessibilityService.isActive()
+                || (rootDaemon != null && rootDaemon.isConnected())
+                || rootActive;
+            JSONArray backends = new JSONArray();
+            if (rootActive) backends.put("android-root-surfacecontrol");
+            backends.put("android-mediaprojection").put("gpu-desktop-tunnel");
+            JSONArray inputBackends = new JSONArray();
+            if (rootActive) inputBackends.put("android-root");
+            inputBackends.put("android-accessibility");
             JSONObject desktop = new JSONObject()
                 .put("platform", "android")
-                .put("displayServer", "mediaprojection")
+                .put("displayServer", rootActive ? "root-surfacecontrol" : "mediaprojection")
                 .put("agentVersion", 1)
                 .put("supported", true)
-                .put("viewOnly", !RDevAccessibilityService.isActive())
-                .put("input", RDevAccessibilityService.isActive())
-                .put("clipboard", false)
-                .put("backends", new JSONArray().put("android-mediaprojection").put("gpu-desktop-tunnel"))
-                .put("inputBackends", new JSONArray().put("android-accessibility"))
+                .put("viewOnly", !inputAvailable)
+                .put("input", inputAvailable)
+                .put("clipboard", true)
+                .put("backends", backends)
+                .put("inputBackends", inputBackends)
                 .put("videoCodecs", new JSONArray().put("h264"))
                 .put("encoderBackends", new JSONArray().put("mediacodec"));
-			JSONObject msg = new JSONObject()
-				.put("type", "register")
-				.put("clientId", identityClientId)
-				.put("displayName", resolveDisplayName(prefs))
-				.put("clientOS", "android")
-				.put("clientVersion", "android/" + BuildConfig.VERSION_NAME)
-				.put("instanceId", instanceId)
-				.put("deviceIdentity", deviceIdentity)
-				.put("reconnectProof", reconnectProof)
-				.put("password", connectionPassword)
-				.put("desktop", desktop)
+            JSONObject msg = new JSONObject()
+                .put("type", "register")
+                .put("clientId", identityClientId)
+                .put("displayName", resolveDisplayName(prefs))
+                .put("clientOS", "android")
+                .put("clientVersion", "android/" + BuildConfig.VERSION_NAME)
+                .put("canSelfUpdate", AndroidRootUpdater.canSelfUpdate(this))
+                .put("instanceId", instanceId)
+                .put("deviceIdentity", deviceIdentity)
+                .put("reconnectProof", reconnectProof)
+                .put("password", connectionPassword)
+                .put("desktop", desktop)
                 .put("fileOperations", new JSONArray().put("create").put("mkdir").put("delete").put("rename").put("rename_directory").put("stat").put("copy"));
             client.sendText(msg.toString());
-            Log.i(TAG, "register sent id=" + prefs.getString("id", "android"));
+            Log.i(TAG, "register sent id=" + prefs.getString("id", "android") + " root=" + rootActive);
         } catch (Exception e) {
             Log.w(TAG, "register send failed", e);
         }
@@ -387,6 +433,8 @@ public class RDevAgentService extends Service {
             String type = msg.optString("type", "");
             if ("register".equals(type)) {
                 String registeredId = msg.optString("clientId", getSharedPreferences("rdev", MODE_PRIVATE).getString("id", "android"));
+                advertisedUpdateServerUrl = msg.optString("updateServerUrl", "");
+                advertisedServerUpdateOnly = msg.optBoolean("serverUpdateOnly", false);
                 Log.i(TAG, "registered as " + registeredId);
                 startTunnel(registeredId);
                 if (telemetryCollector != null) telemetryCollector.start();
@@ -397,14 +445,20 @@ public class RDevAgentService extends Service {
             } else if ("host_inspect".equals(type)) {
                 if (telemetryCollector != null) telemetryCollector.handleInspect(msg);
             } else if ("client_update".equals(type)) {
-                JSONObject res = new JSONObject()
-                        .put("status", "unsupported")
-                        .put("currentVersion", "android/" + BuildConfig.VERSION_NAME)
-                        .put("message", "Android APK requires manual installation");
-                sendText(new JSONObject()
-                        .put("type", "client_update_result")
-                        .put("requestId", msg.optString("requestId", ""))
-                        .put("clientUpdateResult", res));
+                final String reqId = msg.optString("requestId", "");
+                String target = msg.optString("updateTarget", "");
+                String srvUrl = msg.optString("updateServerUrl", "");
+                if (srvUrl.trim().isEmpty()) srvUrl = advertisedUpdateServerUrl;
+                if (srvUrl.trim().isEmpty()) srvUrl = deriveHttpBaseFromServerList(identityServer);
+                boolean srvOnly = msg.optBoolean("serverUpdateOnly", false) || advertisedServerUpdateOnly;
+                AndroidRootUpdater.handleRemoteUpdate(this, target, srvUrl, srvOnly, res -> {
+                    try {
+                        sendText(new JSONObject()
+                            .put("type", "client_update_result")
+                            .put("requestId", reqId)
+                            .put("clientUpdateResult", res));
+                    } catch (Exception ignored) {}
+                });
             } else if ("desktop_start".equals(type)) {
                 sendDesktopReady(msg.optString("sessionId", ""));
             } else if ("new_session".equals(type)) {
@@ -663,15 +717,35 @@ public class RDevAgentService extends Service {
         scheduleCapturePause();
     }
 
+    private static String deriveHttpBaseFromServerList(String serverList) {
+        if (serverList == null) return "";
+        String httpFallback = "";
+        for (String part : serverList.split(",")) {
+            String base = AndroidRootUpdater.normalizeHttpBase(part);
+            if (base == null) continue;
+            if (base.startsWith("https://")) return base;
+            if (httpFallback.isEmpty()) httpFallback = base;
+        }
+        return httpFallback;
+    }
+
     private synchronized void startCaptureIfNeeded() {
-        if (capture == null) {
-            Log.i(TAG, "video viewer active but MediaProjection is not granted");
+        if (capture != null) {
+            if (!capture.isRunning()) {
+                Log.i(TAG, "video viewer active, starting MediaProjection capture");
+                capture.start();
+            }
             return;
         }
-        if (!capture.isRunning()) {
-            Log.i(TAG, "video viewer active, starting capture");
-            capture.start();
+        RootDaemonClient daemon = rootDaemon;
+        if (daemon != null && AndroidRootManager.getInstance().isActive(this) && !daemon.hasCaptureFailed()) {
+            if (!daemon.isCaptureActive()) {
+                Log.i(TAG, "video viewer active, starting Root SurfaceControl capture (no MediaProjection prompt needed)");
+                new Thread(() -> daemon.startScreenCapture(1080, 1920, 30, 4_000_000), "rdev-root-cap-start").start();
+            }
+            return;
         }
+        Log.i(TAG, "video viewer active but neither MediaProjection nor Root capture is available");
     }
 
     private void scheduleCapturePause() {
@@ -681,8 +755,13 @@ public class RDevAgentService extends Service {
             if (stopping || videoDemandActive || generation != captureStopGeneration) return;
             ScreenCapturePipeline current = capture;
             if (current != null && current.isRunning()) {
-                Log.i(TAG, "no video viewers, pausing capture");
+                Log.i(TAG, "no video viewers, pausing MediaProjection capture");
                 current.stop();
+            }
+            RootDaemonClient daemon = rootDaemon;
+            if (daemon != null && daemon.isCaptureActive()) {
+                Log.i(TAG, "no video viewers, pausing Root SurfaceControl capture");
+                daemon.stopScreenCapture();
             }
         }, "rdev-capture-idle-stop").start();
     }
@@ -690,13 +769,17 @@ public class RDevAgentService extends Service {
     private void sendDesktopReady(String sessionId) {
         if (client == null) return;
         try {
+            RootDaemonClient daemon = rootDaemon;
+            boolean rootCap = capture == null && daemon != null && daemon.isCaptureActive();
+            int w = capture != null ? capture.width() : (rootCap ? daemon.captureWidth() : 0);
+            int h = capture != null ? capture.height() : (rootCap ? daemon.captureHeight() : 0);
             JSONObject msg = new JSONObject()
                 .put("type", "desktop_ready")
                 .put("sessionId", sessionId)
-                .put("width", capture != null ? capture.width() : 0)
-                .put("height", capture != null ? capture.height() : 0)
+                .put("width", w)
+                .put("height", h)
                 .put("format", "h264")
-                .put("source", "android-mediaprojection");
+                .put("source", rootCap ? "android-root-surfacecontrol" : "android-mediaprojection");
             client.sendText(msg.toString());
         } catch (IOException e) {
             Log.w(TAG, "desktop_ready send failed", e);

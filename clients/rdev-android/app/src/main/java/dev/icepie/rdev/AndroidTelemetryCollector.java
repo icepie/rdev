@@ -4,6 +4,11 @@ import android.app.ActivityManager;
 import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
+import android.content.pm.ApplicationInfo;
+import android.content.pm.PackageManager;
+import android.graphics.Bitmap;
+import android.graphics.Canvas;
+import android.graphics.drawable.Drawable;
 import android.net.TrafficStats;
 import android.os.BatteryManager;
 import android.os.Build;
@@ -11,12 +16,14 @@ import android.os.Debug;
 import android.os.Environment;
 import android.os.StatFs;
 import android.os.SystemClock;
+import android.util.Base64;
 import android.util.Log;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
 
 import java.io.BufferedReader;
+import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileReader;
 import java.net.InetAddress;
@@ -26,8 +33,11 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Date;
 import java.util.Enumeration;
+import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.TimeZone;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
@@ -61,6 +71,13 @@ final class AndroidTelemetryCollector {
     private long lastNetAtMs = 0L;
     private long lastCpuTotal = -1L;
     private long lastCpuBusy = -1L;
+    private final Map<Integer, long[]> lastCoreCpu = new HashMap<>();
+    private final Map<String, String> appIconCache = new LinkedHashMap<String, String>(64, 0.75f, true) {
+        @Override protected boolean removeEldestEntry(Map.Entry<String, String> eldest) {
+            return size() > 160;
+        }
+    };
+    private volatile String cachedGpuName;
 
     AndroidTelemetryCollector(Context context, Sender sender) {
         this.context = context.getApplicationContext();
@@ -123,7 +140,10 @@ final class AndroidTelemetryCollector {
                                 .put("type", "host_profile")
                                 .put("hostProfile", prof));
                     } else if ("processes".equals(action)) {
-                        result.put("processes", collectSelfProcessSummary());
+                        populateProcessesInspect(result);
+                    } else if ("process_detail".equals(action)) {
+                        int pid = msg.optInt("inspectPid", 0);
+                        populateProcessDetailInspect(result, pid);
                     } else {
                         result.put("error", "unsupported inspect action: " + action);
                     }
@@ -243,7 +263,11 @@ final class AndroidTelemetryCollector {
         JSONObject m = new JSONObject();
         m.put("ts", nowWall);
         m.put("uptimeSec", nowMono / 1000L);
-        m.put("cpu", twoDecimals(sampleCpuPercent()));
+        JSONArray perCore = new JSONArray();
+        m.put("cpu", twoDecimals(sampleCpuPercent(detail ? perCore : null)));
+        if (detail && perCore.length() > 0) {
+            m.put("cpuPerCore", perCore);
+        }
 
         // Memory
         ActivityManager am = (ActivityManager) context.getSystemService(Context.ACTIVITY_SERVICE);
@@ -310,7 +334,8 @@ final class AndroidTelemetryCollector {
             if (ifaces.length() > 0) m.put("netIfaces", ifaces);
         }
 
-        // Battery & battery temperature
+        // Battery & thermal sensors
+        JSONObject temps = new JSONObject();
         try {
             Intent batt = context.registerReceiver(null, new IntentFilter(Intent.ACTION_BATTERY_CHANGED));
             if (batt != null) {
@@ -324,10 +349,17 @@ final class AndroidTelemetryCollector {
 
                 int tempTenths = batt.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, 0);
                 if (tempTenths > 0 && tempTenths < 1500) {
-                    m.put("temperatures", new JSONObject().put("battery", twoDecimals(tempTenths / 10.0)));
+                    temps.put("battery", twoDecimals(tempTenths / 10.0));
                 }
             }
         } catch (Exception ignored) {
+        }
+
+        if (isRootTelemetryEnabled()) {
+            collectRootThermalsAndGpu(m, temps, detail);
+        }
+        if (temps.length() > 0) {
+            m.put("temperatures", temps);
         }
 
         // Client process RSS/PSS
@@ -342,25 +374,425 @@ final class AndroidTelemetryCollector {
         return m;
     }
 
-    private double sampleCpuPercent() {
-        // On Android 8+ non-root devices /proc/stat is blocked by SELinux; return 0 gracefully.
-        try (BufferedReader br = new BufferedReader(new FileReader("/proc/stat"))) {
-            String line = br.readLine();
-            if (line == null || !line.startsWith("cpu ")) return 0.0;
-            long[] parsed = parseProcStatCpuLine(line);
-            if (parsed == null) return 0.0;
-            long total = parsed[0];
-            long busy = parsed[1];
-            double pct = 0.0;
-            if (lastCpuTotal >= 0 && total > lastCpuTotal && busy >= lastCpuBusy) {
-                pct = clampPercent(((busy - lastCpuBusy) * 100.0) / (total - lastCpuTotal));
-            }
-            lastCpuTotal = total;
-            lastCpuBusy = busy;
-            return pct;
-        } catch (Exception ignored) {
-            return 0.0;
+    private boolean isRootTelemetryEnabled() {
+        return AndroidRootManager.getInstance().isActive(context);
+    }
+
+    private double sampleCpuPercent(JSONArray perCoreOut) {
+        String procStat = readProcStatDirect();
+        if ((procStat == null || procStat.isEmpty()) && isRootTelemetryEnabled()) {
+            AndroidRootManager.ExecResult res = AndroidRootManager.getInstance().exec("head -n 33 /proc/stat", 2000);
+            if (res.ok()) procStat = res.stdout;
         }
+        if (procStat == null || procStat.isEmpty()) return 0.0;
+        double totalPct = 0.0;
+        for (String line : procStat.split("\n")) {
+            if (line.startsWith("cpu ")) {
+                long[] parsed = parseProcStatCpuLine(line);
+                if (parsed != null) {
+                    long total = parsed[0];
+                    long busy = parsed[1];
+                    if (lastCpuTotal >= 0 && total > lastCpuTotal && busy >= lastCpuBusy) {
+                        totalPct = clampPercent(((busy - lastCpuBusy) * 100.0) / (total - lastCpuTotal));
+                    }
+                    lastCpuTotal = total;
+                    lastCpuBusy = busy;
+                }
+            } else if (perCoreOut != null && line.startsWith("cpu") && line.length() > 3 && Character.isDigit(line.charAt(3))) {
+                int space = line.indexOf(' ');
+                if (space > 3) {
+                    try {
+                        int coreIdx = Integer.parseInt(line.substring(3, space));
+                        long[] parsed = parseProcStatAnyCpuLine(line);
+                        if (parsed != null) {
+                            long[] prev = lastCoreCpu.get(coreIdx);
+                            double corePct = 0.0;
+                            if (prev != null && parsed[0] > prev[0] && parsed[1] >= prev[1]) {
+                                corePct = clampPercent(((parsed[1] - prev[1]) * 100.0) / (parsed[0] - prev[0]));
+                            }
+                            lastCoreCpu.put(coreIdx, parsed);
+                            try { perCoreOut.put(twoDecimals(corePct)); } catch (Exception ignored) {}
+                        }
+                    } catch (NumberFormatException ignored) {}
+                }
+            }
+        }
+        return totalPct;
+    }
+
+    private static String readProcStatDirect() {
+        try (BufferedReader br = new BufferedReader(new FileReader("/proc/stat"))) {
+            StringBuilder sb = new StringBuilder();
+            String line;
+            int count = 0;
+            while ((line = br.readLine()) != null && count < 33) {
+                if (sb.length() > 0) sb.append('\n');
+                sb.append(line);
+                count++;
+            }
+            return sb.toString();
+        } catch (Exception ignored) {
+            return null;
+        }
+    }
+
+    private void collectRootThermalsAndGpu(JSONObject metrics, JSONObject temps, boolean detail) {
+        try {
+            String cmd = "for z in /sys/class/thermal/thermal_zone*; do "
+                + "[ -r \"$z/type\" ] && [ -r \"$z/temp\" ] && printf 'T:%s=%s\\n' \"$(cat \"$z/type\" 2>/dev/null)\" \"$(cat \"$z/temp\" 2>/dev/null)\"; "
+                + "done; "
+                + "if [ -r /sys/class/kgsl/kgsl-3d0/gpu_busy_percentage ]; then "
+                + "printf 'G:Adreno=%s\\n' \"$(cat /sys/class/kgsl/kgsl-3d0/gpu_busy_percentage 2>/dev/null)\"; "
+                + "elif [ -r /sys/class/misc/mali0/device/utilization ]; then "
+                + "printf 'G:Mali=%s\\n' \"$(cat /sys/class/misc/mali0/device/utilization 2>/dev/null)\"; "
+                + "fi";
+            AndroidRootManager.ExecResult res = AndroidRootManager.getInstance().exec(cmd, 2500);
+            if (!res.ok() || res.stdout.isEmpty()) return;
+            Map<String, Double> parsedTemps = parseRootThermalLines(res.stdout);
+            for (Map.Entry<String, Double> e : parsedTemps.entrySet()) {
+                if (!temps.has(e.getKey())) temps.put(e.getKey(), twoDecimals(e.getValue()));
+            }
+            double[] gpu = parseRootGpuLine(res.stdout);
+            if (gpu != null) {
+                String gpuName = cachedGpuName != null ? cachedGpuName : (gpu[1] == 1.0 ? "Qualcomm Adreno" : "ARM Mali");
+                cachedGpuName = gpuName;
+                JSONArray gpus = new JSONArray();
+                gpus.put(new JSONObject()
+                    .put("id", "gpu0")
+                    .put("name", gpuName)
+                    .put("usagePct", twoDecimals(clampPercent(gpu[0]))));
+                metrics.put("gpus", gpus);
+            }
+        } catch (Exception ignored) {
+        }
+    }
+
+    private void populateProcessesInspect(JSONObject result) throws Exception {
+        if (!isRootTelemetryEnabled()) {
+            result.put("processes", collectSelfProcessSummary());
+            return;
+        }
+        long totalMem = getTotalMemoryBytes();
+        AndroidRootManager.ExecResult res = AndroidRootManager.getInstance().exec(
+            "ps -A -o PID,PPID,USER,RSS,PCPU,S,NAME,ARGS 2>/dev/null || ps -A -o PID,PPID,USER,RSS,S,NAME,ARGS 2>/dev/null",
+            4000
+        );
+        if (!res.ok() || res.stdout.trim().isEmpty()) {
+            result.put("processes", collectSelfProcessSummary());
+            return;
+        }
+        List<JSONObject> rows = parseAndroidRootPsOutput(res.stdout, totalMem);
+        if (rows.isEmpty()) {
+            result.put("processes", collectSelfProcessSummary());
+            return;
+        }
+        int totalCount = rows.size();
+        int limit = Math.min(250, rows.size());
+        JSONArray procs = new JSONArray();
+        JSONObject icons = new JSONObject();
+        int iconBudget = 0;
+        for (int i = 0; i < limit; i++) {
+            JSONObject row = rows.get(i);
+            String pkgCandidate = row.optString("name", "");
+            if (iconBudget < 72 && looksLikePackageName(pkgCandidate)) {
+                String iconKey = "pkg:" + pkgCandidate;
+                if (!icons.has(iconKey)) {
+                    String dataUri = resolveAndroidAppIcon(pkgCandidate);
+                    if (dataUri != null && !dataUri.isEmpty()) {
+                        icons.put(iconKey, dataUri);
+                        iconBudget++;
+                    }
+                }
+                if (icons.has(iconKey)) {
+                    row.put("iconKey", iconKey);
+                }
+            }
+            procs.put(row);
+        }
+        result.put("processes", procs);
+        result.put("totalCount", totalCount);
+        if (icons.length() > 0) result.put("icons", icons);
+    }
+
+    private void populateProcessDetailInspect(JSONObject result, int pid) throws Exception {
+        if (pid <= 0) {
+            result.put("error", "invalid pid");
+            return;
+        }
+        if (!isRootTelemetryEnabled()) {
+            result.put("error", "process_detail requires root on Android");
+            return;
+        }
+        long totalMem = getTotalMemoryBytes();
+        AndroidRootManager.ExecResult psRes = AndroidRootManager.getInstance().exec(
+            "ps -A -o PID,PPID,USER,RSS,PCPU,S,NAME,ARGS 2>/dev/null",
+            3000
+        );
+        List<JSONObject> all = psRes.ok() ? parseAndroidRootPsOutput(psRes.stdout, totalMem) : Collections.emptyList();
+        JSONObject target = null;
+        Map<Integer, JSONObject> byPid = new HashMap<>();
+        for (JSONObject row : all) {
+            int p = row.optInt("pid", 0);
+            byPid.put(p, row);
+            if (p == pid) target = row;
+        }
+        if (target == null) {
+            result.put("error", "process " + pid + " not found");
+            return;
+        }
+        JSONObject icons = new JSONObject();
+        attachIconIfPackage(target, icons);
+
+        AndroidRootManager.ExecResult detailRes = AndroidRootManager.getInstance().exec(
+            "printf 'CMD='; tr '\\0' ' ' < /proc/" + pid + "/cmdline 2>/dev/null; echo ''; "
+                + "printf 'CWD='; readlink /proc/" + pid + "/cwd 2>/dev/null; echo ''; "
+                + "printf 'FDS='; ls /proc/" + pid + "/fd 2>/dev/null | wc -l; "
+                + "grep -E '^(Threads|VmSize):' /proc/" + pid + "/status 2>/dev/null || true",
+            2500
+        );
+        String cmdFull = target.optString("command", "");
+        String cwd = "";
+        int openFds = 0;
+        long memVms = 0L;
+        if (detailRes.ok()) {
+            for (String line : detailRes.stdout.split("\n")) {
+                if (line.startsWith("CMD=")) {
+                    String v = line.substring(4).trim();
+                    if (!v.isEmpty()) cmdFull = v;
+                } else if (line.startsWith("CWD=")) {
+                    cwd = line.substring(4).trim();
+                } else if (line.startsWith("FDS=")) {
+                    try { openFds = Integer.parseInt(line.substring(4).trim()); } catch (NumberFormatException ignored) {}
+                } else if (line.startsWith("Threads:")) {
+                    try { target.put("threads", Integer.parseInt(line.substring(8).trim())); } catch (NumberFormatException ignored) {}
+                } else if (line.startsWith("VmSize:")) {
+                    String num = line.substring(7).replaceAll("[^0-9]", "");
+                    if (!num.isEmpty()) {
+                        try { memVms = Long.parseLong(num) * 1024L; } catch (NumberFormatException ignored) {}
+                    }
+                }
+            }
+        }
+        JSONObject detail = new JSONObject()
+            .put("process", target)
+            .put("commandFull", cmdFull);
+        if (!cwd.isEmpty()) detail.put("cwd", cwd);
+        if (memVms > 0) detail.put("memVms", memVms);
+        if (openFds > 0) detail.put("openFds", openFds);
+        int ppid = target.optInt("ppid", 0);
+        if (ppid > 0 && ppid != pid && byPid.containsKey(ppid)) {
+            JSONObject parent = byPid.get(ppid);
+            attachIconIfPackage(parent, icons);
+            detail.put("parent", parent);
+        }
+        JSONArray children = new JSONArray();
+        for (JSONObject row : all) {
+            if (row.optInt("ppid", 0) == pid && row.optInt("pid", 0) != pid) {
+                attachIconIfPackage(row, icons);
+                children.put(row);
+                if (children.length() >= 128) break;
+            }
+        }
+        if (children.length() > 0) detail.put("children", children);
+        result.put("processDetail", detail);
+        if (icons.length() > 0) result.put("icons", icons);
+    }
+
+    private void attachIconIfPackage(JSONObject row, JSONObject icons) {
+        if (row == null) return;
+        String pkg = row.optString("name", "");
+        if (!looksLikePackageName(pkg)) return;
+        String key = "pkg:" + pkg;
+        try {
+            if (!icons.has(key)) {
+                String dataUri = resolveAndroidAppIcon(pkg);
+                if (dataUri != null && !dataUri.isEmpty()) icons.put(key, dataUri);
+            }
+            if (icons.has(key)) row.put("iconKey", key);
+        } catch (Exception ignored) {}
+    }
+
+    private String resolveAndroidAppIcon(String packageName) {
+        synchronized (appIconCache) {
+            if (appIconCache.containsKey(packageName)) return appIconCache.get(packageName);
+        }
+        String result = "";
+        try {
+            PackageManager pm = context.getPackageManager();
+            ApplicationInfo info = pm.getApplicationInfo(packageName, 0);
+            Drawable drawable = pm.getApplicationIcon(info);
+            Bitmap bmp = Bitmap.createBitmap(32, 32, Bitmap.Config.ARGB_8888);
+            try {
+                Canvas canvas = new Canvas(bmp);
+                drawable.setBounds(0, 0, 32, 32);
+                drawable.draw(canvas);
+                ByteArrayOutputStream out = new ByteArrayOutputStream();
+                if (bmp.compress(Bitmap.CompressFormat.PNG, 90, out)) {
+                    byte[] png = out.toByteArray();
+                    if (png.length > 0 && png.length <= 24 * 1024) {
+                        result = "data:image/png;base64," + Base64.encodeToString(png, Base64.NO_WRAP);
+                    }
+                }
+            } finally {
+                bmp.recycle();
+            }
+        } catch (Throwable ignored) {
+        }
+        synchronized (appIconCache) {
+            appIconCache.put(packageName, result);
+        }
+        return result;
+    }
+
+    private long getTotalMemoryBytes() {
+        ActivityManager am = (ActivityManager) context.getSystemService(Context.ACTIVITY_SERVICE);
+        if (am == null) return 0L;
+        ActivityManager.MemoryInfo mi = new ActivityManager.MemoryInfo();
+        am.getMemoryInfo(mi);
+        return Math.max(0L, mi.totalMem);
+    }
+
+    static boolean looksLikePackageName(String name) {
+        if (name == null || name.length() < 4 || name.indexOf('.') <= 0) return false;
+        if (name.startsWith("[") || name.contains("/") || name.contains(":")) return false;
+        return Character.isLetter(name.charAt(0));
+    }
+
+    static Map<String, Double> parseRootThermalLines(String stdout) {
+        Map<String, Double> out = new LinkedHashMap<>();
+        if (stdout == null) return out;
+        for (String line : stdout.split("\n")) {
+            if (!line.startsWith("T:")) continue;
+            int eq = line.indexOf('=');
+            if (eq <= 2 || eq + 1 >= line.length()) continue;
+            String rawType = line.substring(2, eq).trim().toLowerCase(Locale.US);
+            String rawTemp = line.substring(eq + 1).trim();
+            if (rawType.isEmpty() || rawTemp.isEmpty()) continue;
+            try {
+                double val = Double.parseDouble(rawTemp);
+                if (val > 1000.0) val /= 1000.0;
+                else if (val > 200.0) val /= 10.0;
+                if (val <= 5.0 || val >= 130.0) continue;
+                String key;
+                if (rawType.contains("cpu") || rawType.contains("tsens") || rawType.contains("cluster")) key = "cpu";
+                else if (rawType.contains("gpu") || rawType.contains("gpuss")) key = "gpu";
+                else if (rawType.contains("batt")) key = "battery";
+                else if (rawType.contains("soc") || rawType.contains("ap")) key = "soc";
+                else continue;
+                Double prev = out.get(key);
+                if (prev == null || val > prev) out.put(key, val);
+            } catch (NumberFormatException ignored) {}
+        }
+        return out;
+    }
+
+    static double[] parseRootGpuLine(String stdout) {
+        if (stdout == null) return null;
+        for (String line : stdout.split("\n")) {
+            if (!line.startsWith("G:")) continue;
+            int eq = line.indexOf('=');
+            if (eq <= 2 || eq + 1 >= line.length()) continue;
+            String kind = line.substring(2, eq).trim();
+            String valStr = line.substring(eq + 1).replace("%", "").trim();
+            try {
+                double pct = Double.parseDouble(valStr);
+                return new double[]{pct, "Adreno".equalsIgnoreCase(kind) ? 1.0 : 2.0};
+            } catch (NumberFormatException ignored) {}
+        }
+        return null;
+    }
+
+    static List<JSONObject> parseAndroidRootPsOutput(String stdout, long totalMemBytes) {
+        List<JSONObject> rows = new ArrayList<>();
+        if (stdout == null || stdout.trim().isEmpty()) return rows;
+        String[] lines = stdout.split("\n");
+        boolean hasPcpu = false;
+        int startIdx = 0;
+        if (lines.length > 0 && lines[0].toUpperCase(Locale.US).contains("PID")) {
+            hasPcpu = lines[0].toUpperCase(Locale.US).contains("CPU");
+            startIdx = 1;
+        }
+        for (int i = startIdx; i < lines.length; i++) {
+            String line = lines[i].trim();
+            if (line.isEmpty()) continue;
+            String[] cols = line.split("\\s+", hasPcpu ? 8 : 7);
+            if (cols.length < (hasPcpu ? 7 : 6)) continue;
+            try {
+                int pid = Integer.parseInt(cols[0]);
+                int ppid = Integer.parseInt(cols[1]);
+                if (pid <= 0) continue;
+                String user = cols[2];
+                long rssKb = Long.parseLong(cols[3]);
+                long rssBytes = Math.max(0L, rssKb) * 1024L;
+                double cpuPct = 0.0;
+                String stateRaw;
+                String name;
+                String args;
+                if (hasPcpu) {
+                    cpuPct = Double.parseDouble(cols[4]);
+                    stateRaw = cols[5];
+                    name = cols[6];
+                    args = cols.length >= 8 ? cols[7] : name;
+                } else {
+                    stateRaw = cols[4];
+                    name = cols[5];
+                    args = cols.length >= 7 ? cols[6] : name;
+                }
+                // Toybox ps often truncates NAME to 15 chars while ARGS holds the full Android package name.
+                String firstArg = args.trim().split("\\s+", 2)[0];
+                if (looksLikePackageName(firstArg)) {
+                    name = firstArg;
+                }
+                double memPct = totalMemBytes > 0 ? twoDecimals(clampPercent((rssBytes * 100.0) / totalMemBytes)) : 0.0;
+                String cmdPreview = args.length() > 200 ? args.substring(0, 200) + "…" : args;
+                JSONObject row = new JSONObject()
+                    .put("pid", pid)
+                    .put("ppid", ppid)
+                    .put("name", name)
+                    .put("user", user)
+                    .put("state", mapProcState(stateRaw))
+                    .put("cpuPct", twoDecimals(clampPercent(cpuPct)))
+                    .put("memBytes", rssBytes)
+                    .put("memPct", memPct)
+                    .put("command", cmdPreview);
+                rows.add(row);
+            } catch (Exception ignored) {
+            }
+        }
+        Collections.sort(rows, (a, b) -> {
+            int c = Double.compare(b.optDouble("cpuPct", 0), a.optDouble("cpuPct", 0));
+            if (c != 0) return c;
+            int m = Long.compare(b.optLong("memBytes", 0), a.optLong("memBytes", 0));
+            if (m != 0) return m;
+            return Integer.compare(a.optInt("pid", 0), b.optInt("pid", 0));
+        });
+        return rows;
+    }
+
+    private static String mapProcState(String raw) {
+        if (raw == null || raw.isEmpty()) return "";
+        switch (Character.toUpperCase(raw.charAt(0))) {
+            case 'R': return "Running";
+            case 'S': case 'I': return "Sleeping";
+            case 'D': return "Disk";
+            case 'T': return "Stopped";
+            case 'Z': return "Zombie";
+            default: return raw;
+        }
+    }
+
+    static long[] parseProcStatAnyCpuLine(String line) {
+        if (line == null || !line.startsWith("cpu")) return null;
+        String[] parts = line.trim().split("\\s+");
+        if (parts.length < 5) return null;
+        long total = 0L;
+        long idle = 0L;
+        for (int i = 1; i < parts.length; i++) {
+            long v = Long.parseLong(parts[i]);
+            total += v;
+            if (i == 4 || i == 5) idle += v;
+        }
+        return new long[]{total, Math.max(0L, total - idle)};
     }
 
     private JSONArray collectSelfProcessSummary() throws Exception {

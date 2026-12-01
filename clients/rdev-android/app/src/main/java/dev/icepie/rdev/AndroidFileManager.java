@@ -80,6 +80,9 @@ final class AndroidFileManager {
             service.sendText(out);
             Log.i(TAG, "list end request=" + requestId + " path=" + dir.getAbsolutePath() + " offset=" + offset + " count=" + count + " total=" + files.length + " truncated=" + truncated);
         } catch (Exception e) {
+            if (useRootFiles() && tryHandleListViaRoot(requestId, path, msg)) {
+                return;
+            }
             Log.w(TAG, "list failed request=" + requestId + " path=" + path, e);
             try {
                 service.sendText(new JSONObject()
@@ -89,6 +92,91 @@ final class AndroidFileManager {
                     .put("error", e.getMessage()));
             } catch (Exception ignored) {}
         }
+    }
+
+    private boolean useRootFiles() {
+        return service != null && AndroidRootManager.isRootFilesEnabled(service)
+            && AndroidRootManager.getInstance().isRootAvailable();
+    }
+
+    private boolean tryHandleListViaRoot(String requestId, String path, JSONObject msg) {
+        try {
+            String q = AndroidRootManager.shellQuote(path);
+            // Emit one tab-delimited line per entry: <d|f>\t<size>\t<mtime_sec>\t<name>
+            String cmd = "cd " + q + " 2>/dev/null || exit 1; "
+                + "for f in * .*; do "
+                + "[ \"$f\" = \".\" ] || [ \"$f\" = \"..\" ] || [ ! -e \"$f\" ] && [ ! -L \"$f\" ] && continue; "
+                + "if [ -d \"$f\" ]; then t=d; else t=f; fi; "
+                + "st=$(stat -c '%s %Y' \"$f\" 2>/dev/null || echo '0 0'); "
+                + "printf '%s\\t%s\\t%s\\n' \"$t\" \"$st\" \"$f\"; "
+                + "done";
+            AndroidRootManager.ExecResult res = AndroidRootManager.getInstance().exec(cmd, 5000);
+            if (!res.ok()) return false;
+
+            List<JSONObject> parsed = parseRootListLines(path, res.stdout);
+            int offset = Math.max(0, msg.optInt("offset", 0));
+            int limit = msg.has("limit") ? msg.optInt("limit", LIST_LIMIT) : (msg.optLong("size", 0) > 0 ? (int) msg.optLong("size", LIST_LIMIT) : LIST_LIMIT);
+            limit = Math.max(1, Math.min(LIST_LIMIT, limit));
+            boolean truncated = parsed.size() > offset + limit;
+            int count = Math.max(0, Math.min(parsed.size() - offset, limit));
+            JSONArray entries = new JSONArray();
+            for (int i = 0; i < count; i++) entries.put(parsed.get(offset + i));
+            File dir = new File(path);
+            JSONObject out = new JSONObject()
+                .put("type", "file_list_result")
+                .put("requestId", requestId)
+                .put("path", path)
+                .put("parentPath", parentPath(dir))
+                .put("homePath", homePath())
+                .put("offset", offset)
+                .put("limit", limit)
+                .put("total", parsed.size())
+                .put("fileMode", parsed.size())
+                .put("truncated", truncated)
+                .put("entries", entries);
+            service.sendText(out);
+            return true;
+        } catch (Throwable t) {
+            Log.w(TAG, "root list failed path=" + path, t);
+            return false;
+        }
+    }
+
+    static List<JSONObject> parseRootListLines(String dirPath, String stdout) {
+        List<JSONObject> list = new ArrayList<>();
+        if (stdout == null || stdout.isEmpty()) return list;
+        String base = "/".equals(dirPath) ? "" : (dirPath.endsWith("/") ? dirPath.substring(0, dirPath.length() - 1) : dirPath);
+        SimpleDateFormat fmt = new SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", Locale.US);
+        fmt.setTimeZone(TimeZone.getTimeZone("UTC"));
+        for (String line : stdout.split("\n")) {
+            if (line.isEmpty()) continue;
+            String[] parts = line.split("\t", 3);
+            if (parts.length < 3) continue;
+            boolean isDir = "d".equals(parts[0]);
+            String[] statParts = parts[1].trim().split("\\s+");
+            long size = 0L;
+            long mtimeSec = 0L;
+            try { if (statParts.length >= 1) size = Long.parseLong(statParts[0]); } catch (NumberFormatException ignored) {}
+            try { if (statParts.length >= 2) mtimeSec = Long.parseLong(statParts[1]); } catch (NumberFormatException ignored) {}
+            String name = parts[2];
+            if (name.isEmpty() || ".".equals(name) || "..".equals(name)) continue;
+            try {
+                list.add(new JSONObject()
+                    .put("name", name)
+                    .put("path", base + "/" + name)
+                    .put("isDir", isDir)
+                    .put("size", isDir ? 0L : Math.max(0L, size))
+                    .put("modTime", fmt.format(new Date(mtimeSec * 1000L))));
+            } catch (Exception ignored) {}
+        }
+        java.util.Collections.sort(list, (a, b) -> {
+            boolean da = a.optBoolean("isDir");
+            boolean db = b.optBoolean("isDir");
+            if (da != db) return da ? -1 : 1;
+            int cmp = a.optString("name").compareToIgnoreCase(b.optString("name"));
+            return cmp != 0 ? cmp : a.optString("name").compareTo(b.optString("name"));
+        });
+        return list;
     }
 
     void dispatch(String taskId, Runnable operation) {
