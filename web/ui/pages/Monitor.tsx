@@ -106,6 +106,9 @@ export function MonitorPage() {
 
   const [refreshingProfile, setRefreshingProfile] = useState(false);
   const [processes, setProcesses] = useState<HostProcess[] | null>(null);
+  const [processIcons, setProcessIcons] = useState<Record<string, string> | null>(null);
+  const [processTotalCount, setProcessTotalCount] = useState(0);
+  const [processRestricted, setProcessRestricted] = useState(0);
   const [processesLoading, setProcessesLoading] = useState(false);
   const [processesError, setProcessesError] = useState("");
   const pausedRef = useRef(paused);
@@ -151,6 +154,9 @@ export function MonitorPage() {
     setHistory([]);
     setLiveHistory([]);
     setProcesses(null);
+    setProcessIcons(null);
+    setProcessTotalCount(0);
+    setProcessRestricted(0);
     setProcessesError("");
     setError("");
     setSseReconnecting(false);
@@ -267,6 +273,9 @@ export function MonitorPage() {
         setProcessesError(res.error);
       } else {
         setProcesses(res.processes ?? []);
+        setProcessIcons(res.icons ?? null);
+        setProcessTotalCount(res.totalCount ?? 0);
+        setProcessRestricted(res.restricted ?? 0);
       }
     } catch (err) {
       setProcessesError(err instanceof Error ? err.message : t("common.error"));
@@ -855,7 +864,11 @@ export function MonitorPage() {
                   <Card>
                     <CardContent className="p-4">
                       <ProcessesTablePanel
+                        deviceId={selectedDevice}
                         processes={processes}
+                        icons={processIcons}
+                        totalCount={processTotalCount}
+                        restricted={processRestricted}
                         loading={processesLoading}
                         error={processesError}
                         online={isOnline}
@@ -913,7 +926,11 @@ export function MonitorPage() {
                       </TabsContent>
                       <TabsContent value="processes">
                         <ProcessesTablePanel
+                          deviceId={selectedDevice}
                           processes={processes}
+                          icons={processIcons}
+                          totalCount={processTotalCount}
+                          restricted={processRestricted}
                           loading={processesLoading}
                           error={processesError}
                           online={isOnline}

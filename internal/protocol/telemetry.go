@@ -155,26 +155,69 @@ type MetricsSummary struct {
 	ClientFlavor string   `json:"clientFlavor,omitempty"`
 }
 
-// HostProcess is one row in the on-demand Top processes table.
+// HostProcess is one row in the on-demand processes tree/table.
 type HostProcess struct {
-	PID      int32   `json:"pid"`
-	Name     string  `json:"name"`
-	User     string  `json:"user,omitempty"`
-	CPUPct   float64 `json:"cpuPct"`
-	GPUPct   float64 `json:"gpuPct,omitempty"`
-	MemBytes uint64  `json:"memBytes"`
-	MemPct   float64 `json:"memPct"`
-	Threads  int     `json:"threads,omitempty"`
-	Icon     string  `json:"icon,omitempty"`
-	Command  string  `json:"command,omitempty"`
+	PID          int32   `json:"pid"`
+	PPID         int32   `json:"ppid,omitempty"`
+	Name         string  `json:"name"`
+	AppName      string  `json:"appName,omitempty"`
+	IsHelper     bool    `json:"isHelper,omitempty"`
+	State        string  `json:"state,omitempty"` // "Running"|"Sleeping"|"Disk"|"Stopped"|"Zombie"
+	User         string  `json:"user,omitempty"`
+	CPUPct       float64 `json:"cpuPct"`
+	CPUTimeSec   float64 `json:"cpuTimeSec,omitempty"`
+	GPUPct       float64 `json:"gpuPct,omitempty"`
+	MemBytes     uint64  `json:"memBytes"`
+	MemPct       float64 `json:"memPct"`
+	DiskReadBps  uint64  `json:"diskReadBps,omitempty"`
+	DiskWriteBps uint64  `json:"diskWriteBps,omitempty"`
+	Threads      int     `json:"threads,omitempty"`
+	Nice         int32   `json:"nice,omitempty"`
+	StartTime    int64   `json:"startTime,omitempty"` // unix seconds
+	Exe          string  `json:"exe,omitempty"`
+	Icon         string  `json:"icon,omitempty"`    // legacy inline data URI
+	IconKey      string  `json:"iconKey,omitempty"` // deduplicated key in HostInspectResult.Icons
+	Command      string  `json:"command,omitempty"` // preview (<=200 chars)
+	Restricted   bool    `json:"restricted,omitempty"`
+}
+
+// HostProcessConnection describes a listening socket or active TCP/UDP connection
+// owned by a single inspected process.
+type HostProcessConnection struct {
+	Proto      string `json:"proto"`                // "tcp"|"tcp6"|"udp"|"udp6"
+	LocalAddr  string `json:"localAddr"`            // ip:port
+	RemoteAddr string `json:"remoteAddr,omitempty"` // ip:port
+	State      string `json:"state,omitempty"`      // "LISTEN"|"ESTABLISHED"|...
+}
+
+// HostProcessDetail carries an on-demand single-PID deep inspection snapshot.
+type HostProcessDetail struct {
+	Process        HostProcess             `json:"process"`
+	CommandFull    string                  `json:"commandFull,omitempty"`
+	Cwd            string                  `json:"cwd,omitempty"`
+	Parent         *HostProcess            `json:"parent,omitempty"`
+	Children       []HostProcess           `json:"children,omitempty"`
+	MemVMS         uint64                  `json:"memVms,omitempty"`
+	DiskReadTotal  uint64                  `json:"diskReadTotal,omitempty"`
+	DiskWriteTotal uint64                  `json:"diskWriteTotal,omitempty"`
+	OpenFDs        int                     `json:"openFds,omitempty"`
+	Ports          []int                   `json:"ports,omitempty"`
+	Connections    []HostProcessConnection `json:"connections,omitempty"`
+	AwakeReasons   []string                `json:"awakeReasons,omitempty"`
+	PowerW         float64                 `json:"powerW,omitempty"`
+	WakeupsPerSec  float64                 `json:"wakeupsPerSec,omitempty"`
 }
 
 // HostInspectResult carries an on-demand host_inspect response.
 type HostInspectResult struct {
-	Action    string        `json:"action"` // "profile" | "processes"
-	Profile   *HostProfile  `json:"profile,omitempty"`
-	Processes []HostProcess `json:"processes,omitempty"`
-	Error     string        `json:"error,omitempty"`
+	Action        string             `json:"action"` // "profile" | "processes" | "process_detail"
+	Profile       *HostProfile       `json:"profile,omitempty"`
+	Processes     []HostProcess      `json:"processes,omitempty"`
+	Icons         map[string]string  `json:"icons,omitempty"` // iconKey -> data URI
+	TotalCount    int                `json:"totalCount,omitempty"`
+	Restricted    int                `json:"restricted,omitempty"`
+	ProcessDetail *HostProcessDetail `json:"processDetail,omitempty"`
+	Error         string             `json:"error,omitempty"`
 }
 
 // SummarizeMetrics distills a full HostMetrics + optional HostProfile into the

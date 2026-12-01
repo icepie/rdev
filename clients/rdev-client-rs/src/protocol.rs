@@ -262,6 +262,8 @@ pub struct Message {
     pub metrics_detail: bool,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub inspect_action: String,
+    #[serde(default, skip_serializing_if = "is_zero_i32")]
+    pub inspect_pid: i32,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub inspect_result: Option<serde_json::Value>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]

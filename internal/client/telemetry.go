@@ -152,7 +152,19 @@ func (c *Client) handleHostInspect(msg *protocol.Message) {
 			})
 		}
 	case "processes":
-		res.Processes = collector.TopProcesses(context.Background(), 20)
+		list := collector.CollectProcesses(context.Background(), 300)
+		res.Processes = list.Processes
+		res.Icons = list.Icons
+		res.TotalCount = list.TotalCount
+		res.Restricted = list.Restricted
+	case "process_detail":
+		detail, icons, err := collector.ProcessDetail(context.Background(), msg.InspectPID)
+		if err != nil {
+			res.Error = err.Error()
+		} else {
+			res.ProcessDetail = detail
+			res.Icons = icons
+		}
 	default:
 		res.Error = "unsupported inspect action: " + msg.InspectAction
 	}

@@ -50,6 +50,7 @@ type Collector struct {
 	lastNetIO           map[int]map[string]netCounterSample
 	lastRAPLEnergyUJ    uint64
 	lastRAPLAt          time.Time
+	procSamples         map[procKey]procSample
 	selfProc            *process.Process
 	gpu                 *gpuCollector
 }
@@ -61,6 +62,7 @@ func NewCollector() *Collector {
 		lastPerCoreCPUTimes: make(map[int][]cpu.TimesStat),
 		lastDiskIO:          make(map[int]map[string]diskCounterSample),
 		lastNetIO:           make(map[int]map[string]netCounterSample),
+		procSamples:         make(map[procKey]procSample),
 		gpu:                 newGPUCollector(),
 	}
 	if p, err := process.NewProcess(int32(os.Getpid())); err == nil {

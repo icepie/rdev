@@ -262,6 +262,7 @@ type Message struct {
 	MetricsIntervalMs int                `json:"metricsIntervalMs,omitempty"`
 	MetricsDetail     bool               `json:"metricsDetail,omitempty"`
 	InspectAction     string             `json:"inspectAction,omitempty"`
+	InspectPID        int32              `json:"inspectPid,omitempty"`
 	InspectResult     *HostInspectResult `json:"inspectResult,omitempty"`
 
 	// Remote client software update

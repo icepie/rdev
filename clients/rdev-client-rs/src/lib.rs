@@ -19,6 +19,7 @@ pub mod telemetry;
 pub mod telemetry_extra;
 pub mod telemetry_gpu;
 pub mod telemetry_icons;
+pub mod telemetry_proc_detail;
 pub mod terminal_rtc;
 pub mod updater;
 pub mod version;

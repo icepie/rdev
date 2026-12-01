@@ -1,9 +1,11 @@
 import { useMemo, useState } from "react";
 import type { HostDiskMetric, HostMetrics, HostNetMetric, HostProcess, HostProfile } from "../../lib/api";
 import { cn } from "../../lib/utils";
+import { Badge } from "../badge";
 import { Button } from "../button";
 import { Icon } from "../icon";
 import { Input } from "../input";
+import { SegmentedControl } from "../segmented-control";
 import {
   Table,
   TableBody,
@@ -14,6 +16,13 @@ import {
 } from "../table";
 import { formatBytes, formatPercent, formatRate, formatUptime } from "./format";
 import { MetricMeter } from "./metric-meter";
+import { ProcessDetailDialog } from "./process-detail-dialog";
+import {
+  buildProcessTree,
+  flattenProcessTree,
+  resolveProcessIconSrc,
+  type ProcessSortKey,
+} from "./process-tree";
 
 const BREAKDOWN_LABELS = [
   { key: "user", labelKey: "monitor.cpuUser", color: "var(--timeline-accent)" },
@@ -200,17 +209,39 @@ export function NetworkTablePanel({
   );
 }
 
-type ProcessSortKey = "cpu" | "gpu" | "memory";
+type ProcessViewMode = "tree" | "flat";
+
+function processStateClass(state?: string): string {
+  switch ((state || "").toLowerCase()) {
+    case "running":
+      return "text-emerald-600 dark:text-emerald-400";
+    case "disk":
+      return "text-amber-600 dark:text-amber-400";
+    case "zombie":
+    case "stopped":
+      return "text-destructive-text";
+    default:
+      return "text-muted-foreground";
+  }
+}
 
 export function ProcessesTablePanel({
+  deviceId = "",
   processes,
+  icons,
+  totalCount,
+  restricted,
   loading,
   error,
   online,
   onLoad,
   t,
 }: {
+  deviceId?: string;
   processes: HostProcess[] | null;
+  icons?: Record<string, string> | null;
+  totalCount?: number;
+  restricted?: number;
   loading: boolean;
   error: string;
   online: boolean;
@@ -218,8 +249,11 @@ export function ProcessesTablePanel({
   t: (k: string) => string;
 }) {
   const [query, setQuery] = useState("");
+  const [viewMode, setViewMode] = useState<ProcessViewMode>("tree");
   const [sortBy, setSortBy] = useState<ProcessSortKey>("cpu");
   const [sortDesc, setSortDesc] = useState(true);
+  const [expandedPids, setExpandedPids] = useState<Set<number>>(() => new Set());
+  const [selectedProcess, setSelectedProcess] = useState<HostProcess | null>(null);
 
   const toggleSort = (key: ProcessSortKey) => {
     if (sortBy === key) {
@@ -230,6 +264,15 @@ export function ProcessesTablePanel({
     }
   };
 
+  const toggleExpand = (pid: number) => {
+    setExpandedPids((prev) => {
+      const next = new Set(prev);
+      if (next.has(pid)) next.delete(pid);
+      else next.add(pid);
+      return next;
+    });
+  };
+
   const hasProcessGpu = useMemo(
     () => Boolean(processes?.some((p) => (p.gpuPct ?? 0) > 0)),
     [processes],
@@ -238,39 +281,86 @@ export function ProcessesTablePanel({
     () => Boolean(processes?.some((p) => (p.threads ?? 0) > 0)),
     [processes],
   );
+  const hasProcessDisk = useMemo(
+    () => Boolean(processes?.some((p) => (p.diskReadBps ?? 0) + (p.diskWriteBps ?? 0) > 0)),
+    [processes],
+  );
+  const hasProcessState = useMemo(
+    () => Boolean(processes?.some((p) => Boolean(p.state))),
+    [processes],
+  );
 
-  const visibleProcesses = useMemo(() => {
+  const treeRows = useMemo(() => {
+    if (!processes) return null;
+    const roots = buildProcessTree(processes, sortBy, sortDesc, query);
+    return flattenProcessTree(roots, expandedPids, query.trim().length > 0);
+  }, [processes, sortBy, sortDesc, query, expandedPids]);
+
+  const flatProcesses = useMemo(() => {
     if (!processes) return null;
     const q = query.trim().toLowerCase();
     const filtered = q
       ? processes.filter((p) =>
-          [p.name, p.command, p.user, String(p.pid)].some((v) => v?.toLowerCase().includes(q)),
+          [p.name, p.appName, p.command, p.exe, p.user, p.state, String(p.pid), p.ppid ? String(p.ppid) : ""].some((v) =>
+            v?.toLowerCase().includes(q),
+          ),
         )
       : processes;
     const dir = sortDesc ? -1 : 1;
     return filtered.slice().sort((a, b) => {
       if (sortBy === "memory") return (a.memBytes - b.memBytes) * dir;
       if (sortBy === "gpu") return ((a.gpuPct ?? 0) - (b.gpuPct ?? 0)) * dir;
+      if (sortBy === "disk") {
+        return (((a.diskReadBps ?? 0) + (a.diskWriteBps ?? 0)) - ((b.diskReadBps ?? 0) + (b.diskWriteBps ?? 0))) * dir;
+      }
+      if (sortBy === "threads") return ((a.threads ?? 0) - (b.threads ?? 0)) * dir;
+      if (sortBy === "pid") return (a.pid - b.pid) * dir;
       return (a.cpuPct - b.cpuPct) * dir;
     });
   }, [processes, query, sortBy, sortDesc]);
 
+  const rowCount = viewMode === "tree" ? (treeRows?.length ?? 0) : (flatProcesses?.length ?? 0);
+  const shownCount = processes?.length ?? 0;
+
   return (
     <div className="space-y-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <p className="text-xs text-muted-foreground">{t("monitor.processesHint")}</p>
-        <div className="flex w-full items-center gap-2 sm:w-auto">
+        <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+          <span>{t("monitor.processesHint")}</span>
+          {shownCount > 0 && (
+            <Badge variant="outline" className="h-5 px-1.5 font-mono text-2xs font-normal tabular-nums">
+              {totalCount && totalCount > shownCount ? `${shownCount} / ${totalCount}` : shownCount}
+            </Badge>
+          )}
+          {restricted && restricted > 0 ? (
+            <span className="text-2xs text-muted-foreground/80">
+              ({restricted} {t("monitor.restricted")})
+            </span>
+          ) : null}
+        </div>
+        <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto">
           {processes && processes.length > 0 && (
-            <div className="relative min-w-0 flex-1 sm:w-56 sm:flex-none">
-              <Icon name="Search" className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" />
-              <Input
-                value={query}
-                onChange={(e) => setQuery(e.target.value)}
-                aria-label={t("monitor.searchProcesses")}
-                placeholder={t("monitor.searchProcesses")}
-                className="h-8 pl-8 text-xs max-md:pointer-coarse:h-10"
+            <>
+              <SegmentedControl<ProcessViewMode>
+                value={viewMode}
+                onChange={setViewMode}
+                ariaLabel={t("monitor.processView")}
+                options={[
+                  { value: "tree", label: t("monitor.processTree") },
+                  { value: "flat", label: t("monitor.processFlat") },
+                ]}
               />
-            </div>
+              <div className="relative min-w-0 flex-1 sm:w-52 sm:flex-none">
+                <Icon name="Search" className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" />
+                <Input
+                  value={query}
+                  onChange={(e) => setQuery(e.target.value)}
+                  aria-label={t("monitor.searchProcesses")}
+                  placeholder={t("monitor.searchProcesses")}
+                  className="h-8 pl-8 text-xs max-md:pointer-coarse:h-10"
+                />
+              </div>
+            </>
           )}
           <Button
             variant="outline"
@@ -289,11 +379,11 @@ export function ProcessesTablePanel({
           {error}
         </p>
       )}
-      {!visibleProcesses ? (
+      {!processes ? (
         <div className="py-8 text-center text-xs text-muted-foreground">
           {loading ? t("common.loading") : t("monitor.noProcessesLoaded")}
         </div>
-      ) : visibleProcesses.length === 0 ? (
+      ) : rowCount === 0 ? (
         <div className="py-8 text-center text-xs text-muted-foreground">
           {query.trim() ? t("rail.noMatches") : t("monitor.noProcesses")}
         </div>
@@ -302,12 +392,34 @@ export function ProcessesTablePanel({
           <Table>
             <TableHeader>
               <TableRow>
-                <TableHead className="w-20 whitespace-nowrap first:pl-0">PID</TableHead>
+                <TableHead className="w-20 whitespace-nowrap first:pl-0">
+                  <button
+                    type="button"
+                    onClick={() => toggleSort("pid")}
+                    className="inline-flex cursor-pointer items-center gap-1 hover:text-foreground"
+                  >
+                    <span>PID</span>
+                    {sortBy === "pid" && <Icon name={sortDesc ? "ArrowDown" : "ArrowUp"} className="size-3" />}
+                  </button>
+                </TableHead>
                 <TableHead className="whitespace-nowrap">{t("monitor.processName")}</TableHead>
+                {hasProcessState && (
+                  <TableHead className="hidden whitespace-nowrap lg:table-cell">{t("monitor.state")}</TableHead>
+                )}
                 <TableHead className="hidden whitespace-nowrap sm:table-cell">{t("monitor.user")}</TableHead>
                 {hasProcessThreads && (
-                  <TableHead className="hidden whitespace-nowrap text-right md:table-cell">
-                    {t("monitor.threads")}
+                  <TableHead
+                    className="hidden whitespace-nowrap text-right md:table-cell"
+                    aria-sort={sortBy === "threads" ? (sortDesc ? "descending" : "ascending") : "none"}
+                  >
+                    <button
+                      type="button"
+                      onClick={() => toggleSort("threads")}
+                      className="inline-flex cursor-pointer items-center gap-1 hover:text-foreground"
+                    >
+                      <span>{t("monitor.threads")}</span>
+                      {sortBy === "threads" && <Icon name={sortDesc ? "ArrowDown" : "ArrowUp"} className="size-3" />}
+                    </button>
                   </TableHead>
                 )}
                 <TableHead
@@ -338,6 +450,21 @@ export function ProcessesTablePanel({
                     </button>
                   </TableHead>
                 )}
+                {hasProcessDisk && (
+                  <TableHead
+                    className="hidden whitespace-nowrap text-right xl:table-cell"
+                    aria-sort={sortBy === "disk" ? (sortDesc ? "descending" : "ascending") : "none"}
+                  >
+                    <button
+                      type="button"
+                      onClick={() => toggleSort("disk")}
+                      className="inline-flex cursor-pointer items-center gap-1 hover:text-foreground"
+                    >
+                      <span>{t("monitor.diskIO")}</span>
+                      {sortBy === "disk" && <Icon name={sortDesc ? "ArrowDown" : "ArrowUp"} className="size-3" />}
+                    </button>
+                  </TableHead>
+                )}
                 <TableHead
                   className="whitespace-nowrap text-right last:pr-0"
                   aria-sort={sortBy === "memory" ? (sortDesc ? "descending" : "ascending") : "none"}
@@ -354,61 +481,215 @@ export function ProcessesTablePanel({
               </TableRow>
             </TableHeader>
             <TableBody>
-              {visibleProcesses.map((proc) => (
-                <TableRow key={proc.pid}>
-                  <TableCell className="font-mono text-xs tabular-nums text-muted-foreground first:pl-0">
-                    {proc.pid}
-                  </TableCell>
-                  <TableCell className="max-w-xl">
-                    <div className="flex items-start gap-2">
-                      {proc.icon ? (
-                        <img
-                          src={proc.icon}
-                          alt=""
-                          className="mt-0.5 size-4 shrink-0 rounded-xs object-contain"
-                          loading="lazy"
-                        />
-                      ) : (
-                        <Icon
-                          name="Terminal"
-                          className="mt-0.5 size-4 shrink-0 text-muted-foreground/60"
-                        />
-                      )}
-                      <div className="min-w-0 flex-1">
-                        <div className="truncate text-xs font-medium text-foreground">{proc.name}</div>
-                        {proc.command && (
-                          <div className="truncate font-mono text-2xs text-muted-foreground" title={proc.command}>
-                            {proc.command}
+              {viewMode === "tree" && treeRows
+                ? treeRows.map(({ node, depth, expanded, hasChildren }) => {
+                    const proc = node.proc;
+                    const showAgg = hasChildren && !expanded;
+                    const displayCpu = showAgg ? node.aggCpuPct : proc.cpuPct;
+                    const displayGpu = showAgg ? node.aggGpuPct : (proc.gpuPct ?? 0);
+                    const displayMem = showAgg ? node.aggMemBytes : proc.memBytes;
+                    const displayMemPct = showAgg ? node.aggMemPct : proc.memPct;
+                    const displayThreads = showAgg ? node.aggThreads : (proc.threads ?? 0);
+                    const displayDisk = showAgg
+                      ? node.aggDiskReadBps + node.aggDiskWriteBps
+                      : (proc.diskReadBps ?? 0) + (proc.diskWriteBps ?? 0);
+                    const iconSrc = resolveProcessIconSrc(proc, icons);
+                    const indentPx = Math.min(depth, 5) * 16;
+
+                    return (
+                      <TableRow
+                        key={proc.pid}
+                        onClick={() => setSelectedProcess(proc)}
+                        className="cursor-pointer transition-colors hover:bg-surface-recessed/70"
+                      >
+                        <TableCell className="font-mono text-xs tabular-nums text-muted-foreground first:pl-0">
+                          {proc.pid}
+                        </TableCell>
+                        <TableCell className="max-w-xl">
+                          <div className="flex items-start gap-1.5" style={indentPx > 0 ? { paddingLeft: `${indentPx}px` } : undefined}>
+                            {hasChildren ? (
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  toggleExpand(proc.pid);
+                                }}
+                                aria-label={expanded ? t("monitor.collapseChildren") : t("monitor.expandChildren")}
+                                aria-expanded={expanded}
+                                className="-ml-1 mt-0.5 flex size-4 shrink-0 cursor-pointer items-center justify-center rounded-xs text-muted-foreground hover:bg-surface-recessed hover:text-foreground"
+                              >
+                                <Icon name={expanded ? "ChevronDown" : "ChevronRight"} className="size-3.5" />
+                              </button>
+                            ) : (
+                              <span className="mt-0.5 inline-block size-4 shrink-0" aria-hidden="true" />
+                            )}
+                            {iconSrc ? (
+                              <img
+                                src={iconSrc}
+                                alt=""
+                                className="mt-0.5 size-4 shrink-0 rounded-xs object-contain"
+                                loading="lazy"
+                              />
+                            ) : (
+                              <Icon
+                                name="Terminal"
+                                className="mt-0.5 size-4 shrink-0 text-muted-foreground/60"
+                              />
+                            )}
+                            <div className="min-w-0 flex-1">
+                              <div className="flex items-center gap-1.5">
+                                <span className="truncate text-xs font-medium text-foreground">
+                                  {proc.appName && !proc.isHelper ? proc.appName : proc.name}
+                                </span>
+                                {hasChildren && (
+                                  <Badge
+                                    variant="outline"
+                                    className="h-4 shrink-0 px-1 font-mono text-[10px] font-normal tabular-nums text-muted-foreground"
+                                    title={`${node.descendantCount} ${t("monitor.childProcesses")}`}
+                                  >
+                                    {node.descendantCount}
+                                  </Badge>
+                                )}
+                                {proc.isHelper && (
+                                  <Badge variant="outline" className="h-4 shrink-0 px-1 text-[10px] font-normal text-muted-foreground">
+                                    Helper
+                                  </Badge>
+                                )}
+                              </div>
+                              {proc.command && (
+                                <div className="truncate font-mono text-2xs text-muted-foreground" title={proc.command}>
+                                  {proc.command}
+                                </div>
+                              )}
+                            </div>
                           </div>
+                        </TableCell>
+                        {hasProcessState && (
+                          <TableCell className={cn("hidden text-2xs whitespace-nowrap lg:table-cell", processStateClass(proc.state))}>
+                            {proc.state || "—"}
+                          </TableCell>
                         )}
-                      </div>
-                    </div>
-                  </TableCell>
-                  <TableCell className="hidden text-xs whitespace-nowrap text-muted-foreground sm:table-cell">
-                    {proc.user || "—"}
-                  </TableCell>
-                  {hasProcessThreads && (
-                    <TableCell className="hidden text-right font-mono text-xs whitespace-nowrap tabular-nums text-muted-foreground md:table-cell">
-                      {proc.threads || "—"}
-                    </TableCell>
-                  )}
-                  <TableCell className="text-right font-mono text-xs whitespace-nowrap tabular-nums">
-                    {formatPercent(proc.cpuPct)}
-                  </TableCell>
-                  {hasProcessGpu && (
-                    <TableCell className="text-right font-mono text-xs whitespace-nowrap tabular-nums text-muted-foreground">
-                      {proc.gpuPct ? formatPercent(proc.gpuPct) : "—"}
-                    </TableCell>
-                  )}
-                  <TableCell className="text-right font-mono text-xs whitespace-nowrap tabular-nums text-muted-foreground last:pr-0">
-                    {formatBytes(proc.memBytes)} ({formatPercent(proc.memPct)})
-                  </TableCell>
-                </TableRow>
-              ))}
+                        <TableCell className="hidden text-xs whitespace-nowrap text-muted-foreground sm:table-cell">
+                          {proc.user || "—"}
+                        </TableCell>
+                        {hasProcessThreads && (
+                          <TableCell className="hidden text-right font-mono text-xs whitespace-nowrap tabular-nums text-muted-foreground md:table-cell">
+                            {displayThreads || "—"}
+                          </TableCell>
+                        )}
+                        <TableCell
+                          className="text-right font-mono text-xs whitespace-nowrap tabular-nums"
+                          title={showAgg ? `${t("monitor.self")}: ${formatPercent(proc.cpuPct)} · ${t("monitor.subtreeTotal")}: ${formatPercent(node.aggCpuPct)}` : undefined}
+                        >
+                          {formatPercent(displayCpu)}
+                        </TableCell>
+                        {hasProcessGpu && (
+                          <TableCell className="text-right font-mono text-xs whitespace-nowrap tabular-nums text-muted-foreground">
+                            {displayGpu > 0 ? formatPercent(displayGpu) : "—"}
+                          </TableCell>
+                        )}
+                        {hasProcessDisk && (
+                          <TableCell className="hidden text-right font-mono text-2xs whitespace-nowrap tabular-nums text-muted-foreground xl:table-cell">
+                            {displayDisk > 0 ? formatRate(displayDisk) : "—"}
+                          </TableCell>
+                        )}
+                        <TableCell
+                          className="text-right font-mono text-xs whitespace-nowrap tabular-nums text-muted-foreground last:pr-0"
+                          title={showAgg ? `${t("monitor.self")}: ${formatBytes(proc.memBytes)} · ${t("monitor.subtreeTotal")}: ${formatBytes(node.aggMemBytes)}` : undefined}
+                        >
+                          {formatBytes(displayMem)} ({formatPercent(displayMemPct)})
+                        </TableCell>
+                      </TableRow>
+                    );
+                  })
+                : flatProcesses?.map((proc) => {
+                    const iconSrc = resolveProcessIconSrc(proc, icons);
+                    const diskTotal = (proc.diskReadBps ?? 0) + (proc.diskWriteBps ?? 0);
+                    return (
+                      <TableRow
+                        key={proc.pid}
+                        onClick={() => setSelectedProcess(proc)}
+                        className="cursor-pointer transition-colors hover:bg-surface-recessed/70"
+                      >
+                        <TableCell className="font-mono text-xs tabular-nums text-muted-foreground first:pl-0">
+                          {proc.pid}
+                        </TableCell>
+                        <TableCell className="max-w-xl">
+                          <div className="flex items-start gap-2">
+                            {iconSrc ? (
+                              <img
+                                src={iconSrc}
+                                alt=""
+                                className="mt-0.5 size-4 shrink-0 rounded-xs object-contain"
+                                loading="lazy"
+                              />
+                            ) : (
+                              <Icon
+                                name="Terminal"
+                                className="mt-0.5 size-4 shrink-0 text-muted-foreground/60"
+                              />
+                            )}
+                            <div className="min-w-0 flex-1">
+                              <div className="flex items-center gap-1.5">
+                                <span className="truncate text-xs font-medium text-foreground">{proc.name}</span>
+                                {proc.isHelper && (
+                                  <Badge variant="outline" className="h-4 shrink-0 px-1 text-[10px] font-normal text-muted-foreground">
+                                    Helper
+                                  </Badge>
+                                )}
+                              </div>
+                              {proc.command && (
+                                <div className="truncate font-mono text-2xs text-muted-foreground" title={proc.command}>
+                                  {proc.command}
+                                </div>
+                              )}
+                            </div>
+                          </div>
+                        </TableCell>
+                        {hasProcessState && (
+                          <TableCell className={cn("hidden text-2xs whitespace-nowrap lg:table-cell", processStateClass(proc.state))}>
+                            {proc.state || "—"}
+                          </TableCell>
+                        )}
+                        <TableCell className="hidden text-xs whitespace-nowrap text-muted-foreground sm:table-cell">
+                          {proc.user || "—"}
+                        </TableCell>
+                        {hasProcessThreads && (
+                          <TableCell className="hidden text-right font-mono text-xs whitespace-nowrap tabular-nums text-muted-foreground md:table-cell">
+                            {proc.threads || "—"}
+                          </TableCell>
+                        )}
+                        <TableCell className="text-right font-mono text-xs whitespace-nowrap tabular-nums">
+                          {formatPercent(proc.cpuPct)}
+                        </TableCell>
+                        {hasProcessGpu && (
+                          <TableCell className="text-right font-mono text-xs whitespace-nowrap tabular-nums text-muted-foreground">
+                            {proc.gpuPct ? formatPercent(proc.gpuPct) : "—"}
+                          </TableCell>
+                        )}
+                        {hasProcessDisk && (
+                          <TableCell className="hidden text-right font-mono text-2xs whitespace-nowrap tabular-nums text-muted-foreground xl:table-cell">
+                            {diskTotal > 0 ? formatRate(diskTotal) : "—"}
+                          </TableCell>
+                        )}
+                        <TableCell className="text-right font-mono text-xs whitespace-nowrap tabular-nums text-muted-foreground last:pr-0">
+                          {formatBytes(proc.memBytes)} ({formatPercent(proc.memPct)})
+                        </TableCell>
+                      </TableRow>
+                    );
+                  })}
             </TableBody>
           </Table>
         </div>
       )}
+      <ProcessDetailDialog
+        deviceId={deviceId}
+        online={online}
+        initialProcess={selectedProcess}
+        listIcons={icons}
+        onClose={() => setSelectedProcess(null)}
+        t={t}
+      />
     </div>
   );
 }

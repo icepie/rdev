@@ -262,15 +262,51 @@ export interface HostMetrics {
 
 export interface HostProcess {
   pid: number;
+  ppid?: number;
   name: string;
+  appName?: string;
+  isHelper?: boolean;
+  state?: string;
   user?: string;
   cpuPct: number;
+  cpuTimeSec?: number;
   gpuPct?: number;
   memBytes: number;
   memPct: number;
+  diskReadBps?: number;
+  diskWriteBps?: number;
   threads?: number;
+  nice?: number;
+  startTime?: number;
+  exe?: string;
   icon?: string;
+  iconKey?: string;
   command?: string;
+  restricted?: boolean;
+}
+
+export interface HostProcessConnection {
+  proto: string;
+  localAddr: string;
+  remoteAddr?: string;
+  state?: string;
+}
+
+export interface HostProcessDetail {
+  process: HostProcess;
+  commandFull?: string;
+  cwd?: string;
+  parent?: HostProcess;
+  children?: HostProcess[];
+  memVms?: number;
+  diskReadTotal?: number;
+  diskWriteTotal?: number;
+  openFds?: number;
+  ports?: number[];
+  connections?: HostProcessConnection[];
+  awakeReasons?: string[];
+  powerW?: number;
+  wakeupsPerSec?: number;
 }
 
 export interface DeviceTelemetrySnapshot {
@@ -291,6 +327,10 @@ export interface HostInspectResult {
   action: string;
   profile?: HostProfile;
   processes?: HostProcess[];
+  icons?: Record<string, string>;
+  totalCount?: number;
+  restricted?: number;
+  processDetail?: HostProcessDetail;
   error?: string;
 }
 
@@ -358,15 +398,19 @@ export function fetchDeviceTelemetry(
 
 export function inspectDevice(
   deviceId: string,
-  action: "profile" | "processes",
-  signal?: AbortSignal,
+  action: "profile" | "processes" | "process_detail",
+  signalOrOpts?: AbortSignal | { pid?: number; signal?: AbortSignal },
 ): Promise<HostInspectResult> {
+  const isSignal = signalOrOpts instanceof AbortSignal;
+  const signal = isSignal ? signalOrOpts : signalOrOpts?.signal;
+  const pid = isSignal ? undefined : signalOrOpts?.pid;
+  const payload = pid !== undefined ? { action, pid } : { action };
   return apiJSON<HostInspectResult>(
     `/api/telemetry/inspect?device=${encodeURIComponent(deviceId)}`,
     {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ action }),
+      body: JSON.stringify(payload),
       signal,
     },
   );

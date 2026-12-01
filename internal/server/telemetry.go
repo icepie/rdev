@@ -461,14 +461,19 @@ func (s *Server) HandleDeviceInspect(w http.ResponseWriter, r *http.Request) {
 	}
 	var body struct {
 		Action string `json:"action"`
+		PID    int32  `json:"pid,omitempty"`
 	}
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&body); err != nil {
 		http.Error(w, "invalid request body", http.StatusBadRequest)
 		return
 	}
 	action := strings.TrimSpace(body.Action)
-	if action != "profile" && action != "processes" {
+	if action != "profile" && action != "processes" && action != "process_detail" {
 		http.Error(w, "unsupported action", http.StatusBadRequest)
+		return
+	}
+	if action == "process_detail" && body.PID <= 0 {
+		http.Error(w, "invalid pid parameter", http.StatusBadRequest)
 		return
 	}
 	client, ok := s.GetClient(deviceID)
@@ -497,6 +502,7 @@ func (s *Server) HandleDeviceInspect(w http.ResponseWriter, r *http.Request) {
 		Type:          protocol.MsgHostInspect,
 		RequestID:     reqID,
 		InspectAction: action,
+		InspectPID:    body.PID,
 	}); err != nil {
 		http.Error(w, "failed to reach device", http.StatusBadGateway)
 		return
