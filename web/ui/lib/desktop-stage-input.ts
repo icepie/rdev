@@ -1,4 +1,5 @@
 import { desktopOwnsKeyboard } from "./desktop-input-focus";
+import { attachDesktopKeyboardLock } from "./desktop-keyboard-lock";
 import type { DesktopCanvasInput } from "./desktop-input";
 
 /* GPU desktop input wiring shared by the standalone desktop page and the agent
@@ -96,6 +97,7 @@ export function attachDesktopStageInput({
   }
 
   if (overlay) {
+    cleanups.push(attachDesktopKeyboardLock(overlay, () => api().gpuInputAllowed() && desktopOwnsKeyboard(overlay)));
     on(overlay, "contextmenu", (e: Event) => e.preventDefault());
     on(overlay, "auxclick", (e: Event) => e.preventDefault());
     // Pointer lock freezes client coordinates, so a locked GPU session

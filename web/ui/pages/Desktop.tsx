@@ -1301,7 +1301,14 @@ function DesktopSession({
       if (document.exitFullscreen) void document.exitFullscreen();
       return;
     }
-    if (stageRef.current?.requestFullscreen) void stageRef.current.requestFullscreen();
+    if (stageRef.current?.requestFullscreen) {
+      void stageRef.current.requestFullscreen().then(() => {
+        // The fullscreen button owned focus; return it to the remote input
+        // surface so optional Keyboard Lock can capture supported shortcuts.
+        const surface = connModeRef.current === "gpu" ? overlayRef.current : canvasRef.current;
+        surface?.focus({ preventScroll: true });
+      }).catch(() => { /* Fullscreen may be denied by browser policy. */ });
+    }
   };
 
   /* ── GPU input ── */

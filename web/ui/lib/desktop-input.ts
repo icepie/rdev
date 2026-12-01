@@ -1,4 +1,5 @@
 import { desktopOwnsKeyboard } from "./desktop-input-focus";
+import { attachDesktopKeyboardLock } from "./desktop-keyboard-lock";
 import { desktopInputShouldDrop } from "./desktop-media";
 
 type Input = Record<string, unknown>;
@@ -270,7 +271,7 @@ export class DesktopCanvasInput {
     const globalKey = (event: KeyboardEvent) => {
       if (event.type === "keyup") {
         const suppress = !!options.globalKeyboard && mode() === "control" && !typingLocally(event);
-        releaseHeldKey(event, suppress);
+        if (releaseHeldKey(event, suppress) && suppress) event.stopPropagation();
         return;
       }
       if (!options.globalKeyboard || mode() !== "control" || typingLocally(event) || isComposingKeydown(event)) return;
@@ -299,6 +300,7 @@ export class DesktopCanvasInput {
     const listeners = new AbortController();
     const opts = { signal: listeners.signal };
     const doc = canvas.ownerDocument;
+    const unlockKeyboard = attachDesktopKeyboardLock(canvas, () => mode() === "control" && desktopOwnsKeyboard(canvas));
     canvas.addEventListener("contextmenu", suppressLocalClick, opts);
     canvas.addEventListener("auxclick", suppressLocalClick, opts);
     canvas.addEventListener("pointermove", pointer, opts);
@@ -355,6 +357,7 @@ export class DesktopCanvasInput {
       if (doc.hidden) this.release(send);
     }, opts);
     return () => {
+      unlockKeyboard();
       listeners.abort();
       this.release(send);
     };
