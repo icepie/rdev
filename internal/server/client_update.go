@@ -138,11 +138,15 @@ func (s *Server) HandleClientUpdate(w http.ResponseWriter, r *http.Request) {
 	}()
 
 	serverBaseURL := deriveRequestHTTPBase(r)
+	if serverBaseURL == "" {
+		serverBaseURL, _ = s.serverUpdateTarget()
+	}
 	if err := client.Send(&protocol.Message{
-		Type:            protocol.MsgClientUpdate,
-		RequestID:       reqID,
-		UpdateTarget:    target,
-		UpdateServerURL: serverBaseURL,
+		Type:             protocol.MsgClientUpdate,
+		RequestID:        reqID,
+		UpdateTarget:     target,
+		UpdateServerURL:  serverBaseURL,
+		ServerUpdateOnly: s.ReleaseDir != "",
 	}); err != nil {
 		writeClientUpdateJSON(w, http.StatusBadGateway, &protocol.ClientUpdateResult{
 			Status:         "error",

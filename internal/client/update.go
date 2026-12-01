@@ -29,9 +29,15 @@ func (c *Client) handleClientUpdate(msg *protocol.Message) {
 		Version: c.version,
 		Enabled: true,
 	}
+	serverBaseURL := strings.TrimSpace(msg.UpdateServerURL)
+	regURL, regServerOnly := c.UpdateServerTarget()
+	if serverBaseURL == "" {
+		serverBaseURL = regURL
+	}
 	opts := updater.Options{
 		TargetVersion: msg.UpdateTarget,
-		ServerBaseURL: msg.UpdateServerURL,
+		ServerBaseURL: serverBaseURL,
+		ServerOnly:    msg.ServerUpdateOnly || regServerOnly,
 	}
 
 	res, err := updater.CheckAndApplyWithOptions(ctx, cfg, opts)

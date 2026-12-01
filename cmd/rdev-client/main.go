@@ -230,7 +230,26 @@ Environment variables:
 		fmt.Println()
 	}
 
-	updater.Start(context.Background(), updater.Config{App: updaterAppName(), Version: version, Enabled: autoUpdate, Interval: updateInterval})
+	explicitUpdateServer := strings.TrimSpace(os.Getenv("RDEV_UPDATE_SERVER"))
+	updater.Start(context.Background(), updater.Config{
+		App:      updaterAppName(),
+		Version:  version,
+		Enabled:  autoUpdate,
+		Interval: updateInterval,
+		ServerURLFunc: func() (string, bool) {
+			if explicitUpdateServer != "" {
+				return absoluteHTTPBase(explicitUpdateServer), true
+			}
+			advertisedURL, serverOnly := c.UpdateServerTarget()
+			if !serverOnly && advertisedURL == "" {
+				return "", false
+			}
+			if advertisedURL != "" {
+				return advertisedURL, serverOnly
+			}
+			return serverHTTPBase(serverURL, c.HTTPHost()), serverOnly
+		},
+	})
 
 	if err := c.Run(); err != nil {
 		log.Fatalf("client error: %v", err)

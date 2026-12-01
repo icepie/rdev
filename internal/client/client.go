@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"net"
+	"net/url"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -158,6 +159,11 @@ type Client struct {
 	// activeWSBase is the ws(s)://host base of the current control connection,
 	// empty when connected via tcp/kcp. Used to build tunnel dial-back URLs.
 	activeWSBase string
+	// updateServerURL & serverUpdateOnly are advertised by rdev-server on
+	// register when --release-dir is enabled, routing periodic auto-updates
+	// to the server instead of GitHub.
+	updateServerURL  string
+	serverUpdateOnly bool
 
 	// OnConnect is called after successfully connecting and registering.
 	OnConnect func(c *Client)
@@ -431,4 +437,59 @@ func (c *Client) SSHPort() string { return c.sshPort }
 func (c *Client) ClientID() string { return c.clientID }
 
 // HTTPHost returns the server's HTTP host:port (received on register).
-func (c *Client) HTTPHost() string { return c.httpHost }
+func (c *Client) HTTPHost() string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.httpHost
+}
+
+// UpdateServerTarget returns the server-advertised update origin and whether
+// server-hosted updates (--release-dir) are enforced.
+func (c *Client) UpdateServerTarget() (string, bool) {
+	c.mu.Lock()
+	urlStr := strings.TrimSpace(c.updateServerURL)
+	serverOnly := c.serverUpdateOnly
+	wsBase := strings.TrimSpace(c.activeWSBase)
+	tunnelBase := strings.TrimSpace(c.tunnelBase)
+	httpHost := strings.TrimSpace(c.httpHost)
+	serverURLs := c.serverURL
+	c.mu.Unlock()
+	if urlStr != "" || !serverOnly {
+		return urlStr, serverOnly
+	}
+	for _, candidate := range []string{wsBase, tunnelBase} {
+		if base := wsOrHTTPToHTTPBase(candidate); base != "" {
+			return base, true
+		}
+	}
+	for _, raw := range strings.Split(serverURLs, ",") {
+		if base := wsOrHTTPToHTTPBase(raw); base != "" {
+			return base, true
+		}
+	}
+	if httpHost != "" {
+		if base := wsOrHTTPToHTTPBase(httpHost); base != "" {
+			return base, true
+		}
+		return "http://" + httpHost, true
+	}
+	return "", true
+}
+
+func wsOrHTTPToHTTPBase(raw string) string {
+	raw = strings.TrimSpace(raw)
+	switch {
+	case strings.HasPrefix(raw, "wss://"):
+		raw = "https://" + strings.TrimPrefix(raw, "wss://")
+	case strings.HasPrefix(raw, "ws://"):
+		raw = "http://" + strings.TrimPrefix(raw, "ws://")
+	case strings.HasPrefix(raw, "https://"), strings.HasPrefix(raw, "http://"):
+	default:
+		return ""
+	}
+	u, err := url.Parse(raw)
+	if err != nil || u.Host == "" {
+		return ""
+	}
+	return u.Scheme + "://" + u.Host
+}

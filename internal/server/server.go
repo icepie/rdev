@@ -6,6 +6,7 @@ import (
 	"log"
 	"net"
 	"net/http"
+	"net/url"
 	"regexp"
 	"runtime"
 	"strconv"
@@ -341,16 +342,86 @@ func (h *wsHandler) handleRegister(socket *gws.Conn, msg *protocol.Message) {
 	} else {
 		log.Printf("client registered: %s", assignedID)
 	}
+	reqBaseVal, _ := socket.Session().Load("httpBase")
+	reqBase, _ := reqBaseVal.(string)
+	updateURL, serverOnly := h.srv.serverUpdateTarget(reqBase)
 	client.Send(&protocol.Message{
-		Type:           protocol.MsgRegister,
-		ClientID:       assignedID,
-		InstanceID:     instanceID,
-		DeviceIdentity: identity,
-		ReconnectProof: proof,
-		SSHPort:        h.srv.SSHPort,
-		HTTPHost:       h.srv.HTTPHost,
+		Type:             protocol.MsgRegister,
+		ClientID:         assignedID,
+		InstanceID:       instanceID,
+		DeviceIdentity:   identity,
+		ReconnectProof:   proof,
+		SSHPort:          h.srv.SSHPort,
+		HTTPHost:         h.srv.HTTPHost,
+		TunnelBase:       h.srv.TunnelBase,
+		UpdateServerURL:  updateURL,
+		ServerUpdateOnly: serverOnly,
 	})
 	go h.srv.clientPingLoop(client)
+}
+
+func httpBaseFromEndpoint(raw string) string {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return ""
+	}
+	switch {
+	case strings.HasPrefix(raw, "wss://"):
+		raw = "https://" + strings.TrimPrefix(raw, "wss://")
+	case strings.HasPrefix(raw, "ws://"):
+		raw = "http://" + strings.TrimPrefix(raw, "ws://")
+	case strings.HasPrefix(raw, "https://"), strings.HasPrefix(raw, "http://"):
+	default:
+		return ""
+	}
+	u, err := url.Parse(raw)
+	if err != nil || u.Host == "" {
+		return ""
+	}
+	return u.Scheme + "://" + u.Host
+}
+
+func httpBaseFromServerList(list string) string {
+	var httpFallback string
+	for _, part := range strings.Split(list, ",") {
+		base := httpBaseFromEndpoint(part)
+		if base == "" {
+			continue
+		}
+		if strings.HasPrefix(base, "https://") {
+			return base
+		}
+		if httpFallback == "" {
+			httpFallback = base
+		}
+	}
+	return httpFallback
+}
+
+// serverUpdateTarget returns the public HTTP base URL advertised to clients
+// when local server-hosted updates (--release-dir) are enabled.
+func (s *Server) serverUpdateTarget(reqBase ...string) (string, bool) {
+	if s == nil || strings.TrimSpace(s.ReleaseDir) == "" {
+		return "", false
+	}
+	if base := httpBaseFromEndpoint(s.TunnelBase); base != "" {
+		return base, true
+	}
+	if base := httpBaseFromServerList(s.PublicServer); base != "" {
+		return base, true
+	}
+	if len(reqBase) > 0 {
+		if base := httpBaseFromEndpoint(reqBase[0]); base != "" {
+			return base, true
+		}
+	}
+	if host := strings.TrimSpace(s.HTTPHost); host != "" {
+		if base := httpBaseFromEndpoint(host); base != "" {
+			return base, true
+		}
+		return "http://" + host, true
+	}
+	return "", true
 }
 
 func cloneDesktopCapabilities(caps *protocol.DesktopCapabilities) *protocol.DesktopCapabilities {
@@ -582,6 +653,9 @@ func (s *Server) HandleWS(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	socket.Session().Store("remoteIP", requestClientIP(r))
+	if httpBase := deriveRequestHTTPBase(r); httpBase != "" {
+		socket.Session().Store("httpBase", httpBase)
+	}
 	socket.ReadLoop()
 }
 

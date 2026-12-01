@@ -511,7 +511,8 @@ func (s *Server) registerStreamClient(transport DeviceTransport, msg *protocol.M
 	} else {
 		log.Printf("client registered via %s: %s", label, assignedID)
 	}
-	_ = client.Send(&protocol.Message{Type: protocol.MsgRegister, ClientID: assignedID, InstanceID: instanceID, DeviceIdentity: identity, ReconnectProof: proof, SSHPort: s.SSHPort, HTTPHost: s.HTTPHost, TunnelBase: s.TunnelBase})
+	updateURL, serverOnly := s.serverUpdateTarget()
+	_ = client.Send(&protocol.Message{Type: protocol.MsgRegister, ClientID: assignedID, InstanceID: instanceID, DeviceIdentity: identity, ReconnectProof: proof, SSHPort: s.SSHPort, HTTPHost: s.HTTPHost, TunnelBase: s.TunnelBase, UpdateServerURL: updateURL, ServerUpdateOnly: serverOnly})
 	go s.clientPingLoop(client)
 	return assignedID, true
 }

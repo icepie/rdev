@@ -185,6 +185,8 @@ pub struct Message {
     pub ssh_port: String,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub http_host: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub tunnel_base: String,
     #[serde(default, skip_serializing_if = "is_zero_i32")]
     pub exit_code: i32,
     #[serde(default, skip_serializing_if = "String::is_empty")]
@@ -272,6 +274,8 @@ pub struct Message {
     pub update_target: String,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub update_server_url: String,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub server_update_only: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub client_update_result: Option<serde_json::Value>,
 }

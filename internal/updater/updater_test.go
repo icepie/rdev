@@ -2,11 +2,13 @@ package updater
 
 import (
 	"bytes"
+	"context"
 	"crypto/ed25519"
 	"crypto/rand"
 	"errors"
 	"log"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"runtime"
 	"strings"
@@ -250,5 +252,64 @@ func TestRepeatedSelfUpdateWithExplicitTargetPath(t *testing.T) {
 		if string(got) != body {
 			t.Fatalf("target content = %q, want %q", string(got), body)
 		}
+	}
+}
+
+func TestServerOnlyAutoUpdateUsesServerAndNeverFallsBackToGitHub(t *testing.T) {
+	var hits int
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits++
+		if r.URL.Path == "/api/release/latest" {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"tag":"v0.2.100"}`))
+			return
+		}
+		http.NotFound(w, r)
+	}))
+	defer srv.Close()
+
+	res, err := CheckAndApplyWithOptions(context.Background(), Config{
+		Version: "0.2.100",
+		ServerURLFunc: func() (string, bool) {
+			return srv.URL, true
+		},
+	}, Options{ServerBaseURL: srv.URL, ServerOnly: true})
+	if err != nil {
+		t.Fatalf("CheckAndApplyWithOptions up-to-date failed: %v", err)
+	}
+	if hits == 0 {
+		t.Fatalf("expected server /api/release/latest hit, got 0")
+	}
+	if res.Status != "up_to_date" || res.TargetVersion != "v0.2.100" {
+		t.Fatalf("unexpected result: %+v", res)
+	}
+
+	// Periodic CheckAndApply should pick up ServerURLFunc()
+	updated, err := CheckAndApply(context.Background(), Config{
+		Version: "0.2.100",
+		ServerURLFunc: func() (string, bool) {
+			return srv.URL, true
+		},
+	})
+	if err != nil || updated {
+		t.Fatalf("CheckAndApply periodic server check: updated=%v err=%v", updated, err)
+	}
+
+	// Failing server with ServerOnly=true must error without falling back to GitHub
+	failSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Error(w, "unavailable", http.StatusServiceUnavailable)
+	}))
+	defer failSrv.Close()
+	if _, err := CheckAndApplyWithOptions(context.Background(), Config{Version: "0.2.100"}, Options{
+		ServerBaseURL: failSrv.URL,
+		ServerOnly:    true,
+	}); err == nil {
+		t.Fatalf("expected error when ServerOnly=true and server returns 503")
+	}
+	if _, err := CheckAndApplyWithOptions(context.Background(), Config{Version: "0.2.100"}, Options{
+		ServerBaseURL: "",
+		ServerOnly:    true,
+	}); err == nil {
+		t.Fatalf("expected error when ServerOnly=true and ServerBaseURL is empty")
 	}
 }

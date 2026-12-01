@@ -110,6 +110,67 @@ impl TunnelBase {
     }
 }
 
+/// Convert a ws(s):// or http(s):// endpoint into its http(s)://host[:port] base.
+fn http_base_url(raw: &str) -> Option<String> {
+    let raw = raw.trim();
+    if raw.is_empty() {
+        return None;
+    }
+    let normalized = if let Some(rest) = raw.strip_prefix("wss://") {
+        format!("https://{rest}")
+    } else if let Some(rest) = raw.strip_prefix("ws://") {
+        format!("http://{rest}")
+    } else if raw.starts_with("https://") || raw.starts_with("http://") {
+        raw.to_string()
+    } else {
+        return None;
+    };
+    let parsed = Url::parse(&normalized).ok()?;
+    let host = parsed.host_str()?;
+    let mut base = format!("{}://{host}", parsed.scheme());
+    if let Some(port) = parsed.port() {
+        base.push_str(&format!(":{port}"));
+    }
+    Some(base)
+}
+
+fn derive_update_server_url(
+    advertised: &str,
+    server_only: bool,
+    tunnel_base: Option<&str>,
+    server_list: &str,
+    http_host: &str,
+) -> String {
+    if let Some(base) = http_base_url(advertised) {
+        return base;
+    }
+    if !server_only {
+        return String::new();
+    }
+    if let Some(tb) = tunnel_base.and_then(http_base_url) {
+        return tb;
+    }
+    let mut http_fallback = None;
+    for part in server_list.split(',') {
+        if let Some(base) = http_base_url(part) {
+            if base.starts_with("https://") {
+                return base;
+            }
+            if http_fallback.is_none() {
+                http_fallback = Some(base);
+            }
+        }
+    }
+    if let Some(base) = http_fallback {
+        return base;
+    }
+    let host = http_host.trim();
+    if !host.is_empty() {
+        return http_base_url(host).unwrap_or_else(|| format!("http://{host}"));
+    }
+    String::new()
+}
+
 /// Reduce a ws(s) URL to its scheme://host[:port] base (no path/query).
 fn ws_base_url(url: &str) -> Option<String> {
     let parsed = Url::parse(url).ok()?;
@@ -650,6 +711,19 @@ async fn handle_text(
     match msg.ty {
         Some(MessageType::Register) => {
             runtime.tunnel_base.set_http_host(msg.http_host.clone());
+            if !msg.tunnel_base.is_empty() {
+                if let Some(base) = ws_base_url(&msg.tunnel_base) {
+                    runtime.tunnel_base.set_ws_base(base);
+                }
+            }
+            let update_url = derive_update_server_url(
+                &msg.update_server_url,
+                msg.server_update_only,
+                runtime.tunnel_base.get().as_deref(),
+                &args.server,
+                &msg.http_host,
+            );
+            updater::set_server_target(update_url, msg.server_update_only);
             let registered_id = if msg.client_id.is_empty() {
                 args.id.as_str()
             } else {
@@ -818,11 +892,22 @@ async fn handle_text(
         Some(MessageType::ClientUpdate) => {
             let request_id = msg.request_id;
             let target = msg.update_target;
-            let server_url = msg.update_server_url;
+            let (cached_url, cached_server_only) = updater::current_server_target();
+            let server_url = if msg.update_server_url.trim().is_empty() {
+                cached_url
+            } else {
+                msg.update_server_url
+            };
+            let server_only = msg.server_update_only || cached_server_only;
             let tx = out_tx.clone();
             tokio::spawn(async move {
                 let outcome = tokio::task::spawn_blocking(move || {
-                    updater::check_and_apply_with_server(version::VERSION, &target, &server_url)
+                    updater::check_and_apply_with_options(
+                        version::VERSION,
+                        &target,
+                        &server_url,
+                        server_only,
+                    )
                 })
                 .await;
                 let (result, should_restart) = match outcome {

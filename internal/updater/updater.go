@@ -50,17 +50,19 @@ var defaultProxyPrefixes = []string{
 }
 
 type Config struct {
-	App      string
-	Version  string
-	Enabled  bool
-	Interval time.Duration
-	Logger   *log.Logger
+	App           string
+	Version       string
+	Enabled       bool
+	Interval      time.Duration
+	Logger        *log.Logger
+	ServerURLFunc func() (baseURL string, serverOnly bool)
 }
 
 // Options configures an on-demand self-update check.
 type Options struct {
 	TargetVersion string
 	ServerBaseURL string
+	ServerOnly    bool
 }
 
 // ApplyResult describes the outcome of an on-demand update check/apply.
@@ -234,7 +236,11 @@ func (l *updateFailureLogger) recovered(logger *log.Logger) {
 }
 
 func CheckAndApply(ctx context.Context, cfg Config) (bool, error) {
-	res, err := CheckAndApplyWithOptions(ctx, cfg, Options{})
+	var opts Options
+	if cfg.ServerURLFunc != nil {
+		opts.ServerBaseURL, opts.ServerOnly = cfg.ServerURLFunc()
+	}
+	res, err := CheckAndApplyWithOptions(ctx, cfg, opts)
 	return res.Updated, err
 }
 
@@ -289,6 +295,19 @@ func CheckAndApplyWithOptions(ctx context.Context, cfg Config, opts Options) (Ap
 				Message:        "already on latest version",
 			}, nil
 		}
+		if err != nil && opts.ServerOnly {
+			return ApplyResult{
+				Status:         "error",
+				CurrentVersion: "v" + current,
+				Message:        err.Error(),
+			}, fmt.Errorf("server update (%s): %w", baseURL, err)
+		}
+	} else if opts.ServerOnly {
+		return ApplyResult{
+			Status:         "error",
+			CurrentVersion: "v" + current,
+			Message:        "server-hosted updates enabled, waiting for server URL",
+		}, errors.New("server-hosted updates enabled, waiting for server URL")
 	}
 
 	if data == nil {

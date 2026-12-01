@@ -631,9 +631,13 @@ func (c *Client) handleMessage(msg *protocol.Message) {
 				log.Printf("server assigned device ID %q for requested ID %q", msg.ClientID, c.requestedID)
 			}
 		}
+		c.mu.Lock()
 		c.sshPort = msg.SSHPort
 		c.httpHost = msg.HTTPHost
 		c.tunnelBase = msg.TunnelBase
+		c.updateServerURL = msg.UpdateServerURL
+		c.serverUpdateOnly = msg.ServerUpdateOnly
+		c.mu.Unlock()
 		c.reconnectBackoffReset()
 		c.startTelemetryLoop()
 		if c.OnConnect != nil {

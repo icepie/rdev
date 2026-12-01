@@ -256,13 +256,43 @@ func TestDesktopPointerMovesPreserveFinalPositionAndIndependentContacts(t *testi
 }
 
 func TestDesktopRequestNegotiatesKnownFormats(t *testing.T) {
-	request := desktopRequestFromQuery(httptest.NewRequest(http.MethodGet, "/desktop?format=h264", nil))
-	if request.Format != "h264" {
-		t.Fatalf("h264 request format = %q, want h264", request.Format)
+	request := desktopRequestFromQuery(httptest.NewRequest(http.MethodGet, "/desktop?format=h264&encoderBackend=hardware", nil))
+	if request.Format != "h264" || request.EncoderBackend != "hardware" {
+		t.Fatalf("h264 request = %+v, want format=h264 encoderBackend=hardware", request)
 	}
-	request = desktopRequestFromQuery(httptest.NewRequest(http.MethodGet, "/desktop?format=unknown", nil))
-	if request.Format != "" {
-		t.Fatalf("unknown request format = %q, want MJPEG default marker", request.Format)
+	request = desktopRequestFromQuery(httptest.NewRequest(http.MethodGet, "/desktop?format=unknown&encoderBackend=bogus", nil))
+	if request.Format != "" || request.EncoderBackend != "" {
+		t.Fatalf("unknown request = %+v, want empty format and encoderBackend", request)
+	}
+	merged := mergeDesktopRequest(
+		desktopRequestFromQuery(httptest.NewRequest(http.MethodGet, "/desktop?format=h264&encoderBackend=cpu", nil)),
+		desktopMsg{Op: "auth", Mode: "manual"},
+	)
+	if merged.EncoderBackend != "cpu" {
+		t.Fatalf("auth lost encoderBackend: %+v", merged)
+	}
+}
+
+func TestServerUpdateTargetPriority(t *testing.T) {
+	srv := NewServer()
+	if urlStr, only := srv.serverUpdateTarget(); urlStr != "" || only {
+		t.Fatalf("without ReleaseDir: got (%q, %v), want (\"\", false)", urlStr, only)
+	}
+	srv.ReleaseDir = t.TempDir()
+	srv.HTTPHost = "192.168.1.44:8480"
+	if urlStr, only := srv.serverUpdateTarget(); urlStr != "http://192.168.1.44:8480" || !only {
+		t.Fatalf("HTTPHost fallback: got (%q, %v)", urlStr, only)
+	}
+	if urlStr, only := srv.serverUpdateTarget("https://r.niceaigc.net"); urlStr != "https://r.niceaigc.net" || !only {
+		t.Fatalf("reqBase priority: got (%q, %v)", urlStr, only)
+	}
+	srv.PublicServer = "tcp://r.geofun.cn:8481,kcp://r.geofun.cn:8482,wss://r.geofun.cn"
+	if urlStr, only := srv.serverUpdateTarget("http://127.0.0.1:8480"); urlStr != "https://r.geofun.cn" || !only {
+		t.Fatalf("PublicServer priority: got (%q, %v)", urlStr, only)
+	}
+	srv.TunnelBase = "wss://tunnel.example.com"
+	if urlStr, only := srv.serverUpdateTarget(); urlStr != "https://tunnel.example.com" || !only {
+		t.Fatalf("TunnelBase priority: got (%q, %v)", urlStr, only)
 	}
 }
 

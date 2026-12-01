@@ -4,7 +4,7 @@ use std::{
     path::{Path, PathBuf},
     sync::{
         atomic::{AtomicBool, Ordering},
-        OnceLock,
+        Mutex, OnceLock,
     },
     thread,
     time::{Duration, Instant},
@@ -58,6 +58,31 @@ pub struct ApplyResult {
 
 static UPDATING: AtomicBool = AtomicBool::new(false);
 static INITIAL_EXE: OnceLock<PathBuf> = OnceLock::new();
+static SERVER_TARGET: OnceLock<Mutex<(String, bool)>> = OnceLock::new();
+
+pub fn set_server_target(url: String, server_only: bool) {
+    let lock = SERVER_TARGET.get_or_init(|| Mutex::new((String::new(), false)));
+    if let Ok(mut guard) = lock.lock() {
+        *guard = (url.trim().to_string(), server_only);
+    }
+}
+
+pub fn current_server_target() -> (String, bool) {
+    if let Ok(env_url) = env::var("RDEV_UPDATE_SERVER") {
+        let trimmed = env_url.trim().to_string();
+        if !trimmed.is_empty() {
+            let server_only = SERVER_TARGET
+                .get()
+                .and_then(|lock| lock.lock().ok().map(|g| g.1))
+                .unwrap_or(false);
+            return (trimmed, server_only);
+        }
+    }
+    SERVER_TARGET
+        .get()
+        .and_then(|lock| lock.lock().ok().map(|g| g.clone()))
+        .unwrap_or_default()
+}
 
 fn clean_self_executable_path(path: PathBuf) -> PathBuf {
     let raw = path.to_string_lossy();
@@ -154,7 +179,8 @@ fn run(cfg: Config) {
     thread::sleep(Duration::from_secs(60));
     loop {
         #[cfg(any(unix, windows))]
-        let executable = env::current_exe().ok();
+        let executable = capture_initial_exe()
+            .or_else(|| env::current_exe().ok().map(clean_self_executable_path));
         match check_and_apply(&cfg) {
             Ok(true) => {
                 info!("auto-update applied; restarting rdev-client-rs");
@@ -228,7 +254,8 @@ pub fn wait_for_update_parent() {
 }
 
 pub fn check_and_apply(cfg: &Config) -> Result<bool> {
-    let res = check_and_apply_with_server(cfg.version, "", "")?;
+    let (server_url, server_only) = current_server_target();
+    let res = check_and_apply_with_options(cfg.version, "", &server_url, server_only)?;
     Ok(res.updated)
 }
 
@@ -236,6 +263,15 @@ pub fn check_and_apply_with_server(
     version: &str,
     target_version: &str,
     server_base_url: &str,
+) -> Result<ApplyResult> {
+    check_and_apply_with_options(version, target_version, server_base_url, false)
+}
+
+pub fn check_and_apply_with_options(
+    version: &str,
+    target_version: &str,
+    server_base_url: &str,
+    server_only: bool,
 ) -> Result<ApplyResult> {
     let current = normalize_version(version);
     if cfg!(target_os = "android") {
@@ -310,6 +346,13 @@ pub fn check_and_apply_with_server(
 
     let target_tag = if let Some(tag) = resolved_tag {
         tag
+    } else if server_only {
+        if let Some(srv) = server_err {
+            return Err(anyhow!("server update failed (server-only): {srv:#}"));
+        }
+        return Err(anyhow!(
+            "server-hosted updates enabled but update server URL is empty"
+        ));
     } else {
         match fetch_from_github(&asset_name, &current, &archive_path, &sig_path) {
             Ok(ServerFetch::UpToDate(tag)) => {
@@ -874,5 +917,39 @@ mod tests {
             clean_self_executable_path(PathBuf::from("/usr/local/bin/rdev-client-rs (deleted)")),
             PathBuf::from("/usr/local/bin/rdev-client-rs")
         );
+    }
+
+    #[test]
+    fn server_only_uses_server_and_never_falls_back_to_github() {
+        use std::io::{Read, Write};
+        use std::net::TcpListener;
+
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind mock server");
+        let addr = listener.local_addr().expect("mock addr");
+        let handle = thread::spawn(move || {
+            if let Ok((mut stream, _)) = listener.accept() {
+                let mut buf = [0u8; 1024];
+                let _ = stream.read(&mut buf);
+                let body = r#"{"tag":"v0.2.100"}"#;
+                let resp = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                    body.len(),
+                    body
+                );
+                let _ = stream.write_all(resp.as_bytes());
+            }
+        });
+
+        let base = format!("http://{addr}");
+        let res = check_and_apply_with_options("0.2.100", "", &base, true)
+            .expect("server_only up_to_date check");
+        assert_eq!(res.status, "up_to_date");
+        assert_eq!(res.target_version, "v0.2.100");
+        assert!(!res.updated);
+        let _ = handle.join();
+
+        let err = check_and_apply_with_options("0.2.100", "", "", true)
+            .expect_err("empty server url with server_only must fail");
+        assert!(err.to_string().contains("server-hosted updates enabled"));
     }
 }

@@ -268,6 +268,7 @@ type Message struct {
 	// Remote client software update
 	UpdateTarget       string              `json:"updateTarget,omitempty"`
 	UpdateServerURL    string              `json:"updateServerUrl,omitempty"`
+	ServerUpdateOnly   bool                `json:"serverUpdateOnly,omitempty"`
 	ClientUpdateResult *ClientUpdateResult `json:"clientUpdateResult,omitempty"`
 
 	// Legacy fields (text frames)
