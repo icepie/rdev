@@ -100,8 +100,8 @@ androidComponents {
         inrt.applicationIdSuffix = ''
         inrt.minSdk = 24
         inrt.targetSdk = 33
-        inrt.versionCode = 164
-        inrt.versionName = '0.2.164'
+        inrt.versionCode = 165
+        inrt.versionName = '0.2.165'
         inrt.manifestPlaceholders.putAll([
             appName: '@string/app_name', authorities: 'dev.icepie.rdev.fileprovider',
             intentCategory: 'android.intent.category.DEFAULT', intentCategoryInrt: 'android.intent.category.DEFAULT'
