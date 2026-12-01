@@ -86,6 +86,34 @@ export function MonitorInfoBar({
       ? `${profile.cpuCores ?? "-"}C / ${profile.cpuThreads ?? "-"}T${profile.arch ? ` · ${profile.arch}` : ""}`
       : undefined;
   const totalMem = latest?.memTotal || profile?.memoryTotal;
+  const gpus = profile?.gpus?.length ? profile.gpus : latest?.gpus;
+  const gpuLabel = gpus && gpus.length > 0
+    ? gpus.length > 1
+      ? `${gpus[0].name} (+${gpus.length - 1})`
+      : gpus[0].name
+    : undefined;
+  const gpuTooltip = gpus && gpus.length > 0
+    ? gpus
+        .map((g) => {
+          const extras = [
+            g.cores ? `${g.cores}-core` : "",
+            g.memTotalMB ? `${Math.round(g.memTotalMB)} MB` : "",
+          ].filter(Boolean);
+          return extras.length > 0 ? `${g.name} (${extras.join(", ")})` : g.name;
+        })
+        .join(", ")
+    : undefined;
+  const batteryDetailTooltip = latest?.battery
+    ? [
+        latest.battery.state || "",
+        latest.battery.healthPct ? `${t("monitor.batteryHealth")} ${latest.battery.healthPct.toFixed(0)}%` : "",
+        latest.battery.cycles ? `${latest.battery.cycles} ${t("monitor.batteryCycles")}` : "",
+        latest.battery.powerW ? `${latest.battery.powerW.toFixed(1)}W` : "",
+        latest.battery.timeToEmptySec ? `${formatUptime(latest.battery.timeToEmptySec)}` : "",
+      ]
+        .filter(Boolean)
+        .join(" · ")
+    : latest?.batteryState || undefined;
   const localIps = profile?.localIps ?? [];
   const ipValue =
     localIps.length > 1
@@ -101,7 +129,12 @@ export function MonitorInfoBar({
       : []),
     { key: "os", isOs: true, value: osValue, tooltip: osTooltip },
     ...(cpuLabel ? [{ key: "cpu", icon: "SlidersHorizontal", value: cpuLabel, tooltip: cpuTooltip }] : []),
+    ...(gpuLabel ? [{ key: "gpu", icon: "Zap", value: gpuLabel, tooltip: gpuTooltip }] : []),
     ...(totalMem ? [{ key: "mem", icon: "Layers", value: formatBytes(totalMem), tooltip: t("monitor.memory") }] : []),
+    ...(latest?.powerW ? [{ key: "power", icon: "Zap", value: `${latest.powerW.toFixed(1)}W`, tooltip: t("monitor.power") }] : []),
+    ...(latest?.batteryPct !== undefined
+      ? [{ key: "battery", icon: "Zap", value: `${Math.round(latest.batteryPct)}%`, tooltip: batteryDetailTooltip || t("monitor.battery") }]
+      : []),
     ...(ipValue ? [{ key: "ip", icon: "Globe", value: ipValue, tooltip: localIps.join(", ") }] : []),
   ];
 

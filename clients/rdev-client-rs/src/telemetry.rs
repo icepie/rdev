@@ -11,6 +11,12 @@ use tokio::task::JoinHandle;
 
 use crate::protocol::{Message, MessageType};
 use crate::session::OutboundEvent;
+use crate::telemetry_extra::{
+    collect_battery_and_power, collect_memory_extra, lookup_process_user,
+    record_process_memory_hint, DiskIoTracker, HostBattery, SystemPowerTracker,
+};
+use crate::telemetry_gpu::{GpuCollector, HostGPUInfo, HostGPUMetric};
+use crate::telemetry_icons::resolve_process_icon;
 
 const IDLE_INTERVAL_MS: u64 = 15_000;
 const MIN_LIVE_INTERVAL_MS: u64 = 1_000;
@@ -47,6 +53,8 @@ pub struct HostProfile {
     pub boot_time: u64,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub local_ips: Vec<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub gpus: Vec<HostGPUInfo>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
@@ -95,6 +103,14 @@ pub struct HostMetrics {
     pub mem_used: u64,
     #[serde(skip_serializing_if = "is_zero_u64")]
     pub mem_buff_cache: u64,
+    #[serde(skip_serializing_if = "is_zero_u64")]
+    pub mem_wired: u64,
+    #[serde(skip_serializing_if = "is_zero_u64")]
+    pub mem_compressed: u64,
+    #[serde(skip_serializing_if = "is_zero_f64")]
+    pub mem_pressure: f64,
+    #[serde(skip_serializing_if = "is_zero_i32")]
+    pub mem_pressure_level: i32,
     pub mem_pct: f64,
     #[serde(skip_serializing_if = "is_zero_u64")]
     pub swap_total: u64,
@@ -110,6 +126,10 @@ pub struct HostMetrics {
     pub disk_read_bps: u64,
     #[serde(skip_serializing_if = "is_zero_u64")]
     pub disk_write_bps: u64,
+    #[serde(skip_serializing_if = "is_zero_f64")]
+    pub disk_read_ops: f64,
+    #[serde(skip_serializing_if = "is_zero_f64")]
+    pub disk_write_ops: f64,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub disks: Vec<HostDiskMetric>,
     #[serde(skip_serializing_if = "is_zero_u64")]
@@ -124,6 +144,16 @@ pub struct HostMetrics {
     pub net_ifaces: Vec<HostNetMetric>,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub temperatures: BTreeMap<String, f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub battery_pct: Option<f64>,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub battery_state: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub battery: Option<HostBattery>,
+    #[serde(skip_serializing_if = "is_zero_f64")]
+    pub power_w: f64,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub gpus: Vec<HostGPUMetric>,
     #[serde(skip_serializing_if = "is_zero_u64")]
     pub client_rss: u64,
 }
@@ -136,8 +166,14 @@ pub struct HostProcess {
     #[serde(skip_serializing_if = "String::is_empty")]
     pub user: String,
     pub cpu_pct: f64,
+    #[serde(skip_serializing_if = "is_zero_f64")]
+    pub gpu_pct: f64,
     pub mem_bytes: u64,
     pub mem_pct: f64,
+    #[serde(skip_serializing_if = "is_zero_i32")]
+    pub threads: i32,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub icon: String,
     #[serde(skip_serializing_if = "String::is_empty")]
     pub command: String,
 }
@@ -162,6 +198,9 @@ fn is_zero_usize(v: &usize) -> bool {
 }
 fn is_zero_f64(v: &f64) -> bool {
     *v == 0.0
+}
+fn is_zero_i32(v: &i32) -> bool {
+    *v == 0
 }
 
 fn two_decimals(v: f64) -> f64 {
@@ -289,6 +328,9 @@ pub struct TelemetryCollector {
     disks: Disks,
     networks: Networks,
     net_baselines: HashMap<String, NetBaseline>,
+    disk_io: DiskIoTracker,
+    power_tracker: SystemPowerTracker,
+    gpu: GpuCollector,
     self_pid: Option<Pid>,
 }
 
@@ -326,6 +368,9 @@ impl TelemetryCollector {
             disks,
             networks,
             net_baselines,
+            disk_io: DiskIoTracker::default(),
+            power_tracker: SystemPowerTracker::default(),
+            gpu: GpuCollector::new(),
             self_pid,
         }
     }
@@ -389,6 +434,7 @@ impl TelemetryCollector {
             swap_total: self.sys.total_swap(),
             boot_time: System::boot_time(),
             local_ips,
+            gpus: self.gpu.info(),
         }
     }
 
@@ -429,19 +475,29 @@ impl TelemetryCollector {
         };
 
         let mem_total = self.sys.total_memory();
-        let mem_used = self.sys.used_memory();
+        let mut mem_used = self.sys.used_memory();
         let mem_available = self.sys.available_memory();
-        let mem_buff_cache = mem_total
-            .saturating_sub(mem_used)
-            .saturating_sub(mem_available);
+        let mem_free = self.sys.free_memory();
+        let mut mem_buff_cache = mem_available.saturating_sub(mem_free);
+        let mem_extra = collect_memory_extra(mem_total, mem_used);
+        if let Some(u) = mem_extra.mem_used_override {
+            mem_used = u;
+        }
+        if let Some(bc) = mem_extra.mem_buff_cache {
+            mem_buff_cache = bc;
+        }
         let mem_pct = if mem_total > 0 {
             two_decimals(clamp_pct((mem_used as f64 / mem_total as f64) * 100.0))
         } else {
             0.0
         };
 
-        let swap_total = self.sys.total_swap();
-        let swap_used = self.sys.used_swap();
+        let swap_total = mem_extra
+            .swap_total_override
+            .unwrap_or_else(|| self.sys.total_swap());
+        let swap_used = mem_extra
+            .swap_used_override
+            .unwrap_or_else(|| self.sys.used_swap());
 
         let mut seen_devices = HashSet::new();
         let mut disk_metrics = Vec::new();
@@ -580,6 +636,41 @@ impl TelemetryCollector {
             }
         }
 
+        let gpus = self.gpu.collect();
+        for (k, v) in self.gpu.extra_temperatures() {
+            if v > 0.0 && v < 200.0 {
+                temperatures
+                    .entry(k)
+                    .and_modify(|prev: &mut f64| {
+                        if v > *prev {
+                            *prev = v;
+                        }
+                    })
+                    .or_insert(v);
+            }
+        }
+        let has_gpu_temp = temperatures.keys().any(|k| {
+            let l = k.to_ascii_lowercase();
+            l.contains("gpu")
+                || l.contains("amdgpu")
+                || l.contains("nvidia")
+                || l.contains("radeon")
+                || l.contains("nouveau")
+                || l.contains("gfx")
+        });
+        if !has_gpu_temp {
+            for g in &gpus {
+                if g.temp_c > 0.0 && g.temp_c < 200.0 {
+                    let key = if g.name.is_empty() {
+                        format!("gpu:{}", g.id)
+                    } else {
+                        format!("gpu:{}", g.name)
+                    };
+                    temperatures.insert(key, g.temp_c);
+                }
+            }
+        }
+
         let client_rss = self
             .self_pid
             .map(|pid| {
@@ -592,6 +683,27 @@ impl TelemetryCollector {
             })
             .unwrap_or(0);
 
+        let disk_io = self.disk_io.sample();
+        let (battery, mac_power_w) = collect_battery_and_power();
+        let (battery_pct, battery_state) = match &battery {
+            Some(b) => (Some(two_decimals(b.percent)), b.state.clone()),
+            None => (None, String::new()),
+        };
+        let rapl_power_w = self.power_tracker.sample();
+        let power_w = if rapl_power_w > 0.0 {
+            rapl_power_w
+        } else if mac_power_w > 0.0 {
+            mac_power_w
+        } else if let Some(b) = &battery {
+            if b.power_w != 0.0 {
+                two_decimals(b.power_w.abs())
+            } else {
+                0.0
+            }
+        } else {
+            0.0
+        };
+
         HostMetrics {
             ts,
             uptime_sec: System::uptime(),
@@ -602,14 +714,20 @@ impl TelemetryCollector {
             mem_total,
             mem_used,
             mem_buff_cache,
+            mem_wired: mem_extra.mem_wired,
+            mem_compressed: mem_extra.mem_compressed,
+            mem_pressure: mem_extra.mem_pressure,
+            mem_pressure_level: mem_extra.mem_pressure_level,
             mem_pct,
             swap_total,
             swap_used,
             disk_total,
             disk_used,
             disk_pct,
-            disk_read_bps: 0,
-            disk_write_bps: 0,
+            disk_read_bps: disk_io.read_bps,
+            disk_write_bps: disk_io.write_bps,
+            disk_read_ops: disk_io.read_ops,
+            disk_write_ops: disk_io.write_ops,
             disks: disk_metrics,
             net_rx_bps: sum_rx_bps,
             net_tx_bps: sum_tx_bps,
@@ -617,12 +735,18 @@ impl TelemetryCollector {
             net_tx_total: sum_tx_total,
             net_ifaces,
             temperatures,
+            battery_pct,
+            battery_state,
+            battery,
+            power_w,
+            gpus,
             client_rss,
         }
     }
 
     pub fn top_processes(&mut self, limit: usize) -> Vec<HostProcess> {
         let limit = limit.clamp(1, 50);
+        let gpu_by_pid = self.gpu.collect_process_gpu();
         self.sys.refresh_memory();
         self.sys.refresh_processes_specifics(
             ProcessesToUpdate::All,
@@ -630,15 +754,18 @@ impl TelemetryCollector {
             ProcessRefreshKind::nothing()
                 .with_cpu()
                 .with_memory()
-                .with_cmd(UpdateKind::OnlyIfNotSet),
+                .with_cmd(UpdateKind::OnlyIfNotSet)
+                .with_exe(UpdateKind::OnlyIfNotSet),
         );
         let total_mem = self.sys.total_memory().max(1) as f64;
-        let mut rows: Vec<HostProcess> = self
+        let mut rows: Vec<(HostProcess, String)> = self
             .sys
             .processes()
             .iter()
             .map(|(pid, p)| {
                 let mem_bytes = p.memory();
+                let name = p.name().to_string_lossy().into_owned();
+                record_process_memory_hint(&name, mem_bytes);
                 let mem_pct = two_decimals(clamp_pct((mem_bytes as f64 / total_mem) * 100.0));
                 let mut command = p
                     .cmd()
@@ -650,25 +777,46 @@ impl TelemetryCollector {
                     command.truncate(200);
                     command.push('…');
                 }
-                HostProcess {
-                    pid: pid.as_u32() as i32,
-                    name: p.name().to_string_lossy().into_owned(),
-                    user: String::new(),
-                    cpu_pct: two_decimals(p.cpu_usage() as f64),
-                    mem_bytes,
-                    mem_pct,
-                    command,
-                }
+                let pid_i32 = pid.as_u32() as i32;
+                let exe = p
+                    .exe()
+                    .map(|e| e.to_string_lossy().into_owned())
+                    .unwrap_or_default();
+                let threads = p.tasks().map(|t| t.len() as i32).unwrap_or(0);
+                (
+                    HostProcess {
+                        pid: pid_i32,
+                        name,
+                        user: String::new(),
+                        cpu_pct: two_decimals(p.cpu_usage() as f64),
+                        gpu_pct: gpu_by_pid.get(&pid_i32).copied().unwrap_or(0.0),
+                        mem_bytes,
+                        mem_pct,
+                        threads,
+                        icon: String::new(),
+                        command,
+                    },
+                    exe,
+                )
             })
             .collect();
         rows.sort_by(|a, b| {
-            b.cpu_pct
-                .total_cmp(&a.cpu_pct)
-                .then_with(|| b.mem_bytes.cmp(&a.mem_bytes))
-                .then_with(|| a.pid.cmp(&b.pid))
+            b.0.cpu_pct
+                .total_cmp(&a.0.cpu_pct)
+                .then_with(|| b.0.gpu_pct.total_cmp(&a.0.gpu_pct))
+                .then_with(|| b.0.mem_bytes.cmp(&a.0.mem_bytes))
+                .then_with(|| a.0.pid.cmp(&b.0.pid))
         });
         rows.truncate(limit);
-        rows
+        rows.into_iter()
+            .map(|(mut row, exe)| {
+                if row.user.is_empty() && row.pid > 0 {
+                    row.user = lookup_process_user(row.pid as u32);
+                }
+                row.icon = resolve_process_icon(&row.name, &exe);
+                row
+            })
+            .collect()
     }
 }
 

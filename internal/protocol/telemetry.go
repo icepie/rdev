@@ -7,6 +7,7 @@ type HostGPUInfo struct {
 	ID         string  `json:"id,omitempty"`
 	Name       string  `json:"name"`
 	MemTotalMB float64 `json:"memTotalMB,omitempty"`
+	Cores      int     `json:"cores,omitempty"`
 }
 
 // HostProfile is the static/slow-changing host details snapshot (analogous to
@@ -54,49 +55,83 @@ type HostNetMetric struct {
 	TotalTx uint64   `json:"totalTx,omitempty"`
 }
 
-// HostGPUMetric reports live telemetry for a single GPU (Beszel GPUData model).
+// HostGPUMetric reports live telemetry for a single GPU (Beszel GPUData model
+// extended with per-engine/core metrics).
 type HostGPUMetric struct {
-	ID         string  `json:"id"`
-	Name       string  `json:"name"`
-	UsagePct   float64 `json:"usagePct"`
-	MemUsedMB  float64 `json:"memUsedMB,omitempty"`
-	MemTotalMB float64 `json:"memTotalMB,omitempty"`
-	TempC      float64 `json:"tempC,omitempty"`
-	PowerW     float64 `json:"powerW,omitempty"`
+	ID          string  `json:"id"`
+	Name        string  `json:"name"`
+	UsagePct    float64 `json:"usagePct"`
+	RendererPct float64 `json:"rendererPct,omitempty"`
+	TilerPct    float64 `json:"tilerPct,omitempty"`
+	EncPct      float64 `json:"encPct,omitempty"`
+	DecPct      float64 `json:"decPct,omitempty"`
+	Cores       int     `json:"cores,omitempty"`
+	MemUsedMB   float64 `json:"memUsedMB,omitempty"`
+	MemTotalMB  float64 `json:"memTotalMB,omitempty"`
+	TempC       float64 `json:"tempC,omitempty"`
+	PowerW      float64 `json:"powerW,omitempty"`
+}
+
+// HostBattery carries rich battery telemetry when a system battery is present.
+type HostBattery struct {
+	Percent        float64 `json:"percent"`
+	State          string  `json:"state,omitempty"`
+	OnAC           bool    `json:"onAC,omitempty"`
+	Charging       bool    `json:"charging,omitempty"`
+	Full           bool    `json:"full,omitempty"`
+	Cycles         int     `json:"cycles,omitempty"`
+	HealthPct      float64 `json:"healthPct,omitempty"` // 0..100
+	Condition      string  `json:"condition,omitempty"` // "Normal" | "Service Recommended"
+	TempC          float64 `json:"tempC,omitempty"`
+	VoltageV       float64 `json:"voltageV,omitempty"`
+	AmperageA      float64 `json:"amperageA,omitempty"`
+	PowerW         float64 `json:"powerW,omitempty"` // signed: negative = discharging
+	TimeToEmptySec int64   `json:"timeToEmptySec,omitempty"`
+	TimeToFullSec  int64   `json:"timeToFullSec,omitempty"`
+	AdapterWatts   int     `json:"adapterWatts,omitempty"`
+	AdapterName    string  `json:"adapterName,omitempty"`
 }
 
 // HostMetrics is one time-series sample of host telemetry (analogous to
 // Beszel's system.Stats).
 type HostMetrics struct {
-	TS           int64              `json:"ts"` // unix milliseconds
-	UptimeSec    uint64             `json:"uptimeSec,omitempty"`
-	CPU          float64            `json:"cpu"`
-	CPUBreakdown []float64          `json:"cpuBreakdown,omitempty"` // [user, system, iowait, steal, idle, irq, softirq, nice]
-	CPUPerCore   []uint8            `json:"cpuPerCore,omitempty"`
-	LoadAvg      [3]float64         `json:"loadAvg,omitempty"`
-	HasLoadAvg   bool               `json:"hasLoadAvg,omitempty"`
-	MemTotal     uint64             `json:"memTotal"`
-	MemUsed      uint64             `json:"memUsed"`
-	MemBuffCache uint64             `json:"memBuffCache,omitempty"`
-	MemPct       float64            `json:"memPct"`
-	SwapTotal    uint64             `json:"swapTotal,omitempty"`
-	SwapUsed     uint64             `json:"swapUsed,omitempty"`
-	DiskTotal    uint64             `json:"diskTotal,omitempty"`
-	DiskUsed     uint64             `json:"diskUsed,omitempty"`
-	DiskPct      float64            `json:"diskPct,omitempty"`
-	DiskReadBps  uint64             `json:"diskReadBps,omitempty"`
-	DiskWriteBps uint64             `json:"diskWriteBps,omitempty"`
-	Disks        []HostDiskMetric   `json:"disks,omitempty"`
-	NetRxBps     uint64             `json:"netRxBps,omitempty"`
-	NetTxBps     uint64             `json:"netTxBps,omitempty"`
-	NetRxTotal   uint64             `json:"netRxTotal,omitempty"`
-	NetTxTotal   uint64             `json:"netTxTotal,omitempty"`
-	NetIfaces    []HostNetMetric    `json:"netIfaces,omitempty"`
-	Temperatures map[string]float64 `json:"temperatures,omitempty"`
-	BatteryPct   *float64           `json:"batteryPct,omitempty"`
-	BatteryState string             `json:"batteryState,omitempty"`
-	GPUs         []HostGPUMetric    `json:"gpus,omitempty"`
-	ClientRSS    uint64             `json:"clientRss,omitempty"`
+	TS               int64              `json:"ts"` // unix milliseconds
+	UptimeSec        uint64             `json:"uptimeSec,omitempty"`
+	CPU              float64            `json:"cpu"`
+	CPUBreakdown     []float64          `json:"cpuBreakdown,omitempty"` // [user, system, iowait, steal, idle, irq, softirq, nice]
+	CPUPerCore       []uint8            `json:"cpuPerCore,omitempty"`
+	LoadAvg          [3]float64         `json:"loadAvg,omitempty"`
+	HasLoadAvg       bool               `json:"hasLoadAvg,omitempty"`
+	MemTotal         uint64             `json:"memTotal"`
+	MemUsed          uint64             `json:"memUsed"`
+	MemBuffCache     uint64             `json:"memBuffCache,omitempty"`
+	MemWired         uint64             `json:"memWired,omitempty"`
+	MemCompressed    uint64             `json:"memCompressed,omitempty"`
+	MemPressure      float64            `json:"memPressure,omitempty"`      // 0..100
+	MemPressureLevel int                `json:"memPressureLevel,omitempty"` // 0=normal, 1=warn, 2=critical
+	MemPct           float64            `json:"memPct"`
+	SwapTotal        uint64             `json:"swapTotal,omitempty"`
+	SwapUsed         uint64             `json:"swapUsed,omitempty"`
+	DiskTotal        uint64             `json:"diskTotal,omitempty"`
+	DiskUsed         uint64             `json:"diskUsed,omitempty"`
+	DiskPct          float64            `json:"diskPct,omitempty"`
+	DiskReadBps      uint64             `json:"diskReadBps,omitempty"`
+	DiskWriteBps     uint64             `json:"diskWriteBps,omitempty"`
+	DiskReadOps      float64            `json:"diskReadOps,omitempty"`
+	DiskWriteOps     float64            `json:"diskWriteOps,omitempty"`
+	Disks            []HostDiskMetric   `json:"disks,omitempty"`
+	NetRxBps         uint64             `json:"netRxBps,omitempty"`
+	NetTxBps         uint64             `json:"netTxBps,omitempty"`
+	NetRxTotal       uint64             `json:"netRxTotal,omitempty"`
+	NetTxTotal       uint64             `json:"netTxTotal,omitempty"`
+	NetIfaces        []HostNetMetric    `json:"netIfaces,omitempty"`
+	Temperatures     map[string]float64 `json:"temperatures,omitempty"`
+	BatteryPct       *float64           `json:"batteryPct,omitempty"`
+	BatteryState     string             `json:"batteryState,omitempty"`
+	Battery          *HostBattery       `json:"battery,omitempty"`
+	PowerW           float64            `json:"powerW,omitempty"`
+	GPUs             []HostGPUMetric    `json:"gpus,omitempty"`
+	ClientRSS        uint64             `json:"clientRss,omitempty"`
 }
 
 // MetricsSummary is the compact per-device summary embedded on /api/clients
@@ -114,6 +149,7 @@ type MetricsSummary struct {
 	BatteryPct   *float64 `json:"batteryPct,omitempty"`
 	BatteryState string   `json:"batteryState,omitempty"`
 	GpuPct       *float64 `json:"gpuPct,omitempty"`
+	PowerW       *float64 `json:"powerW,omitempty"`
 	OSName       string   `json:"osName,omitempty"`
 	Arch         string   `json:"arch,omitempty"`
 	ClientFlavor string   `json:"clientFlavor,omitempty"`
@@ -125,8 +161,11 @@ type HostProcess struct {
 	Name     string  `json:"name"`
 	User     string  `json:"user,omitempty"`
 	CPUPct   float64 `json:"cpuPct"`
+	GPUPct   float64 `json:"gpuPct,omitempty"`
 	MemBytes uint64  `json:"memBytes"`
 	MemPct   float64 `json:"memPct"`
+	Threads  int     `json:"threads,omitempty"`
+	Icon     string  `json:"icon,omitempty"`
 	Command  string  `json:"command,omitempty"`
 }
 
@@ -181,6 +220,10 @@ func SummarizeMetrics(m *HostMetrics, p *HostProfile) *MetricsSummary {
 			}
 		}
 		s.GpuPct = &maxG
+	}
+	if m.PowerW > 0 {
+		v := m.PowerW
+		s.PowerW = &v
 	}
 	if p != nil {
 		s.OSName = p.OSName

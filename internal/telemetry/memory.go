@@ -69,4 +69,5 @@ func collectMemory(out *protocol.HostMetrics) {
 	swapTotal, swapFree := hostSwap(v)
 	out.SwapTotal = swapTotal
 	out.SwapUsed = saturatingSub(swapTotal, swapFree)
+	enrichMemoryPlatform(out)
 }

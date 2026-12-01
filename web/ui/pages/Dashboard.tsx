@@ -968,6 +968,12 @@ export function DashboardPage() {
                         <span className="w-12 shrink-0 text-muted-foreground">{t("index.disk")}</span>
                         <MetricMeter value={d.metrics?.diskPct} warn={75} crit={90} ariaLabel={t("index.disk")} compact className="min-w-0 flex-1" />
                       </div>
+                      {d.metrics?.gpuPct !== undefined && (
+                        <div className="flex items-center gap-2 text-xs">
+                          <span className="w-12 shrink-0 text-muted-foreground">GPU</span>
+                          <MetricMeter value={d.metrics.gpuPct} ariaLabel="GPU" compact className="min-w-0 flex-1" />
+                        </div>
+                      )}
                     </div>
 
                     <div className="flex items-center justify-between gap-2 border-t border-border-seam/70 pt-2 text-2xs text-muted-foreground tabular-nums">
@@ -1276,6 +1282,9 @@ export function DashboardPage() {
                     </div>
                     <div className="text-2xs text-muted-foreground">
                       {d.metrics?.uptimeSec ? formatUptime(d.metrics.uptimeSec) : ago(d.connectedAt, t)}
+                      {d.metrics?.gpuPct !== undefined && (
+                        <span className="ml-1.5 font-mono">GPU {d.metrics.gpuPct.toFixed(0)}%</span>
+                      )}
                     </div>
                   </TableCell>
                   <TableCell className="col-span-2 block whitespace-nowrap lg:table-cell">

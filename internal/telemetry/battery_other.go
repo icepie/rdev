@@ -1,7 +1,9 @@
-//go:build !linux && !windows
+//go:build !linux && !windows && !darwin
 
 package telemetry
 
-func collectBattery() (percent float64, state string, ok bool) {
-	return 0, "", false
+import "rdev/internal/protocol"
+
+func collectBattery() *protocol.HostBattery {
+	return nil
 }

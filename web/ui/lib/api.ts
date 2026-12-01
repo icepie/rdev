@@ -132,6 +132,7 @@ export interface MetricsSummary {
   batteryPct?: number;
   batteryState?: string;
   gpuPct?: number;
+  powerW?: number;
   osName?: string;
   arch?: string;
   clientFlavor?: string;
@@ -141,6 +142,7 @@ export interface HostGPUInfo {
   id?: string;
   name: string;
   memTotalMB?: number;
+  cores?: number;
 }
 
 export interface HostProfile {
@@ -188,10 +190,34 @@ export interface HostGPUMetric {
   id: string;
   name: string;
   usagePct: number;
+  rendererPct?: number;
+  tilerPct?: number;
+  encPct?: number;
+  decPct?: number;
+  cores?: number;
   memUsedMB?: number;
   memTotalMB?: number;
   tempC?: number;
   powerW?: number;
+}
+
+export interface HostBattery {
+  percent: number;
+  state?: string;
+  onAC?: boolean;
+  charging?: boolean;
+  full?: boolean;
+  cycles?: number;
+  healthPct?: number;
+  condition?: string;
+  tempC?: number;
+  voltageV?: number;
+  amperageA?: number;
+  powerW?: number;
+  timeToEmptySec?: number;
+  timeToFullSec?: number;
+  adapterWatts?: number;
+  adapterName?: string;
 }
 
 export interface HostMetrics {
@@ -205,6 +231,10 @@ export interface HostMetrics {
   memTotal: number;
   memUsed: number;
   memBuffCache?: number;
+  memWired?: number;
+  memCompressed?: number;
+  memPressure?: number;
+  memPressureLevel?: number;
   memPct: number;
   swapTotal?: number;
   swapUsed?: number;
@@ -213,6 +243,8 @@ export interface HostMetrics {
   diskPct?: number;
   diskReadBps?: number;
   diskWriteBps?: number;
+  diskReadOps?: number;
+  diskWriteOps?: number;
   disks?: HostDiskMetric[];
   netRxBps?: number;
   netTxBps?: number;
@@ -222,6 +254,8 @@ export interface HostMetrics {
   temperatures?: Record<string, number>;
   batteryPct?: number;
   batteryState?: string;
+  battery?: HostBattery;
+  powerW?: number;
   gpus?: HostGPUMetric[];
   clientRss?: number;
 }
@@ -231,8 +265,11 @@ export interface HostProcess {
   name: string;
   user?: string;
   cpuPct: number;
+  gpuPct?: number;
   memBytes: number;
   memPct: number;
+  threads?: number;
+  icon?: string;
   command?: string;
 }
 

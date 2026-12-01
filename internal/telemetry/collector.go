@@ -7,6 +7,7 @@ import (
 	"context"
 	"math"
 	"os"
+	"strings"
 	"sync"
 	"time"
 
@@ -28,6 +29,8 @@ const (
 type diskCounterSample struct {
 	readBytes  uint64
 	writeBytes uint64
+	readCount  uint64
+	writeCount uint64
 	at         time.Time
 }
 
@@ -45,6 +48,8 @@ type Collector struct {
 	lastPerCoreCPUTimes map[int][]cpu.TimesStat
 	lastDiskIO          map[int]map[string]diskCounterSample
 	lastNetIO           map[int]map[string]netCounterSample
+	lastRAPLEnergyUJ    uint64
+	lastRAPLAt          time.Time
 	selfProc            *process.Process
 	gpu                 *gpuCollector
 }
@@ -71,7 +76,13 @@ func NewCollector() *Collector {
 	if ioMap, err := disk.IOCounters(); err == nil && len(ioMap) > 0 {
 		snap := make(map[string]diskCounterSample, len(ioMap))
 		for k, v := range ioMap {
-			snap[k] = diskCounterSample{readBytes: v.ReadBytes, writeBytes: v.WriteBytes, at: now}
+			snap[k] = diskCounterSample{
+				readBytes:  v.ReadBytes,
+				writeBytes: v.WriteBytes,
+				readCount:  v.ReadCount,
+				writeCount: v.WriteCount,
+				at:         now,
+			}
 		}
 		c.lastDiskIO[DefaultIntervalKey] = snap
 	}
@@ -115,18 +126,42 @@ func (c *Collector) Collect(intervalKey int, detail bool) *protocol.HostMetrics 
 	c.collectDisk(intervalKey, detail, now, m)
 	c.collectNetwork(intervalKey, detail, now, m)
 
-	if temps := collectTemperatures(context.Background()); len(temps) > 0 {
-		m.Temperatures = temps
-	}
-	if pct, state, ok := collectBattery(); ok {
-		v := twoDecimals(pct)
-		m.BatteryPct = &v
-		m.BatteryState = state
-	}
 	if c.gpu != nil {
 		if gpus := c.gpu.collect(); len(gpus) > 0 {
 			m.GPUs = gpus
 		}
+	}
+	if temps := collectTemperatures(context.Background()); len(temps) > 0 {
+		m.Temperatures = temps
+	}
+	// Mirror discrete/NVML GPU temperatures into Temperatures map when not already
+	// exposed by system hwmon/ACPI (e.g. NVIDIA proprietary driver on Linux/Windows).
+	for _, g := range m.GPUs {
+		if g.TempC <= 0 || g.TempC >= 200 {
+			continue
+		}
+		if hasGPUTemperatureKey(m.Temperatures) {
+			break
+		}
+		if m.Temperatures == nil {
+			m.Temperatures = make(map[string]float64)
+		}
+		key := "gpu:" + g.Name
+		if g.Name == "" {
+			key = "gpu:" + g.ID
+		}
+		m.Temperatures[key] = g.TempC
+	}
+	if bat := collectBattery(); bat != nil {
+		pct := twoDecimals(bat.Percent)
+		m.BatteryPct = &pct
+		m.BatteryState = bat.State
+		m.Battery = bat
+	}
+	if pw := c.collectSystemPower(); pw > 0 {
+		m.PowerW = pw
+	} else if m.Battery != nil && m.Battery.PowerW != 0 {
+		m.PowerW = twoDecimals(math.Abs(m.Battery.PowerW))
 	}
 	if c.selfProc != nil {
 		if memInfo, err := c.selfProc.MemoryInfo(); err == nil && memInfo != nil {
@@ -135,6 +170,18 @@ func (c *Collector) Collect(intervalKey int, detail bool) *protocol.HostMetrics 
 	}
 
 	return m
+}
+
+func hasGPUTemperatureKey(temps map[string]float64) bool {
+	for k := range temps {
+		lower := strings.ToLower(k)
+		if strings.Contains(lower, "gpu") || strings.Contains(lower, "amdgpu") ||
+			strings.Contains(lower, "nvidia") || strings.Contains(lower, "radeon") ||
+			strings.Contains(lower, "nouveau") || strings.Contains(lower, "gfx") {
+			return true
+		}
+	}
+	return false
 }
 
 func twoDecimals(v float64) float64 {

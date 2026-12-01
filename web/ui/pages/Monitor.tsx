@@ -38,6 +38,7 @@ import {
   formatPercent,
   formatRate,
   formatSystemSummaryText,
+  formatUptime,
 } from "../components/monitor/format";
 import {
   MonitorInfoBar,
@@ -386,6 +387,25 @@ export function MonitorPage() {
       });
   }, [chartSamples, gpuList.length]);
 
+  const gpuVramList = useMemo(
+    () => gpuList.filter((g) => (g.memTotalMB ?? 0) > 0),
+    [gpuList],
+  );
+  const gpuVramData = useMemo<ChartPoint[]>(() => {
+    if (gpuVramList.length === 0) return [];
+    return chartSamples
+      .filter((s) => s.gpus && s.gpus.some((g) => (g.memTotalMB ?? 0) > 0))
+      .map((s) => {
+        const pt: ChartPoint = { ts: s.ts };
+        for (const g of s.gpus!) {
+          if (g.memTotalMB && g.memTotalMB > 0) {
+            pt[g.id] = Math.min(100, Math.max(0, ((g.memUsedMB ?? 0) / g.memTotalMB) * 100));
+          }
+        }
+        return pt;
+      });
+  }, [chartSamples, gpuVramList.length]);
+
   const currentDeviceRecord = devices.find((d) => d.id === selectedDevice);
   const displayName =
     snapshot?.displayName || currentDeviceRecord?.displayName || selectedDevice || t("nav.monitor");
@@ -467,7 +487,17 @@ export function MonitorPage() {
       value={formatPercent(latest?.memPct)}
       subtitle={
         latest?.memTotal
-          ? `${formatBytes(latest.memUsed)} / ${formatBytes(latest.memTotal)}${latest.memBuffCache ? ` · ${t("monitor.cache")} ${formatBytes(latest.memBuffCache)}` : ""}`
+          ? [
+              `${formatBytes(latest.memUsed)} / ${formatBytes(latest.memTotal)}`,
+              latest.memBuffCache ? `${t("monitor.cache")} ${formatBytes(latest.memBuffCache)}` : "",
+              latest.memWired ? `${t("monitor.memWired")} ${formatBytes(latest.memWired)}` : "",
+              latest.memCompressed ? `${t("monitor.memCompressed")} ${formatBytes(latest.memCompressed)}` : "",
+              latest.memPressure !== undefined && latest.memPressure > 0
+                ? `${t("monitor.memPressure")} ${latest.memPressure.toFixed(1)}%`
+                : "",
+            ]
+              .filter(Boolean)
+              .join(" · ")
           : undefined
       }
       data={memData}
@@ -507,9 +537,16 @@ export function MonitorPage() {
           : "—"
       }
       subtitle={
-        latest?.diskTotal
-          ? `${t("monitor.rootDisk")}: ${formatBytes(latest.diskUsed)} / ${formatBytes(latest.diskTotal)} (${formatPercent(latest.diskPct)})`
-          : undefined
+        [
+          latest?.diskTotal
+            ? `${t("monitor.rootDisk")}: ${formatBytes(latest.diskUsed)} / ${formatBytes(latest.diskTotal)} (${formatPercent(latest.diskPct)})`
+            : "",
+          latest && ((latest.diskReadOps ?? 0) > 0 || (latest.diskWriteOps ?? 0) > 0)
+            ? `${t("monitor.iops")}: R ${Math.round(latest.diskReadOps ?? 0)} / W ${Math.round(latest.diskWriteOps ?? 0)}`
+            : "",
+        ]
+          .filter(Boolean)
+          .join(" · ") || undefined
       }
       data={diskIOData}
       series={[
@@ -606,7 +643,17 @@ export function MonitorPage() {
     <MetricChartCard
       title={t("monitor.battery")}
       value={formatPercent(latest?.batteryPct, 0)}
-      subtitle={latest?.batteryState || undefined}
+      subtitle={
+        [
+          latest?.battery?.state || latest?.batteryState || "",
+          latest?.battery?.healthPct ? `${t("monitor.batteryHealth")} ${latest.battery.healthPct.toFixed(0)}%` : "",
+          latest?.battery?.cycles ? `${latest.battery.cycles} ${t("monitor.batteryCycles")}` : "",
+          latest?.battery?.powerW ? `${latest.battery.powerW.toFixed(1)}W` : "",
+          latest?.battery?.timeToEmptySec ? formatUptime(latest.battery.timeToEmptySec) : "",
+        ]
+          .filter(Boolean)
+          .join(" · ") || undefined
+      }
       data={batteryData}
       series={[{ key: "pct", label: t("monitor.battery"), color: "var(--success)" }]}
       domain={[0, 100]}
@@ -619,12 +666,23 @@ export function MonitorPage() {
 
   const gpuChartCard = gpuUsageData.length > 0 ? (
     <MetricChartCard
-      title="GPU"
-      value={gpuList.map((g) => `${g.name}: ${formatPercent(g.usagePct, 0)}`).join(" · ")}
+      title={t("monitor.gpuUsage")}
+      value={
+        gpuList.length === 1
+          ? formatPercent(gpuList[0].usagePct, 0)
+          : gpuList.map((g) => formatPercent(g.usagePct, 0)).join(" / ")
+      }
       subtitle={gpuList
         .map((g) =>
           [
+            g.cores ? `${g.name} (${g.cores}C)` : g.name,
             g.memTotalMB ? `${Math.round(g.memUsedMB ?? 0)}/${Math.round(g.memTotalMB)} MB` : "",
+            g.rendererPct || g.tilerPct
+              ? `R ${Math.round(g.rendererPct ?? 0)}% · T ${Math.round(g.tilerPct ?? 0)}%`
+              : "",
+            g.encPct || g.decPct
+              ? `Enc ${Math.round(g.encPct ?? 0)}% · Dec ${Math.round(g.decPct ?? 0)}%`
+              : "",
             g.tempC ? `${g.tempC.toFixed(0)}°C` : "",
             g.powerW ? `${g.powerW.toFixed(1)}W` : "",
           ]
@@ -638,6 +696,35 @@ export function MonitorPage() {
         key: g.id,
         label: g.name,
         color: TEMP_PALETTE[idx % TEMP_PALETTE.length],
+      }))}
+      domain={[0, 100]}
+      syncId={MONITOR_SYNC_ID}
+      valueFormatter={(v) => `${v.toFixed(1)}%`}
+      yTickFormatter={(v) => `${Math.round(v)}%`}
+      emptyLabel={t("monitor.waitingData")}
+    />
+  ) : null;
+
+  const gpuVramChartCard = gpuVramData.length > 0 ? (
+    <MetricChartCard
+      title={t("monitor.gpuVram")}
+      value={
+        gpuVramList.length === 1
+          ? formatPercent(((gpuVramList[0].memUsedMB ?? 0) / gpuVramList[0].memTotalMB!) * 100, 0)
+          : gpuVramList
+              .map((g) => formatPercent(((g.memUsedMB ?? 0) / g.memTotalMB!) * 100, 0))
+              .join(" / ")
+      }
+      subtitle={gpuVramList
+        .map((g) =>
+          `${g.name} · ${formatBytes((g.memUsedMB ?? 0) * 1024 * 1024)} / ${formatBytes(g.memTotalMB! * 1024 * 1024)}`,
+        )
+        .join(" | ")}
+      data={gpuVramData}
+      series={gpuVramList.map((g, idx) => ({
+        key: g.id,
+        label: g.name,
+        color: TEMP_PALETTE[(idx + 1) % TEMP_PALETTE.length],
       }))}
       domain={[0, 100]}
       syncId={MONITOR_SYNC_ID}
@@ -756,9 +843,10 @@ export function MonitorPage() {
                 {hasSensorsOrGpu && (
                   <TabsContent value="sensors" className="space-y-4">
                     <div className={gridCls}>
+                      {gpuChartCard}
+                      {gpuVramChartCard}
                       {tempChartCard}
                       {batteryChartCard}
-                      {gpuChartCard}
                     </div>
                   </TabsContent>
                 )}
@@ -801,9 +889,10 @@ export function MonitorPage() {
                   {diskChartCard}
                   {netChartCard}
                   {loadChartCard}
+                  {gpuChartCard}
+                  {gpuVramChartCard}
                   {tempChartCard}
                   {batteryChartCard}
-                  {gpuChartCard}
                 </div>
 
                 {/* Detail Tables (Disks / Network / Processes / Hardware) */}

@@ -222,4 +222,55 @@ describe("monitor telemetry formatters & components", () => {
     expect(host.textContent).toContain("C3");
     expect(host.textContent).toContain("30.0%");
   });
+
+  it("renders process app icons, threads, and GPU% sorting when present", async () => {
+    const procs = [
+      {
+        pid: 101,
+        name: "blender",
+        user: "icepie",
+        cpuPct: 10.0,
+        gpuPct: 68.5,
+        memBytes: 900 * 1024 ** 2,
+        memPct: 5.5,
+        threads: 24,
+        icon: "data:image/png;base64,iVBORw0KGgo=",
+        command: "/usr/bin/blender",
+      },
+      {
+        pid: 102,
+        name: "node",
+        user: "icepie",
+        cpuPct: 30.0,
+        gpuPct: 0,
+        memBytes: 200 * 1024 ** 2,
+        memPct: 1.2,
+        threads: 8,
+        command: "node server.js",
+      },
+    ];
+    await act(async () =>
+      root.render(
+        createElement(ProcessesTablePanel, {
+          processes: procs,
+          loading: false,
+          error: "",
+          online: true,
+          onLoad: vi.fn(),
+          t: (k) => k,
+        }),
+      ),
+    );
+    const img = host.querySelector("tbody img");
+    expect(img).toBeTruthy();
+    expect(img.getAttribute("src")).toBe("data:image/png;base64,iVBORw0KGgo=");
+    expect(host.textContent).toContain("monitor.threads");
+    expect(host.textContent).toContain("68.5%");
+
+    const gpuBtn = [...host.querySelectorAll("th button")].find((b) => b.textContent?.includes("GPU"));
+    expect(gpuBtn).toBeTruthy();
+    await act(async () => gpuBtn.click());
+    const firstRow = host.querySelector("tbody tr");
+    expect(firstRow.textContent).toContain("blender");
+  });
 });

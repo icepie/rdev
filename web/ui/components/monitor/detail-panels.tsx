@@ -200,7 +200,7 @@ export function NetworkTablePanel({
   );
 }
 
-type ProcessSortKey = "cpu" | "memory";
+type ProcessSortKey = "cpu" | "gpu" | "memory";
 
 export function ProcessesTablePanel({
   processes,
@@ -230,6 +230,15 @@ export function ProcessesTablePanel({
     }
   };
 
+  const hasProcessGpu = useMemo(
+    () => Boolean(processes?.some((p) => (p.gpuPct ?? 0) > 0)),
+    [processes],
+  );
+  const hasProcessThreads = useMemo(
+    () => Boolean(processes?.some((p) => (p.threads ?? 0) > 0)),
+    [processes],
+  );
+
   const visibleProcesses = useMemo(() => {
     if (!processes) return null;
     const q = query.trim().toLowerCase();
@@ -241,6 +250,7 @@ export function ProcessesTablePanel({
     const dir = sortDesc ? -1 : 1;
     return filtered.slice().sort((a, b) => {
       if (sortBy === "memory") return (a.memBytes - b.memBytes) * dir;
+      if (sortBy === "gpu") return ((a.gpuPct ?? 0) - (b.gpuPct ?? 0)) * dir;
       return (a.cpuPct - b.cpuPct) * dir;
     });
   }, [processes, query, sortBy, sortDesc]);
@@ -295,6 +305,11 @@ export function ProcessesTablePanel({
                 <TableHead className="w-20 whitespace-nowrap first:pl-0">PID</TableHead>
                 <TableHead className="whitespace-nowrap">{t("monitor.processName")}</TableHead>
                 <TableHead className="hidden whitespace-nowrap sm:table-cell">{t("monitor.user")}</TableHead>
+                {hasProcessThreads && (
+                  <TableHead className="hidden whitespace-nowrap text-right md:table-cell">
+                    {t("monitor.threads")}
+                  </TableHead>
+                )}
                 <TableHead
                   className="whitespace-nowrap text-right"
                   aria-sort={sortBy === "cpu" ? (sortDesc ? "descending" : "ascending") : "none"}
@@ -308,6 +323,21 @@ export function ProcessesTablePanel({
                     {sortBy === "cpu" && <Icon name={sortDesc ? "ArrowDown" : "ArrowUp"} className="size-3" />}
                   </button>
                 </TableHead>
+                {hasProcessGpu && (
+                  <TableHead
+                    className="whitespace-nowrap text-right"
+                    aria-sort={sortBy === "gpu" ? (sortDesc ? "descending" : "ascending") : "none"}
+                  >
+                    <button
+                      type="button"
+                      onClick={() => toggleSort("gpu")}
+                      className="inline-flex cursor-pointer items-center gap-1 hover:text-foreground"
+                    >
+                      <span>GPU</span>
+                      {sortBy === "gpu" && <Icon name={sortDesc ? "ArrowDown" : "ArrowUp"} className="size-3" />}
+                    </button>
+                  </TableHead>
+                )}
                 <TableHead
                   className="whitespace-nowrap text-right last:pr-0"
                   aria-sort={sortBy === "memory" ? (sortDesc ? "descending" : "ascending") : "none"}
@@ -330,19 +360,46 @@ export function ProcessesTablePanel({
                     {proc.pid}
                   </TableCell>
                   <TableCell className="max-w-xl">
-                    <div className="truncate text-xs font-medium text-foreground">{proc.name}</div>
-                    {proc.command && (
-                      <div className="truncate font-mono text-2xs text-muted-foreground" title={proc.command}>
-                        {proc.command}
+                    <div className="flex items-start gap-2">
+                      {proc.icon ? (
+                        <img
+                          src={proc.icon}
+                          alt=""
+                          className="mt-0.5 size-4 shrink-0 rounded-xs object-contain"
+                          loading="lazy"
+                        />
+                      ) : (
+                        <Icon
+                          name="Terminal"
+                          className="mt-0.5 size-4 shrink-0 text-muted-foreground/60"
+                        />
+                      )}
+                      <div className="min-w-0 flex-1">
+                        <div className="truncate text-xs font-medium text-foreground">{proc.name}</div>
+                        {proc.command && (
+                          <div className="truncate font-mono text-2xs text-muted-foreground" title={proc.command}>
+                            {proc.command}
+                          </div>
+                        )}
                       </div>
-                    )}
+                    </div>
                   </TableCell>
                   <TableCell className="hidden text-xs whitespace-nowrap text-muted-foreground sm:table-cell">
                     {proc.user || "—"}
                   </TableCell>
+                  {hasProcessThreads && (
+                    <TableCell className="hidden text-right font-mono text-xs whitespace-nowrap tabular-nums text-muted-foreground md:table-cell">
+                      {proc.threads || "—"}
+                    </TableCell>
+                  )}
                   <TableCell className="text-right font-mono text-xs whitespace-nowrap tabular-nums">
                     {formatPercent(proc.cpuPct)}
                   </TableCell>
+                  {hasProcessGpu && (
+                    <TableCell className="text-right font-mono text-xs whitespace-nowrap tabular-nums text-muted-foreground">
+                      {proc.gpuPct ? formatPercent(proc.gpuPct) : "—"}
+                    </TableCell>
+                  )}
                   <TableCell className="text-right font-mono text-xs whitespace-nowrap tabular-nums text-muted-foreground last:pr-0">
                     {formatBytes(proc.memBytes)} ({formatPercent(proc.memPct)})
                   </TableCell>
@@ -382,9 +439,40 @@ export function HardwareProfilePanel({
         : "—",
     },
     ...(profile?.gpus && profile.gpus.length > 0
-      ? [{ label: "GPU", value: profile.gpus.map((g) => (g.memTotalMB ? `${g.name} (${Math.round(g.memTotalMB)} MB)` : g.name)).join(", ") }]
+      ? [
+          {
+            label: "GPU",
+            value: profile.gpus
+              .map((g) => {
+                const extras = [
+                  g.cores ? `${g.cores}C` : "",
+                  g.memTotalMB ? `${Math.round(g.memTotalMB)} MB` : "",
+                ].filter(Boolean);
+                return extras.length > 0 ? `${g.name} (${extras.join(", ")})` : g.name;
+              })
+              .join(", "),
+          },
+        ]
       : []),
     { label: t("monitor.memory"), value: formatBytes(latest?.memTotal || profile?.memoryTotal) },
+    ...(latest?.powerW ? [{ label: t("monitor.power"), value: `${latest.powerW.toFixed(1)} W` }] : []),
+    ...(latest?.battery
+      ? [
+          {
+            label: t("monitor.battery"),
+            value: [
+              `${Math.round(latest.battery.percent)}%`,
+              latest.battery.state || "",
+              latest.battery.healthPct ? `${t("monitor.batteryHealth")} ${latest.battery.healthPct.toFixed(0)}%` : "",
+              latest.battery.cycles ? `${latest.battery.cycles} ${t("monitor.batteryCycles")}` : "",
+              latest.battery.condition && latest.battery.condition !== "Normal" ? latest.battery.condition : "",
+              latest.battery.adapterWatts ? `${latest.battery.adapterWatts}W ${latest.battery.adapterName || ""}`.trim() : "",
+            ]
+              .filter(Boolean)
+              .join(" · "),
+          },
+        ]
+      : []),
     ...(latest?.swapTotal || profile?.swapTotal
       ? [{ label: "Swap", value: formatBytes(latest?.swapTotal || profile?.swapTotal) }]
       : []),

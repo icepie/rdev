@@ -36,9 +36,6 @@ func collectTemperatures(parent context.Context) map[string]float64 {
 
 	select {
 	case stats := <-ch:
-		if len(stats) == 0 {
-			return nil
-		}
 		out := make(map[string]float64, len(stats))
 		for _, st := range stats {
 			if st.Temperature <= 0 || st.Temperature >= 200 {
@@ -54,11 +51,22 @@ func collectTemperatures(parent context.Context) map[string]float64 {
 				out[key] = val
 			}
 		}
+		for k, v := range collectPlatformTemperatures(parent) {
+			if v <= 0 || v >= 200 {
+				continue
+			}
+			if prev, ok := out[k]; !ok || v > prev {
+				out[k] = v
+			}
+		}
 		if len(out) == 0 {
 			return nil
 		}
 		return out
 	case <-ctx.Done():
+		if extra := collectPlatformTemperatures(parent); len(extra) > 0 {
+			return extra
+		}
 		return nil
 	}
 }

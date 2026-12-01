@@ -162,8 +162,15 @@ func (c *Collector) collectDisk(intervalKey int, detail bool, now time.Time, out
 	}
 	nextMap := make(map[string]diskCounterSample, len(ioMap))
 	var totalReadBps, totalWriteBps uint64
+	var totalReadOps, totalWriteOps float64
 	for name, st := range ioMap {
-		nextMap[name] = diskCounterSample{readBytes: st.ReadBytes, writeBytes: st.WriteBytes, at: now}
+		nextMap[name] = diskCounterSample{
+			readBytes:  st.ReadBytes,
+			writeBytes: st.WriteBytes,
+			readCount:  st.ReadCount,
+			writeCount: st.WriteCount,
+			at:         now,
+		}
 		if !ok || skipDiskIOCounter(name) {
 			continue
 		}
@@ -172,6 +179,8 @@ func (c *Collector) collectDisk(intervalKey int, detail bool, now time.Time, out
 			if elapsed > 0.05 {
 				totalReadBps += uint64(float64(saturatingSub(st.ReadBytes, prev.readBytes)) / elapsed)
 				totalWriteBps += uint64(float64(saturatingSub(st.WriteBytes, prev.writeBytes)) / elapsed)
+				totalReadOps += float64(saturatingSub(st.ReadCount, prev.readCount)) / elapsed
+				totalWriteOps += float64(saturatingSub(st.WriteCount, prev.writeCount)) / elapsed
 			}
 		}
 	}
@@ -180,6 +189,12 @@ func (c *Collector) collectDisk(intervalKey int, detail bool, now time.Time, out
 
 	out.DiskReadBps = totalReadBps
 	out.DiskWriteBps = totalWriteBps
+	if totalReadOps > 0 {
+		out.DiskReadOps = twoDecimals(totalReadOps)
+	}
+	if totalWriteOps > 0 {
+		out.DiskWriteOps = twoDecimals(totalWriteOps)
+	}
 }
 
 // skipDiskIOCounter avoids double-counting Linux partition entries (e.g. sda1,
