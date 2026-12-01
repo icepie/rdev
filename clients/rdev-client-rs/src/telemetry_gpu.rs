@@ -798,7 +798,7 @@ mod linux {
                     }
                     let mut name = format!("NVIDIA GPU {i}");
                     if let Some(f) = name_fn {
-                        let mut buf = [0i8; 96];
+                        let mut buf = [0 as c_char; 96];
                         if f(h, buf.as_mut_ptr(), buf.len() as c_uint) == 0 {
                             let bytes: Vec<u8> = buf
                                 .iter()
@@ -1862,7 +1862,7 @@ mod windows {
                     }
                     let mut name = format!("NVIDIA GPU {i}");
                     if let Some(f) = name_fn {
-                        let mut buf = [0i8; 96];
+                        let mut buf = [0 as c_char; 96];
                         if f(h, buf.as_mut_ptr(), buf.len() as c_uint) == 0 {
                             let bytes: Vec<u8> = buf
                                 .iter()
@@ -2096,7 +2096,8 @@ mod windows {
                     *mut u32,
                     *mut c_void,
                 ) -> u32 = *lib.get(b"PdhGetFormattedCounterArrayW\0").ok()?;
-                let close_fn = lib.get(b"PdhCloseQuery\0").ok().map(|s| *s);
+                let close_fn: Option<unsafe extern "system" fn(*mut c_void) -> u32> =
+                    lib.get(b"PdhCloseQuery\0").ok().map(|s| *s);
 
                 let mut query: *mut c_void = std::ptr::null_mut();
                 if open_fn(std::ptr::null(), 0, &mut query) != 0 || query.is_null() {

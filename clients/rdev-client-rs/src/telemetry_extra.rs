@@ -815,7 +815,7 @@ pub(crate) mod macos {
                 if (self.cf_get_type_id)(v) != self.string_tid {
                     return None;
                 }
-                let mut buf = [0i8; 512];
+                let mut buf = [0 as c_char; 512];
                 if (self.cf_string_get_cstring)(
                     v,
                     buf.as_mut_ptr(),
