@@ -216,14 +216,15 @@ func desktopRequestFromSession(socket *gws.Conn) protocol.Message {
 func desktopRequestFromQuery(r *http.Request) protocol.Message {
 	q := r.URL.Query()
 	request := protocol.Message{
-		FPS:          parseDesktopInt(q.Get("fps")),
-		Quality:      parseDesktopInt(q.Get("quality")),
-		Width:        parseDesktopInt(q.Get("width")),
-		Height:       parseDesktopInt(q.Get("height")),
-		Format:       q.Get("format"),
-		Source:       q.Get("source"),
-		InputBackend: q.Get("inputBackend"),
-		ShowCursor:   parseDesktopBool(q.Get("showCursor"), false),
+		FPS:            parseDesktopInt(q.Get("fps")),
+		Quality:        parseDesktopInt(q.Get("quality")),
+		Width:          parseDesktopInt(q.Get("width")),
+		Height:         parseDesktopInt(q.Get("height")),
+		Format:         q.Get("format"),
+		EncoderBackend: q.Get("encoderBackend"),
+		Source:         q.Get("source"),
+		InputBackend:   q.Get("inputBackend"),
+		ShowCursor:     parseDesktopBool(q.Get("showCursor"), false),
 	}
 	return normalizeDesktopRequest(request)
 }
@@ -253,6 +254,9 @@ func mergeDesktopRequest(base protocol.Message, msg desktopMsg) protocol.Message
 	if msg.Format != "" {
 		base.Format = msg.Format
 	}
+	if msg.EncoderBackend != "" {
+		base.EncoderBackend = msg.EncoderBackend
+	}
 	return normalizeDesktopRequest(base)
 }
 
@@ -265,6 +269,24 @@ func normalizeDesktopRequest(request protocol.Message) protocol.Message {
 	case "h264", "mjpeg":
 	default:
 		request.Format = ""
+	}
+	switch request.EncoderBackend {
+	case "", "auto":
+		request.EncoderBackend = ""
+	case "hardware", "nvenc", "vaapi", "videotoolbox", "mediafoundation":
+		if request.Format == "" {
+			request.Format = "h264"
+		}
+	case "cpu", "software":
+		request.EncoderBackend = "cpu"
+		if request.Format == "" {
+			request.Format = "h264"
+		}
+	case "mjpeg", "jpeg":
+		request.EncoderBackend = "mjpeg"
+		request.Format = "mjpeg"
+	default:
+		request.EncoderBackend = ""
 	}
 	if request.FPS <= 0 {
 		request.FPS = 60

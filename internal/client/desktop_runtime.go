@@ -224,10 +224,16 @@ func (c *Client) runDesktop(msg *protocol.Message, session *desktopSession) {
 		capturer = c.runDesktopSnapshots(msg.SessionID, session, capturer, size, quality)
 		return
 	}
+	requestedBackend := normalizeRequestedEncoderBackend(msg.EncoderBackend)
 	requestedFormat := normalizeDesktopFormat(msg.Format)
+	if requestedBackend == "mjpeg" {
+		requestedFormat = desktopFormatMJPEG
+	} else if (requestedBackend == "cpu" || requestedBackend == "hardware") && msg.Format == "" {
+		requestedFormat = desktopFormatH264
+	}
 	size = normalizeDesktopFrameSize(requestedFormat, size)
 	session.setFrame(bounds, size.X, size.Y)
-	encoder := newDesktopEncoder(requestedFormat, size.X, size.Y, quality, fps)
+	encoder := newDesktopEncoder(requestedFormat, requestedBackend, size.X, size.Y, quality, fps)
 	defer func() { encoder.Close() }()
 	format := encoder.Format()
 	backend := encoder.Backend()

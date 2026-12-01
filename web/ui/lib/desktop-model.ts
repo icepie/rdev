@@ -30,6 +30,7 @@ export interface DesktopCaps {
   inputOptions?: InputOption[];
   inputBackends?: string[];
   videoCodecs?: string[];
+  encoderBackends?: string[];
   clipboard?: boolean;
   input?: boolean;
 }
@@ -66,6 +67,8 @@ export interface DesktopSettingsBase {
   source: string;
   fps: string;
   quality: string;
+  encoderBackend: string;
+  decoderMode: string;
   inputBackend: string;
   fit: string;
   control: boolean;
@@ -100,8 +103,12 @@ type DesktopStoredSettings = Omit<DesktopSettingsBase, "fps" | "quality">;
 export function loadDesktopSettings(settingsPrefix: string, gpuPrefix: string): DesktopStoredSettings {
   const fit = localStorage.getItem(settingsPrefix + "fit");
   const clipboardMode = localStorage.getItem(settingsPrefix + "clipboardSyncMode");
+  const enc = localStorage.getItem(settingsPrefix + "encoderBackend") || "auto";
+  const dec = localStorage.getItem(settingsPrefix + "decoderMode") || "auto";
   return {
     source: localStorage.getItem(settingsPrefix + "source") || "auto",
+    encoderBackend: ["auto", "hardware", "cpu", "mjpeg"].includes(enc) ? enc : "auto",
+    decoderMode: ["auto", "webcodecs-hw", "webcodecs-sw", "mjpeg"].includes(dec) ? dec : "auto",
     inputBackend: localStorage.getItem(settingsPrefix + "inputBackend") || "auto",
     fit: fit === "fit" || fit === "actual" ? fit : "fit",
     control: localStorage.getItem(settingsPrefix + "control") === "true",

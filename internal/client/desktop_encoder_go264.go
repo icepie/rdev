@@ -34,26 +34,57 @@ type go264FallbackReasoner interface {
 
 var go264HardwareDisabled atomic.Bool
 
-func newDesktopEncoder(format string, width, height, quality, fps int) desktopEncoder {
-	if format == desktopFormatH264 {
-		if encoder, err := newGo264DesktopEncoder(width, height, quality, fps); err == nil {
-			return encoder
+func normalizeRequestedEncoderBackend(raw string) string {
+	switch raw {
+	case "mjpeg", "jpeg":
+		return "mjpeg"
+	case "cpu", "software":
+		return "cpu"
+	case "hardware", "nvenc", "vaapi", "videotoolbox", "mediafoundation":
+		return "hardware"
+	default:
+		return "auto"
+	}
+}
+
+func newDesktopEncoder(format, requestedBackend string, width, height, quality, fps int) desktopEncoder {
+	mode := normalizeRequestedEncoderBackend(requestedBackend)
+	if mode == "mjpeg" || format == desktopFormatMJPEG {
+		return &mjpegEncoder{quality: quality}
+	}
+	if format == desktopFormatH264 || mode == "cpu" || mode == "hardware" {
+		switch mode {
+		case "cpu":
+			if encoder, err := newSoftwareGo264DesktopEncoder(width, height, quality, fps); err == nil {
+				return encoder
+			}
+		case "hardware":
+			if encoder, err := openGo264DesktopEncoder(width, height, quality, fps, false, true); err == nil {
+				return encoder
+			}
+		default:
+			if encoder, err := newGo264DesktopEncoder(width, height, quality, fps); err == nil {
+				return encoder
+			}
 		}
 	}
 	return &mjpegEncoder{quality: quality}
 }
 
 func newGo264DesktopEncoder(width, height, quality, fps int) (*go264DesktopEncoder, error) {
-	return openGo264DesktopEncoder(width, height, quality, fps, false)
+	return openGo264DesktopEncoder(width, height, quality, fps, false, false)
 }
 
 func newSoftwareGo264DesktopEncoder(width, height, quality, fps int) (*go264DesktopEncoder, error) {
-	return openGo264DesktopEncoder(width, height, quality, fps, true)
+	return openGo264DesktopEncoder(width, height, quality, fps, true, false)
 }
 
-func openGo264DesktopEncoder(width, height, quality, fps int, forceSoftware bool) (*go264DesktopEncoder, error) {
-	disabledHardware := !forceSoftware && go264HardwareDisabled.Load()
+func openGo264DesktopEncoder(width, height, quality, fps int, forceSoftware, ignoreHWDisable bool) (*go264DesktopEncoder, error) {
+	disabledHardware := !forceSoftware && !ignoreHWDisable && go264HardwareDisabled.Load()
 	forceSoftware = forceSoftware || disabledHardware
+	if ignoreHWDisable && !forceSoftware {
+		go264HardwareDisabled.Store(false)
+	}
 	config := h264.EncoderConfig{
 		Width:               width,
 		Height:              height,

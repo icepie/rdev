@@ -10,6 +10,69 @@ export function desktopEncoderRecoveryFormat(format?: string, backend?: string):
   return backend && backend !== "cpu" ? "h264" : "mjpeg";
 }
 
+export type GoDesktopEncoderChoice = "auto" | "hardware" | "cpu" | "mjpeg";
+export type GoDesktopDecoderChoice = "auto" | "webcodecs-hw" | "webcodecs-sw" | "mjpeg";
+
+export function resolveGoDesktopCodecRequest({
+  encoderBackend,
+  decoderMode,
+  forcedFormat,
+  videoCodecs,
+  hasVideoDecoder,
+}: {
+  encoderBackend?: string;
+  decoderMode?: string;
+  forcedFormat?: string | null;
+  videoCodecs?: string[];
+  hasVideoDecoder: boolean;
+}): { format: "h264" | "mjpeg"; encoderBackend: string } {
+  const enc = ["auto", "hardware", "cpu", "mjpeg"].includes(encoderBackend || "")
+    ? (encoderBackend as GoDesktopEncoderChoice)
+    : "auto";
+  const dec = ["auto", "webcodecs-hw", "webcodecs-sw", "mjpeg"].includes(decoderMode || "")
+    ? (decoderMode as GoDesktopDecoderChoice)
+    : "auto";
+
+  if (forcedFormat === "mjpeg" || enc === "mjpeg" || dec === "mjpeg") {
+    return { format: "mjpeg", encoderBackend: "mjpeg" };
+  }
+  const canH264 =
+    hasVideoDecoder &&
+    (forcedFormat === "h264" || (Array.isArray(videoCodecs) && videoCodecs.includes("h264")));
+  if (!canH264) {
+    return { format: "mjpeg", encoderBackend: "mjpeg" };
+  }
+  return {
+    format: "h264",
+    encoderBackend: enc === "auto" ? "" : enc,
+  };
+}
+
+export function goDesktopHardwareBackends(backends?: string[]): string[] {
+  if (!Array.isArray(backends)) return [];
+  return backends.filter((b) => b && b !== "cpu" && b !== "jpeg" && b !== "mjpeg");
+}
+
+type DecoderLabel =
+  | "desktop.decoderWebCodecs"
+  | "desktop.decoderWebCodecsHW"
+  | "desktop.decoderWebCodecsSW"
+  | "desktop.decoderMJPEG";
+
+export function desktopDecoderStatus(
+  format: string | undefined,
+  decoderMode: string | undefined,
+  t: (key: DecoderLabel) => string,
+): string {
+  if (format === "h264") {
+    if (decoderMode === "webcodecs-hw") return t("desktop.decoderWebCodecsHW");
+    if (decoderMode === "webcodecs-sw") return t("desktop.decoderWebCodecsSW");
+    return t("desktop.decoderWebCodecs");
+  }
+  if (format === "mjpeg") return t("desktop.decoderMJPEG");
+  return "";
+}
+
 // Only call with the opened encoder reported for this stream. A selectable
 // backend, a capture API, and a browser decoder preference aren't evidence.
 export function desktopEncoderAcceleration(backend?: string, reported?: unknown): "hardware" | "software" | "unknown" | null {

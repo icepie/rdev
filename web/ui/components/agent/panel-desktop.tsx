@@ -1,4 +1,15 @@
-import { attachDesktopMediaSource, desktopEncoderRecoveryFormat, desktopEncoderStatus, desktopFPSPresets, desktopPanelPresets, desktopQualityPresets, desktopRuntimeEncoderStatus } from "../../lib/desktop-media";
+import {
+  attachDesktopMediaSource,
+  desktopDecoderStatus,
+  desktopEncoderRecoveryFormat,
+  desktopEncoderStatus,
+  desktopFPSPresets,
+  desktopPanelPresets,
+  desktopQualityPresets,
+  desktopRuntimeEncoderStatus,
+  goDesktopHardwareBackends,
+  resolveGoDesktopCodecRequest,
+} from "../../lib/desktop-media";
 import { DesktopCanvasInput } from "../../lib/desktop-input";
 import { useDesktopClipboard } from "../../lib/desktop-clipboard";
 import { paintDesktopCanvas, paintDesktopImage } from "../../lib/desktop-frame";
@@ -219,6 +230,8 @@ export function PanelDesktop({
   const saveDesktopSettings = () => {
     const s = settingsRef.current;
     localStorage.setItem(P + "source", s.source);
+    localStorage.setItem(P + "encoderBackend", s.encoderBackend);
+    localStorage.setItem(P + "decoderMode", s.decoderMode);
     localStorage.setItem(P + "inputBackend", s.inputBackend);
     localStorage.setItem(P + "fit", s.fit);
     localStorage.setItem(P + "control", String(s.control));
@@ -273,6 +286,13 @@ export function PanelDesktop({
     const s = settingsRef.current;
     const adaptive = adaptiveSize();
     const videoCodecs = selectedDevice()?.desktop?.videoCodecs;
+    const codecReq = resolveGoDesktopCodecRequest({
+      encoderBackend: s.encoderBackend,
+      decoderMode: s.decoderMode,
+      forcedFormat: forcedFormatRef.current,
+      videoCodecs,
+      hasVideoDecoder: typeof VideoDecoder === "function",
+    });
     return {
       mode: "auto",
       source: s.source,
@@ -282,11 +302,8 @@ export function PanelDesktop({
       height: adaptive.height,
       inputBackend: s.inputBackend || "auto",
       showCursor: s.showCursor,
-      format:
-        forcedFormatRef.current ||
-        (Array.isArray(videoCodecs) && videoCodecs.includes("h264") && typeof VideoDecoder === "function"
-          ? "h264"
-          : "mjpeg"),
+      format: codecReq.format,
+      encoderBackend: codecReq.encoderBackend,
     };
   };
 
@@ -304,6 +321,7 @@ export function PanelDesktop({
       showCursor: String(opts.showCursor),
       format: opts.format,
     });
+    if (opts.encoderBackend) q.set("encoderBackend", opts.encoderBackend);
     return q.toString();
   };
 
@@ -1023,7 +1041,10 @@ export function PanelDesktop({
         }
         setCanvasShown(true);
         currentSourceRef.current = msg.source || "";
-        if (msg.format === "h264" && !h264().setup(msg)) fallbackToMjpeg();
+        const rawDecMode = settingsRef.current.decoderMode;
+        const h264DecoderMode =
+          rawDecMode === "webcodecs-hw" || rawDecMode === "webcodecs-sw" ? rawDecMode : "auto";
+        if (msg.format === "h264" && !h264().setup({ ...msg, decoderMode: h264DecoderMode })) fallbackToMjpeg();
         if (msg.inputBackend && msg.inputBackend !== settingsRef.current.inputBackend)
           updateSettings({ inputBackend: msg.inputBackend });
         remoteInputRef.current = !!(msg.desktop && msg.desktop.input);
@@ -1038,9 +1059,12 @@ export function PanelDesktop({
         updateFrameInfo();
         const source = currentSourceRef.current ? ` · ${currentSourceRef.current}` : "";
         const encoder = desktopEncoderStatus(msg, tt);
+        const decoder = desktopDecoderStatus(msg.format, rawDecMode, tt);
         const w = canvas?.width || 0;
         const h = canvas?.height || 0;
-        setSessionInfo(`${w}×${h}${source}${encoder ? ` · ${encoder}` : ""}`);
+        setSessionInfo(
+          `${w}×${h}${source}${encoder ? ` · ${encoder}` : ""}${decoder ? ` · ${tt("desktop.decoder")}: ${decoder}` : ""}`,
+        );
         setStatus(tt("index.desktopReady"), "ok");
         setClipboardCapabilities(
           msg.desktop && msg.desktop.clipboard
@@ -1539,6 +1563,55 @@ export function PanelDesktop({
                 ))}
               </SelectContent>
             </Select>
+            {(() => {
+              const hwBackends = goDesktopHardwareBackends(selectedDevice()?.desktop?.encoderBackends);
+              const hwLabel = hwBackends.length > 0
+                ? `${t("desktop.encoderH264HW")} (${hwBackends.join("/")})`
+                : t("desktop.encoderH264HW");
+              const hasWebCodecs = typeof VideoDecoder === "function";
+              return (
+                <>
+                  <Select
+                    value={settings.encoderBackend}
+                    onValueChange={(v) => {
+                      forcedFormatRef.current = null;
+                      updateSettings({ encoderBackend: v });
+                      saveDesktopSettings();
+                      scheduleReconnectIfActive();
+                    }}
+                  >
+                    <SelectTrigger className="h-6 w-auto max-w-36 text-xs" title={t("desktop.encoder")} aria-label={t("desktop.encoder")}>
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="auto">{t("desktop.modeAuto")}</SelectItem>
+                      <SelectItem value="hardware">{hwLabel}</SelectItem>
+                      <SelectItem value="cpu">{t("desktop.encoderH264CPU")}</SelectItem>
+                      <SelectItem value="mjpeg">{t("desktop.encoderMJPEG")}</SelectItem>
+                    </SelectContent>
+                  </Select>
+                  <Select
+                    value={settings.decoderMode}
+                    onValueChange={(v) => {
+                      forcedFormatRef.current = null;
+                      updateSettings({ decoderMode: v });
+                      saveDesktopSettings();
+                      scheduleReconnectIfActive();
+                    }}
+                  >
+                    <SelectTrigger className="h-6 w-auto max-w-36 text-xs" title={t("desktop.decoder")} aria-label={t("desktop.decoder")}>
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="auto">{t("desktop.modeAuto")}</SelectItem>
+                      <SelectItem value="webcodecs-hw" disabled={!hasWebCodecs}>{t("desktop.decoderWebCodecsHW")}</SelectItem>
+                      <SelectItem value="webcodecs-sw" disabled={!hasWebCodecs}>{t("desktop.decoderWebCodecsSW")}</SelectItem>
+                      <SelectItem value="mjpeg">{t("desktop.decoderMJPEG")}</SelectItem>
+                    </SelectContent>
+                  </Select>
+                </>
+              );
+            })()}
           </>
         )}
 

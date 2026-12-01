@@ -1,7 +1,21 @@
 import { acceptDesktopH264Frame } from "./desktop-frame";
 import { base64ToBytes } from "./desktop-model";
 
-export type DesktopH264Setup = { codec?: string; description?: string; fps?: number };
+export type DesktopH264DecoderMode = "auto" | "webcodecs-hw" | "webcodecs-sw";
+export type DesktopH264Setup = {
+  codec?: string;
+  description?: string;
+  fps?: number;
+  decoderMode?: DesktopH264DecoderMode;
+};
+
+export function videoDecoderHardwareAcceleration(
+  mode?: string,
+): HardwareAcceleration {
+  if (mode === "webcodecs-hw") return "prefer-hardware";
+  if (mode === "webcodecs-sw") return "prefer-software";
+  return "no-preference";
+}
 
 /** The legacy /desktop H.264 chain. Access units form one prediction chain, so
  * every frame feeds in arrival order; a replaced decoder must never paint, and
@@ -9,6 +23,8 @@ export type DesktopH264Setup = { codec?: string; description?: string; fps?: num
 export class DesktopH264Decoder {
   /** "" while the stream is MJPEG; "h264" while this decoder owns the canvas. */
   format = "";
+  /** Active WebCodecs preference for status reporting. */
+  decoderMode: DesktopH264DecoderMode = "auto";
 
   private decoder: VideoDecoder | null = null;
   private frameIndex = 0;
@@ -38,10 +54,15 @@ export class DesktopH264Decoder {
     this.close();
     if (typeof VideoDecoder !== "function" || !msg.codec || !msg.description) return false;
     try {
+      const mode: DesktopH264DecoderMode =
+        msg.decoderMode === "webcodecs-hw" || msg.decoderMode === "webcodecs-sw"
+          ? msg.decoderMode
+          : "auto";
       const config: VideoDecoderConfig = {
         codec: msg.codec,
         description: base64ToBytes(msg.description) as BufferSource,
         optimizeForLatency: true,
+        hardwareAcceleration: videoDecoderHardwareAcceleration(mode),
       };
       const decoder = new VideoDecoder({
         output: (frame) => {
@@ -61,6 +82,7 @@ export class DesktopH264Decoder {
       decoder.configure(config);
       this.decoder = decoder;
       this.format = "h264";
+      this.decoderMode = mode;
       this.frameIndex = 0;
       this.needKeyframe.current = true;
       this.frameDurationUs = Math.max(1000, Math.round(1000000 / (msg.fps || 30)));
