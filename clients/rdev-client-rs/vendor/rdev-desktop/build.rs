@@ -222,6 +222,7 @@ fn main() {
     if target_os == "macos" {
         println!("cargo:rustc-link-lib=framework=VideoToolbox");
         println!("cargo:rustc-link-lib=framework=CoreMedia");
+        link_macos_clang_rt();
     }
     if target_os == "windows" {
         println!("cargo:rustc-link-lib=dylib=mfplat");
@@ -280,4 +281,44 @@ fn linux(vaapi_enabled: bool, vulkan_video_enabled: bool) {
     println!("cargo:rustc-link-lib=xcb-dri3");
     println!("cargo:rustc-link-lib=X11-xcb");
     println!("cargo:rustc-link-lib=xcb");
+}
+
+fn link_macos_clang_rt() {
+    // FFmpeg's VideoToolbox backend uses Clang's __builtin_available(), which
+    // emits references to ___isPlatformVersionAtLeast from libclang_rt.osx.a.
+    // Because rustc links with -nodefaultlibs, thin LTO + dead-strip requires
+    // linking clang_rt.osx explicitly on macOS.
+    let cc = env::var("CC").unwrap_or_else(|_| "clang".to_string());
+    let mut candidates: Vec<PathBuf> = Vec::new();
+    for tool in [cc.as_str(), "clang"] {
+        if let Ok(output) = Command::new(tool).arg("-print-resource-dir").output() {
+            if output.status.success() {
+                let res_dir = String::from_utf8_lossy(&output.stdout).trim().to_string();
+                if !res_dir.is_empty() {
+                    candidates.push(Path::new(&res_dir).join("lib").join("darwin"));
+                }
+            }
+        }
+        if let Ok(output) = Command::new(tool)
+            .arg("--print-file-name=libclang_rt.osx.a")
+            .output()
+        {
+            if output.status.success() {
+                let path = String::from_utf8_lossy(&output.stdout).trim().to_string();
+                let p = Path::new(&path);
+                if p.is_file() {
+                    if let Some(dir) = p.parent() {
+                        candidates.push(dir.to_path_buf());
+                    }
+                }
+            }
+        }
+    }
+    for dir in candidates {
+        if dir.join("libclang_rt.osx.a").is_file() {
+            println!("cargo:rustc-link-search=native={}", dir.display());
+            println!("cargo:rustc-link-lib=static:-bundle=clang_rt.osx");
+            return;
+        }
+    }
 }
