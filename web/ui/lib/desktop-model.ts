@@ -125,7 +125,7 @@ export function loadDesktopSettings(settingsPrefix: string, gpuPrefix: string): 
     gpuEnablePen: localStorage.getItem(gpuPrefix + "enablePen") !== "false",
     gpuEnableTouch: localStorage.getItem(gpuPrefix + "enableTouch") !== "false",
     gpuScale: localStorage.getItem(gpuPrefix + "scale") || "1.5",
-    gpuFrameRate: localStorage.getItem(gpuPrefix + "frameRateSlider") || "30",
+    gpuFrameRate: localStorage.getItem(gpuPrefix + "frameRateSlider") || "60",
     gpuPointerBackend: localStorage.getItem(gpuPrefix + "pointerBackend") || "auto",
     gpuKeyboardBackend: localStorage.getItem(gpuPrefix + "keyboardBackend") || "auto",
     gpuMinPressure: localStorage.getItem(gpuPrefix + "minPressure") || "0",
@@ -230,28 +230,26 @@ export interface DesktopSize {
   height: number;
 }
 
-/** The capture follows the visible stage; the device-pixel ratio is capped so
- * a 2× display does not quadruple the stream. */
+/** The capture follows the visible stage with up to 3× DPR and 15360×8640 ceiling. */
 export function adaptiveDesktopSize(
   rect: { width?: number; height?: number } | null | undefined,
   viewportWidth: number,
   viewportHeight: number,
   devicePixelRatio: number,
 ): DesktopSize {
-  const ratio = Math.min(devicePixelRatio || 1, 2);
+  const ratio = Math.min(devicePixelRatio || 1, 3);
   const width = Math.max(
-    320,
-    Math.min(3840, Math.round(((rect?.width || 0) || viewportWidth || 1600) * ratio)),
+    160,
+    Math.min(15360, Math.round(((rect?.width || 0) || viewportWidth || 1920) * ratio)),
   );
   const height = Math.max(
-    240,
-    Math.min(2160, Math.round(((rect?.height || 0) || viewportHeight || 1000) * ratio)),
+    120,
+    Math.min(8640, Math.round(((rect?.height || 0) || viewportHeight || 1080) * ratio)),
   );
   return { width, height };
 }
 
-/** GPU sessions request device-native sizes: Android is portrait-locked and
- * every other platform scales the viewer by the stored scale factor. */
+/** GPU sessions support native (0×0 when scale <= 0) or scaled viewer dimensions up to 15360×8640. */
 export function gpuDesktopMaxVideoSize({
   android,
   scale,
@@ -267,22 +265,23 @@ export function gpuDesktopMaxVideoSize({
   viewportWidth: number;
   viewportHeight: number;
 }): DesktopSize {
-  if (android) return { width: 1080, height: 1920 };
-  const bounded = Math.max(0.1, Math.min(2, scale));
+  if (scale <= 0) return { width: 0, height: 0 };
+  if (android) return { width: 2160, height: 3840 };
+  const bounded = Math.max(0.1, Math.min(4, scale));
   return {
     width: Math.max(
-      320,
-      Math.min(3840, Math.round(bounded * Math.max(1, viewer?.clientWidth || viewportWidth) * ratio)),
+      160,
+      Math.min(15360, Math.round(bounded * Math.max(1, viewer?.clientWidth || viewportWidth) * ratio)),
     ),
     height: Math.max(
-      240,
-      Math.min(2160, Math.round(bounded * Math.max(1, viewer?.clientHeight || viewportHeight) * ratio)),
+      120,
+      Math.min(8640, Math.round(bounded * Math.max(1, viewer?.clientHeight || viewportHeight) * ratio)),
     ),
   };
 }
 
 export function gpuDesktopFrameRate(value: string, android: boolean): number {
-  const maxFps = android ? 15 : 120;
+  const maxFps = android ? 60 : 240;
   const v = parseFloat(value) || 0;
   return Math.max(0, Math.min(maxFps, v));
 }

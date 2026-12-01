@@ -136,7 +136,7 @@ impl NvFbcRecorder {
             ))));
         }
         capturer
-            .start(capturable.output_id, capture_cursor, 60)
+            .start(capturable.output_id, capture_cursor, 240)
             .map_err(|err| io_error(format!("NvFBC start failed: {err}")))?;
         Ok(Self {
             capturer,

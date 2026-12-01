@@ -159,12 +159,19 @@ func (e *go264DesktopEncoder) disableFailedHardware() {
 }
 
 func go264QP(quality int) int {
-	qp := 40 - quality/4
-	if qp < 18 {
-		return 18
+	if quality < 1 {
+		quality = 1
 	}
-	if qp > 35 {
-		return 35
+	if quality > 100 {
+		quality = 100
+	}
+	// Smooth linear map: quality 100 -> QP 10 (near-lossless), 85 -> 15, 75 -> 18, 50 -> 26, 1 -> 42.
+	qp := 42 - (quality*32)/100
+	if qp < 10 {
+		return 10
+	}
+	if qp > 42 {
+		return 42
 	}
 	return qp
 }

@@ -17,15 +17,23 @@ pub(crate) fn encode(
     let stride = stride.ok_or("Invalid screenshot stride")?;
     if w == 0
         || h == 0
-        || w.checked_mul(h).is_none_or(|n| n > 32_000_000)
+        || w.checked_mul(h).is_none_or(|n| n > 135_000_000)
         || stride < w * channels
         || stride.checked_mul(h).is_none_or(|n| n > data.len())
     {
         return Err("Invalid screenshot pixel buffer".into());
     }
-    // Sample directly into the bounded output: avoid allocating a full-size RGB copy.
-    let scale = (max_width.clamp(1, 1280) as f64 / w as f64)
-        .min(max_height.clamp(1, 720) as f64 / h as f64)
+    // 0 means keep native capture resolution; only cap at extreme safety ceiling.
+    let mut scale = 1.0f64;
+    if max_width > 0 {
+        scale = scale.min(max_width.min(15360) as f64 / w as f64);
+    }
+    if max_height > 0 {
+        scale = scale.min(max_height.min(8640) as f64 / h as f64);
+    }
+    scale = scale
+        .min(15360.0 / w as f64)
+        .min(8640.0 / h as f64)
         .min(1.0);
     let out_w = ((w as f64 * scale) as u32).max(1);
     let out_h = ((h as f64 * scale) as u32).max(1);
@@ -66,5 +74,11 @@ mod tests {
             .decode(encoded)
             .unwrap();
         assert_eq!(image::load_from_memory(&raw).unwrap().width(), 1);
+        // 0x0 preserves native dimensions without downscaling.
+        let native = encode(PixelProvider::RGB(2, 1, &[0; 6]), 0, 0).unwrap();
+        let raw = base64::engine::general_purpose::STANDARD
+            .decode(native)
+            .unwrap();
+        assert_eq!(image::load_from_memory(&raw).unwrap().width(), 2);
     }
 }

@@ -196,20 +196,20 @@ func (c *Client) runDesktop(msg *protocol.Message, session *desktopSession) {
 
 	fps := msg.FPS
 	if fps <= 0 {
-		fps = 30
+		fps = 60
 	}
-	if fps > 30 {
-		fps = 30
+	if fps > 240 {
+		fps = 240
 	}
 	quality := msg.Quality
 	if quality <= 0 {
-		quality = 75
+		quality = 85
 	}
-	if quality > 90 {
-		quality = 90
+	if quality > 100 {
+		quality = 100
 	}
-	if quality < 20 {
-		quality = 20
+	if quality < 1 {
+		quality = 1
 	}
 
 	sourceName := desktopSourceLabel(msg.Source)

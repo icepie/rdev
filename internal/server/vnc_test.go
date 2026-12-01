@@ -231,6 +231,8 @@ func TestVNCStreamKeySharesEquivalentRequests(t *testing.T) {
 	normalized := defaultVNCDesktopRequest()
 	normalized.FPS = defaultDesktopRequest().FPS
 	normalized.Quality = defaultDesktopRequest().Quality
+	normalized.Width = defaultDesktopRequest().Width
+	normalized.Height = defaultDesktopRequest().Height
 	if vncStreamKey("pc", request) != vncStreamKey("pc", normalized) {
 		t.Fatal("equivalent normalized VNC requests should share one stream")
 	}

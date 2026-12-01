@@ -62,13 +62,14 @@ it('classifies only the active encoder, not the selection or API name', () => {
 });
 
 it('keeps manual rates and Agent presets distinct from auto defaults', () => {
-  expect(desktopStreamRates('8', '50', true)).toEqual({fps: 30, quality: 75});
+  expect(desktopStreamRates('8', '50', true)).toEqual({fps: 60, quality: 85});
   expect(desktopStreamRates('8', '50')).toEqual({fps: 8, quality: 50});
-  expect(desktopStreamRates('bad', '')).toEqual({fps: 30, quality: 75});
-  expect(desktopStreamRates('60', '10')).toEqual({fps: 30, quality: 25});
-  expect(desktopPanelPresets(null, null)).toEqual({fps: '30', quality: '75'});
-  expect(desktopPanelPresets('20', '50')).toEqual({fps: '20', quality: '50'});
-  expect(desktopPanelPresets('13', 'bad')).toEqual({fps: '30', quality: '75'});
+  expect(desktopStreamRates('bad', '')).toEqual({fps: 60, quality: 85});
+  expect(desktopStreamRates('120', '100')).toEqual({fps: 120, quality: 100});
+  expect(desktopStreamRates('999', '10')).toEqual({fps: 240, quality: 10});
+  expect(desktopPanelPresets(null, null)).toEqual({fps: '60', quality: '90'});
+  expect(desktopPanelPresets('120', '100')).toEqual({fps: '120', quality: '100'});
+  expect(desktopPanelPresets('13', 'bad')).toEqual({fps: '60', quality: '90'});
 });
 
 it('drops only coalescable input while the desktop socket is congested',()=>{

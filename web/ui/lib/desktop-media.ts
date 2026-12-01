@@ -49,18 +49,18 @@ export function desktopStreamRates(fps: string | null, quality: string | null, a
     return value?.trim() && Number.isInteger(n) ? Math.max(min, Math.min(max, n)) : fallback;
   };
   return {
-    fps: auto ? 30 : integer(fps, 1, 30, 30),
-    quality: auto ? 75 : integer(quality, 25, 90, 75),
+    fps: auto ? 60 : integer(fps, 1, 240, 60),
+    quality: auto ? 85 : integer(quality, 1, 100, 85),
   };
 }
 
-export const desktopFPSPresets = ["4", "8", "12", "20", "30"];
-export const desktopQualityPresets = ["25", "50", "75", "90"];
+export const desktopFPSPresets = ["15", "20", "30", "60", "90", "120"];
+export const desktopQualityPresets = ["40", "60", "80", "90", "100"];
 
 export function desktopPanelPresets(fps: string | null, quality: string | null) {
   return {
-    fps: fps && desktopFPSPresets.includes(fps) ? fps : "30",
-    quality: quality && desktopQualityPresets.includes(quality) ? quality : "75",
+    fps: fps && desktopFPSPresets.includes(fps) ? fps : "60",
+    quality: quality && desktopQualityPresets.includes(quality) ? quality : "90",
   };
 }
 

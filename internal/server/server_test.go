@@ -274,7 +274,10 @@ func TestDesktopAuthPreservesAdaptiveRequest(t *testing.T) {
 			t.Errorf("%s auth lost negotiated stream settings: %+v", mode, got)
 		}
 	}
-	if got := mergeDesktopRequest(base, desktopMsg{FPS: 120}); got.FPS != 30 {
+	if got := mergeDesktopRequest(base, desktopMsg{FPS: 120}); got.FPS != 120 {
+		t.Errorf("high request FPS unexpectedly clamped: %d", got.FPS)
+	}
+	if got := mergeDesktopRequest(base, desktopMsg{FPS: 500}); got.FPS != 240 {
 		t.Errorf("uncapped request FPS: %d", got.FPS)
 	}
 }

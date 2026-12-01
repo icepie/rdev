@@ -267,31 +267,31 @@ func normalizeDesktopRequest(request protocol.Message) protocol.Message {
 		request.Format = ""
 	}
 	if request.FPS <= 0 {
-		request.FPS = 30
+		request.FPS = 60
 	}
-	if request.FPS > 30 {
-		request.FPS = 30
+	if request.FPS > 240 {
+		request.FPS = 240
 	}
 	if request.Quality <= 0 {
-		request.Quality = 75
+		request.Quality = 85
 	}
-	if request.Quality > 90 {
-		request.Quality = 90
+	if request.Quality > 100 {
+		request.Quality = 100
 	}
-	if request.Quality < 25 {
-		request.Quality = 25
+	if request.Quality < 1 {
+		request.Quality = 1
 	}
-	if request.Width <= 0 {
-		request.Width = 1600
+	if request.Width < 0 {
+		request.Width = 0
 	}
-	if request.Height <= 0 {
-		request.Height = 1000
+	if request.Height < 0 {
+		request.Height = 0
 	}
-	if request.Width > 3840 {
-		request.Width = 3840
+	if request.Width > 15360 {
+		request.Width = 15360
 	}
-	if request.Height > 2160 {
-		request.Height = 2160
+	if request.Height > 8640 {
+		request.Height = 8640
 	}
 	if request.Source == "" {
 		request.Source = "auto"

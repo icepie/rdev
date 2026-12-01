@@ -95,10 +95,10 @@ func (v *vncServer) serve(ln net.Listener) {
 
 func defaultVNCDesktopRequest() protocol.Message {
 	request := defaultDesktopRequest()
-	request.FPS = 8
-	request.Quality = 60
-	request.Width = 1600
-	request.Height = 1000
+	request.FPS = 30
+	request.Quality = 80
+	request.Width = 0
+	request.Height = 0
 	request.InputBackend = "auto"
 	return request
 }

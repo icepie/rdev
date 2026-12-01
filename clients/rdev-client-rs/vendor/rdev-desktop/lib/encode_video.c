@@ -916,7 +916,7 @@ void open_video(VideoContext* ctx, Error* err)
 			int quality = atoi(env_or_default("RDEV_VAAPI_QUALITY", "0"));
 			int64_t bit_rate = atoll(env_or_default("RDEV_VAAPI_BIT_RATE", "0"));
 			if (bit_rate <= 0)
-				bit_rate = (int64_t)ctx->width_out * ctx->height_out * 6;
+				bit_rate = (int64_t)ctx->width_out * ctx->height_out * 10;
 
 			if (try_open_vaapi_encoder(ctx, codec, rc_mode, qp, quality, bit_rate, &ret))
 			{
@@ -1050,13 +1050,12 @@ void open_video(VideoContext* ctx, Error* err)
 					av_opt_set(ctx->c->priv_data, "zerolatency", "1", 0);
 					av_opt_set(ctx->c->priv_data, "tune", "ull", 0);
 					av_opt_set(ctx->c->priv_data, "rc", "vbr", 0);
-					av_opt_set(ctx->c->priv_data, "cq", "23", 0);
+					av_opt_set(ctx->c->priv_data, "cq", env_or_default("RDEV_NVENC_CQ", "20"), 0);
 					av_opt_set(ctx->c->priv_data, "delay", "0", 0);
-					// ~0.1 bit per pixel per frame at 60 fps, matching the
-					// VAAPI default; VBR still targets cq within this cap.
+					// Generous VBR bitrate budget for crisp high-DPI desktop text and high refresh rates.
 					ctx->c->bit_rate =
-						(int64_t)ctx->width_out * ctx->height_out * 6;
-					ctx->c->rc_max_rate = ctx->c->bit_rate;
+						(int64_t)ctx->width_out * ctx->height_out * 10;
+					ctx->c->rc_max_rate = ctx->c->bit_rate * 2;
 					set_codec_params(ctx);
 
 					int ret = avcodec_open2(ctx->c, codec, NULL);
@@ -1122,7 +1121,7 @@ void open_video(VideoContext* ctx, Error* err)
 					av_opt_set(ctx->c->priv_data, "usage", "stream", 0);
 					av_opt_set(ctx->c->priv_data, "content", "desktop", 0);
 					av_opt_set(ctx->c->priv_data, "rc_mode", "cqp", 0);
-					av_opt_set(ctx->c->priv_data, "qp", "23", 0);
+					av_opt_set(ctx->c->priv_data, "qp", env_or_default("RDEV_VULKAN_QP", "20"), 0);
 					set_codec_params(ctx);
 
 					ret = avcodec_open2(ctx->c, codec, NULL);
@@ -1241,9 +1240,9 @@ void open_video(VideoContext* ctx, Error* err)
 		ctx->c->pix_fmt = AV_PIX_FMT_YUV420P;
 		av_opt_set(ctx->c->priv_data, "preset", "ultrafast", 0);
 		av_opt_set(ctx->c->priv_data, "tune", "zerolatency", 0);
-		av_opt_set(ctx->c->priv_data, "crf", env_or_default("RDEV_X264_CRF", "26"), 0);
-		av_opt_set(ctx->c->priv_data, "maxrate", env_or_default("RDEV_X264_MAXRATE", "8000k"), 0);
-		av_opt_set(ctx->c->priv_data, "bufsize", env_or_default("RDEV_X264_BUFSIZE", "12000k"), 0);
+		av_opt_set(ctx->c->priv_data, "crf", env_or_default("RDEV_X264_CRF", "22"), 0);
+		av_opt_set(ctx->c->priv_data, "maxrate", env_or_default("RDEV_X264_MAXRATE", "24000k"), 0);
+		av_opt_set(ctx->c->priv_data, "bufsize", env_or_default("RDEV_X264_BUFSIZE", "36000k"), 0);
 		set_codec_params(ctx);
 
 		ret = avcodec_open2(ctx->c, codec, NULL);

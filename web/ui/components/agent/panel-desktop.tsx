@@ -245,15 +245,17 @@ export function PanelDesktop({
   const gpuFrameRate = () =>
     gpuDesktopFrameRate(settingsRef.current.gpuFrameRate, isAndroidGpuDevice());
 
-  const gpuMaxVideoSize = () =>
-    gpuDesktopMaxVideoSize({
+  const gpuMaxVideoSize = () => {
+    const parsedScale = Number(settingsRef.current.gpuScale);
+    return gpuDesktopMaxVideoSize({
       android: isAndroidGpuDevice(),
-      scale: parseFloat(settingsRef.current.gpuScale) || 1,
-      ratio: Math.min(window.devicePixelRatio || 1, 2),
+      scale: Number.isFinite(parsedScale) ? parsedScale : 1.5,
+      ratio: Math.min(window.devicePixelRatio || 1, 3),
       viewer: viewerRef.current,
       viewportWidth: window.innerWidth,
       viewportHeight: window.innerHeight,
     });
+  };
 
   const gpuPointerTypes = () => readGpuPointerTypes(settingsRef.current);
 

@@ -91,8 +91,8 @@ function loadSettings(): Settings {
     mode: mode === "auto" || mode === "manual" ? mode : "auto",
     fps: String(rates.fps),
     quality: String(rates.quality),
-    maxWidth: localStorage.getItem(P + "width") || "1600",
-    maxHeight: localStorage.getItem(P + "height") || "1000",
+    maxWidth: localStorage.getItem(P + "width") ?? "0",
+    maxHeight: localStorage.getItem(P + "height") ?? "0",
     gpuAdvancedOpen: localStorage.getItem(GP + "advanced") === "true",
   };
 }
@@ -232,7 +232,6 @@ function DesktopSession({
     setSettingsState(settingsRef.current);
   };
   const settings = settingsState;
-  const autoRates = desktopStreamRates(null, null, true);
 
   const setStatus = (text: string, cls: StatusCls = "") => setStatusState({ text, cls });
   const setGpuVideoError = (cause: unknown) => setStatus(errMessage(cause), "err");
@@ -264,8 +263,8 @@ function DesktopSession({
     const rates = desktopStreamRates(s.fps, s.quality);
     localStorage.setItem(P + "fps", String(rates.fps));
     localStorage.setItem(P + "quality", String(rates.quality));
-    localStorage.setItem(P + "width", String(clampInt(s.maxWidth, 320, 3840, 1600)));
-    localStorage.setItem(P + "height", String(clampInt(s.maxHeight, 240, 2160, 1000)));
+    localStorage.setItem(P + "width", String(clampInt(s.maxWidth, 0, 15360, 0)));
+    localStorage.setItem(P + "height", String(clampInt(s.maxHeight, 0, 8640, 0)));
   };
 
   const saveGpuDesktopSettings = () => {
@@ -287,19 +286,21 @@ function DesktopSession({
   const gpuFrameRate = () =>
     gpuDesktopFrameRate(settingsRef.current.gpuFrameRate, isAndroidGpuDevice());
 
-  const gpuMaxVideoSize = () =>
-    gpuDesktopMaxVideoSize({
+  const gpuMaxVideoSize = () => {
+    const parsedScale = Number(settingsRef.current.gpuScale);
+    return gpuDesktopMaxVideoSize({
       android: isAndroidGpuDevice(),
-      scale: parseFloat(settingsRef.current.gpuScale) || 1,
-      ratio: Math.min(window.devicePixelRatio || 1, 2),
+      scale: Number.isFinite(parsedScale) ? parsedScale : 1.5,
+      ratio: Math.min(window.devicePixelRatio || 1, 3),
       viewer: viewerRef.current,
       viewportWidth: window.innerWidth,
       viewportHeight: window.innerHeight,
     });
+  };
 
   const updateGpuRangeLabels = () => {
     const size = gpuMaxVideoSize();
-    setGpuScaleOut(`${size.width}×${size.height}`);
+    setGpuScaleOut(size.width === 0 || size.height === 0 ? "native" : `${size.width}×${size.height}`);
     setGpuFrameRateOut(String(Math.round(gpuFrameRate())));
   };
 
@@ -321,9 +322,9 @@ function DesktopSession({
     return {
       mode: s.mode,
       source: s.source,
-      ...desktopStreamRates(s.fps, s.quality, !manual),
-      width: manual ? clampInt(s.maxWidth, 320, 3840, 1600) : adaptive.width,
-      height: manual ? clampInt(s.maxHeight, 240, 2160, 1000) : adaptive.height,
+      ...desktopStreamRates(s.fps, s.quality, false),
+      width: manual ? clampInt(s.maxWidth, 0, 15360, 0) : adaptive.width,
+      height: manual ? clampInt(s.maxHeight, 0, 8640, 0) : adaptive.height,
       inputBackend: s.inputBackend || "auto",
       showCursor: s.showCursor,
       format:
@@ -1661,21 +1662,14 @@ function DesktopSession({
                 </SelectContent>
               </Select>
             </label>
-            <fieldset
-              disabled={settings.mode !== "manual"}
-              aria-label={t("desktop.modeManual")}
-              className={cn(
-                "flex min-w-0 flex-wrap items-center gap-x-3 gap-y-2",
-                settings.mode !== "manual" && "opacity-45",
-              )}
-            >
+            <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-2">
               <label className="inline-flex items-center gap-1 whitespace-nowrap">
                 <span>{t("desktop.fps")}</span>
                 <Input
                   type="number"
                   min={1}
-                  max={30}
-                  value={settings.mode === "manual" ? settings.fps : autoRates.fps}
+                  max={240}
+                  value={settings.fps}
                   onChange={(e) => updateSettings({ fps: e.target.value })}
                   onBlur={() => {
                     updateSettings({ fps: String(desktopStreamRates(settings.fps, settings.quality).fps) });
@@ -1689,9 +1683,9 @@ function DesktopSession({
                 <span>{t("desktop.quality")}</span>
                 <Input
                   type="number"
-                  min={25}
-                  max={90}
-                  value={settings.mode === "manual" ? settings.quality : autoRates.quality}
+                  min={1}
+                  max={100}
+                  value={settings.quality}
                   onChange={(e) => updateSettings({ quality: e.target.value })}
                   onBlur={() => {
                     updateSettings({ quality: String(desktopStreamRates(settings.fps, settings.quality).quality) });
@@ -1701,37 +1695,50 @@ function DesktopSession({
                   className="h-7 w-16 px-2 text-xs"
                 />
               </label>
-              <label className="inline-flex items-center gap-1 whitespace-nowrap">
-                <span>{t("desktop.maxWidth")}</span>
-                <Input
-                  type="number"
-                  min={320}
-                  max={3840}
-                  value={settings.maxWidth}
-                  onChange={(e) => updateSettings({ maxWidth: e.target.value })}
-                  onBlur={() => {
-                    saveDesktopSettings();
-                    scheduleReconnectIfActive();
-                  }}
-                  className="h-7 w-20 px-2 text-xs"
-                />
-              </label>
-              <label className="inline-flex items-center gap-1 whitespace-nowrap">
-                <span>{t("desktop.maxHeight")}</span>
-                <Input
-                  type="number"
-                  min={240}
-                  max={2160}
-                  value={settings.maxHeight}
-                  onChange={(e) => updateSettings({ maxHeight: e.target.value })}
-                  onBlur={() => {
-                    saveDesktopSettings();
-                    scheduleReconnectIfActive();
-                  }}
-                  className="h-7 w-20 px-2 text-xs"
-                />
-              </label>
-            </fieldset>
+              <fieldset
+                disabled={settings.mode !== "manual"}
+                aria-label={t("desktop.modeManual")}
+                className={cn(
+                  "flex min-w-0 flex-wrap items-center gap-x-3 gap-y-2",
+                  settings.mode !== "manual" && "opacity-45",
+                )}
+              >
+                <label className="inline-flex items-center gap-1 whitespace-nowrap">
+                  <span>{t("desktop.maxWidth")}</span>
+                  <Input
+                    type="number"
+                    min={0}
+                    max={15360}
+                    placeholder="0"
+                    value={settings.maxWidth}
+                    onChange={(e) => updateSettings({ maxWidth: e.target.value })}
+                    onBlur={() => {
+                      updateSettings({ maxWidth: String(clampInt(settings.maxWidth, 0, 15360, 0)) });
+                      saveDesktopSettings();
+                      scheduleReconnectIfActive();
+                    }}
+                    className="h-7 w-20 px-2 text-xs"
+                  />
+                </label>
+                <label className="inline-flex items-center gap-1 whitespace-nowrap">
+                  <span>{t("desktop.maxHeight")}</span>
+                  <Input
+                    type="number"
+                    min={0}
+                    max={8640}
+                    placeholder="0"
+                    value={settings.maxHeight}
+                    onChange={(e) => updateSettings({ maxHeight: e.target.value })}
+                    onBlur={() => {
+                      updateSettings({ maxHeight: String(clampInt(settings.maxHeight, 0, 8640, 0)) });
+                      saveDesktopSettings();
+                      scheduleReconnectIfActive();
+                    }}
+                    className="h-7 w-20 px-2 text-xs"
+                  />
+                </label>
+              </fieldset>
+            </div>
           </>
         )}
 
@@ -2002,9 +2009,9 @@ function DesktopSession({
               <span>{t("desktop.gpu.resolution")}</span>
               <input
                 type="range"
-                min={0.1}
-                max={2}
-                step={0.01}
+                min={0}
+                max={4}
+                step={0.05}
                 value={settings.gpuScale}
                 onChange={(e) => {
                   updateSettings({ gpuScale: e.target.value });
@@ -2022,7 +2029,7 @@ function DesktopSession({
               <input
                 type="range"
                 min={0}
-                max={120}
+                max={240}
                 step={1}
                 value={settings.gpuFrameRate}
                 onChange={(e) => {

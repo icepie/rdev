@@ -1448,8 +1448,8 @@ fn handle_video<S: WeylusSender + Clone + 'static>(
     let mut encoder_backend = "未启动".to_string();
     let mut drm_prime_enabled = false;
 
-    let mut max_width = 1920;
-    let mut max_height = 1080;
+    let mut max_width = 0usize;
+    let mut max_height = 0usize;
     let mut frame_duration = EFFECTIVE_INIFINITY;
     let mut last_frame = Instant::now();
     let mut paused = false;
@@ -1588,10 +1588,15 @@ fn handle_video<S: WeylusSender + Clone + 'static>(
                     warn!("Skipping empty captured frame ({width_in}x{height_in})");
                     continue;
                 }
-                let scale =
-                    (max_width as f64 / width_in as f64).min(max_height as f64 / height_in as f64);
-                // limit video to 4K
-                let scale_max = (3840.0 / width_in as f64).min(2160.0 / height_in as f64);
+                let mut scale = 1.0f64;
+                if max_width > 0 {
+                    scale = scale.min(max_width as f64 / width_in as f64);
+                }
+                if max_height > 0 {
+                    scale = scale.min(max_height as f64 / height_in as f64);
+                }
+                // Safety ceiling up to 15360x8640 (supports 5K/6K/8K/ultrawide).
+                let scale_max = (15360.0 / width_in as f64).min(8640.0 / height_in as f64);
                 let scale = scale.min(scale_max);
                 let mut width_out = width_in;
                 let mut height_out = height_in;
