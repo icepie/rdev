@@ -8,7 +8,7 @@ import (
 )
 
 func restartSelf() error {
-	exe, err := os.Executable()
+	exe, err := resolveSelfExecutable()
 	if err != nil {
 		return err
 	}

@@ -236,6 +236,7 @@ async fn run(mut args: Args) -> Result<()> {
         args.id = identity::default_client_id(&args.server)?;
     }
     print_startup_summary(&args);
+    let _ = updater::capture_initial_exe();
     updater::start(updater::Config {
         version: version::VERSION,
         enabled: args.auto_update && !args.no_auto_update,
@@ -807,9 +808,12 @@ async fn handle_text(
                 .subscribe(msg.metrics_interval_ms, msg.metrics_detail);
         }
         Some(MessageType::HostInspect) => {
-            runtime
-                .telemetry
-                .handle_inspect(msg.request_id, msg.inspect_action, out_tx.clone());
+            runtime.telemetry.handle_inspect(
+                msg.request_id,
+                msg.inspect_action,
+                msg.inspect_pid,
+                out_tx.clone(),
+            );
         }
         Some(MessageType::ClientUpdate) => {
             let request_id = msg.request_id;

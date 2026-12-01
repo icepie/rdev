@@ -2,7 +2,10 @@ use std::{
     env,
     fs::File,
     path::{Path, PathBuf},
-    sync::atomic::{AtomicBool, Ordering},
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        OnceLock,
+    },
     thread,
     time::{Duration, Instant},
 };
@@ -54,6 +57,46 @@ pub struct ApplyResult {
 }
 
 static UPDATING: AtomicBool = AtomicBool::new(false);
+static INITIAL_EXE: OnceLock<PathBuf> = OnceLock::new();
+
+fn clean_self_executable_path(path: PathBuf) -> PathBuf {
+    let raw = path.to_string_lossy();
+    let trimmed = raw.strip_suffix(" (deleted)").unwrap_or(&raw);
+    let cleaned = PathBuf::from(trimmed);
+    let Some(dir) = cleaned.parent() else {
+        return cleaned;
+    };
+    let Some(mut base) = cleaned
+        .file_name()
+        .map(|s| s.to_string_lossy().into_owned())
+    else {
+        return cleaned;
+    };
+    while base.starts_with('.') && base.ends_with(".old") && base.len() > "..old".len() {
+        let unwrapped = base
+            .strip_prefix('.')
+            .and_then(|s| s.strip_suffix(".old"))
+            .unwrap_or("");
+        if unwrapped.is_empty() {
+            break;
+        }
+        base = unwrapped.to_string();
+    }
+    dir.join(base)
+}
+
+/// Capture the current executable path once at startup before any self-replace
+/// unlinks or renames the running binary (which causes `/proc/self/exe` on
+/// Linux to drift to `.old (deleted)`).
+pub fn capture_initial_exe() -> Option<PathBuf> {
+    if let Some(existing) = INITIAL_EXE.get() {
+        return Some(existing.clone());
+    }
+    let exe = env::current_exe().ok()?;
+    let cleaned = clean_self_executable_path(exe);
+    let _ = INITIAL_EXE.set(cleaned.clone());
+    Some(INITIAL_EXE.get().cloned().unwrap_or(cleaned))
+}
 
 struct UpdateGuard;
 
@@ -83,7 +126,9 @@ pub fn supports_self_update(version: &str) -> bool {
 pub fn restart_self_current() -> Result<()> {
     #[cfg(any(unix, windows))]
     {
-        let executable = env::current_exe().context("resolve current executable")?;
+        let executable = capture_initial_exe()
+            .or_else(|| env::current_exe().ok().map(clean_self_executable_path))
+            .context("resolve current executable")?;
         restart_self(&executable)
     }
     #[cfg(not(any(unix, windows)))]
@@ -301,6 +346,8 @@ pub fn check_and_apply_with_server(
         .with_context(|| format!("extract {} from {asset_name}", bin_path.display()))?;
 
     let new_exe = tmp.path().join(&bin_path);
+    // Capture the original executable path before self_replace unlinks/renames it.
+    let _ = capture_initial_exe();
     self_replace::self_replace(&new_exe).context("replace current executable")?;
 
     Ok(ApplyResult {
@@ -807,5 +854,25 @@ mod tests {
         assert!(!valid_proxy_prefix("http://192.168.1.1/"));
         assert!(!valid_proxy_prefix("ftp://proxy.example/"));
         assert!(!valid_proxy_prefix("gh-proxy.com/"));
+    }
+
+    #[test]
+    fn cleans_deleted_and_old_self_executable_paths() {
+        assert_eq!(
+            clean_self_executable_path(PathBuf::from(
+                "/var/tmp/rdev-run.abc/.rdev-client-rs.old (deleted)"
+            )),
+            PathBuf::from("/var/tmp/rdev-run.abc/rdev-client-rs")
+        );
+        assert_eq!(
+            clean_self_executable_path(PathBuf::from(
+                "/var/tmp/rdev-run.abc/..rdev-client-rs.old.old"
+            )),
+            PathBuf::from("/var/tmp/rdev-run.abc/rdev-client-rs")
+        );
+        assert_eq!(
+            clean_self_executable_path(PathBuf::from("/usr/local/bin/rdev-client-rs (deleted)")),
+            PathBuf::from("/usr/local/bin/rdev-client-rs")
+        );
     }
 }

@@ -14,6 +14,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"path/filepath"
 	"runtime"
 	"strings"
 	"sync"
@@ -71,7 +72,55 @@ type ApplyResult struct {
 	Message        string
 }
 
-var applyMu sync.Mutex
+var (
+	applyMu           sync.Mutex
+	initialExecutable string
+)
+
+func init() {
+	if exe, err := os.Executable(); err == nil && exe != "" {
+		if resolved, err := filepath.EvalSymlinks(exe); err == nil && resolved != "" {
+			exe = resolved
+		}
+		initialExecutable = cleanSelfExecutablePath(exe)
+	}
+}
+
+// cleanSelfExecutablePath strips Linux's " (deleted)" suffix and unwraps any
+// minio/selfupdate ".<name>.old" backup naming so repeated updates or post-apply
+// restarts always target the real binary path rather than a renamed/unlinked
+// ".old" path (which caused "rename .foo.old ..foo.old.old: no such file").
+func cleanSelfExecutablePath(raw string) string {
+	p := strings.TrimSpace(raw)
+	if p == "" {
+		return ""
+	}
+	p = strings.TrimSuffix(p, " (deleted)")
+	dir := filepath.Dir(p)
+	base := filepath.Base(p)
+	for strings.HasPrefix(base, ".") && strings.HasSuffix(base, ".old") && len(base) > len("..old") {
+		unwrapped := strings.TrimSuffix(strings.TrimPrefix(base, "."), ".old")
+		if unwrapped == "" {
+			break
+		}
+		base = unwrapped
+	}
+	return filepath.Join(dir, base)
+}
+
+func resolveSelfExecutable() (string, error) {
+	if initialExecutable != "" {
+		return initialExecutable, nil
+	}
+	exe, err := os.Executable()
+	if err != nil {
+		return "", err
+	}
+	if resolved, err := filepath.EvalSymlinks(exe); err == nil && resolved != "" {
+		exe = resolved
+	}
+	return cleanSelfExecutablePath(exe), nil
+}
 
 // SupportsSelfUpdate reports whether this build/version can perform verified
 // binary self-update on the current platform.
@@ -271,7 +320,16 @@ func CheckAndApplyWithOptions(ctx context.Context, cfg Config, opts Options) (Ap
 			Message:        err.Error(),
 		}, fmt.Errorf("release %s asset %s rejected: %w", targetTag, assetName, err)
 	}
-	if err := selfupdate.Apply(bytes.NewReader(data), selfupdate.Options{}); err != nil {
+	targetExe, err := resolveSelfExecutable()
+	if err != nil {
+		return ApplyResult{
+			Status:         "error",
+			CurrentVersion: "v" + current,
+			TargetVersion:  targetTag,
+			Message:        err.Error(),
+		}, fmt.Errorf("resolve executable path: %w", err)
+	}
+	if err := selfupdate.Apply(bytes.NewReader(data), selfupdate.Options{TargetPath: targetExe}); err != nil {
 		if rollbackErr := selfupdate.RollbackError(err); rollbackErr != nil {
 			return ApplyResult{
 				Status:         "error",

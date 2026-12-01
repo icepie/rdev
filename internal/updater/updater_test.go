@@ -7,10 +7,13 @@ import (
 	"errors"
 	"log"
 	"net/http"
+	"os"
 	"runtime"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/minio/selfupdate"
 )
 
 func TestNewerVersion(t *testing.T) {
@@ -194,5 +197,58 @@ func TestProxyPrefixesFiltersInsecure(t *testing.T) {
 	}
 	if !found {
 		t.Fatalf("https prefix dropped: %v", prefixes)
+	}
+}
+
+func TestCleanSelfExecutablePath(t *testing.T) {
+	cases := []struct {
+		in   string
+		want string
+	}{
+		{
+			in:   "/var/tmp/rdev-run.zCm9SMUG/rdev-client-linux-amd64",
+			want: "/var/tmp/rdev-run.zCm9SMUG/rdev-client-linux-amd64",
+		},
+		{
+			in:   "/var/tmp/rdev-run.zCm9SMUG/.rdev-client-linux-amd64.old",
+			want: "/var/tmp/rdev-run.zCm9SMUG/rdev-client-linux-amd64",
+		},
+		{
+			in:   "/var/tmp/rdev-run.zCm9SMUG/.rdev-client-linux-amd64.old (deleted)",
+			want: "/var/tmp/rdev-run.zCm9SMUG/rdev-client-linux-amd64",
+		},
+		{
+			in:   "/var/tmp/rdev-run.zCm9SMUG/..rdev-client-linux-amd64.old.old",
+			want: "/var/tmp/rdev-run.zCm9SMUG/rdev-client-linux-amd64",
+		},
+		{
+			in:   "/usr/local/bin/rdev-client (deleted)",
+			want: "/usr/local/bin/rdev-client",
+		},
+	}
+	for _, tc := range cases {
+		if got := cleanSelfExecutablePath(tc.in); got != tc.want {
+			t.Errorf("cleanSelfExecutablePath(%q) = %q, want %q", tc.in, got, tc.want)
+		}
+	}
+}
+
+func TestRepeatedSelfUpdateWithExplicitTargetPath(t *testing.T) {
+	dir := t.TempDir()
+	target := dir + "/rdev-client-linux-amd64"
+	if err := os.WriteFile(target, []byte("v1"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, body := range []string{"v2", "v3"} {
+		if err := selfupdate.Apply(strings.NewReader(body), selfupdate.Options{TargetPath: target}); err != nil {
+			t.Fatalf("Apply(%s) failed: %v", body, err)
+		}
+		got, err := os.ReadFile(target)
+		if err != nil {
+			t.Fatalf("read target after %s: %v", body, err)
+		}
+		if string(got) != body {
+			t.Fatalf("target content = %q, want %q", string(got), body)
+		}
 	}
 }
