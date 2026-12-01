@@ -141,6 +141,55 @@ pub(crate) fn parse_xml_plist_string(xml: &str, key: &str) -> Option<String> {
 
 /// Minimal dependency-free uncompressed-zlib PNG encoder for small RGBA icons (e.g. 16x16 / 32x32).
 #[cfg_attr(not(windows), allow(dead_code))]
+pub(crate) fn downscale_rgba_square(
+    src: &[u8],
+    src_w: u32,
+    src_h: u32,
+    dst_size: u32,
+) -> (u32, u32, Vec<u8>) {
+    if src_w == 0 || src_h == 0 || dst_size == 0 || (src_w <= dst_size && src_h <= dst_size) {
+        return (src_w, src_h, src.to_vec());
+    }
+    let sw = src_w as usize;
+    let sh = src_h as usize;
+    let ds = dst_size as usize;
+    let mut dst = vec![0u8; ds * ds * 4];
+    for dy in 0..ds {
+        let sy0 = dy * sh / ds;
+        let sy1 = ((dy + 1) * sh / ds).max(sy0 + 1).min(sh);
+        for dx in 0..ds {
+            let sx0 = dx * sw / ds;
+            let sx1 = ((dx + 1) * sw / ds).max(sx0 + 1).min(sw);
+            let mut r_sum: u64 = 0;
+            let mut g_sum: u64 = 0;
+            let mut b_sum: u64 = 0;
+            let mut a_sum: u64 = 0;
+            let mut count: u64 = 0;
+            for sy in sy0..sy1 {
+                for sx in sx0..sx1 {
+                    let off = (sy * sw + sx) * 4;
+                    if off + 3 < src.len() {
+                        r_sum += src[off] as u64;
+                        g_sum += src[off + 1] as u64;
+                        b_sum += src[off + 2] as u64;
+                        a_sum += src[off + 3] as u64;
+                        count += 1;
+                    }
+                }
+            }
+            if let Some(c) = std::num::NonZeroU64::new(count) {
+                let out_off = (dy * ds + dx) * 4;
+                dst[out_off] = (r_sum / c) as u8;
+                dst[out_off + 1] = (g_sum / c) as u8;
+                dst[out_off + 2] = (b_sum / c) as u8;
+                dst[out_off + 3] = (a_sum / c) as u8;
+            }
+        }
+    }
+    (dst_size, dst_size, dst)
+}
+
+#[cfg_attr(not(windows), allow(dead_code))]
 pub(crate) fn encode_rgba_png_data_uri(width: u32, height: u32, rgba: &[u8]) -> String {
     if width == 0 || height == 0 || rgba.len() != (width as usize) * (height as usize) * 4 {
         return String::new();
@@ -550,7 +599,10 @@ mod windows {
     use std::ffi::{c_int, c_void};
 
     const SHGFI_ICON: u32 = 0x0000_0100;
+    const SHGFI_LARGEICON: u32 = 0x0000_0000;
     const SHGFI_SMALLICON: u32 = 0x0000_0001;
+    const COINIT_APARTMENTTHREADED: u32 = 0x2;
+    const COINIT_DISABLE_OLE1DDE: u32 = 0x4;
     const BI_RGB: u32 = 0;
     const DIB_RGB_COLORS: u32 = 0;
 
@@ -674,21 +726,88 @@ mod windows {
             };
 
             let wide: Vec<u16> = exe_path.encode_utf16().chain(std::iter::once(0)).collect();
-            let mut shfi: ShFileInfoW = std::mem::zeroed();
-            let ok = sh_get_file_info(
-                wide.as_ptr(),
-                0,
-                &mut shfi,
-                std::mem::size_of::<ShFileInfoW>() as u32,
-                SHGFI_ICON | SHGFI_SMALLICON,
-            );
-            if ok == 0 || shfi.hicon.is_null() {
+            let mut hicon: *mut c_void = std::ptr::null_mut();
+
+            // Primary: ExtractIconExW directly extracts PE icon resources with zero COM dependency.
+            if let Ok(extract_icon_ex) = shell32.get::<unsafe extern "system" fn(
+                *const u16,
+                c_int,
+                *mut *mut c_void,
+                *mut *mut c_void,
+                u32,
+            ) -> u32>(b"ExtractIconExW\0")
+            {
+                let mut hlarge: *mut c_void = std::ptr::null_mut();
+                let mut hsmall: *mut c_void = std::ptr::null_mut();
+                let count = extract_icon_ex(wide.as_ptr(), 0, &mut hlarge, &mut hsmall, 1);
+                if count > 0 && count != u32::MAX {
+                    if !hlarge.is_null() {
+                        if !hsmall.is_null() {
+                            destroy_icon(hsmall);
+                        }
+                        hicon = hlarge;
+                    } else if !hsmall.is_null() {
+                        hicon = hsmall;
+                    }
+                }
+            }
+
+            // Fallback: COM-guarded SHGetFileInfoW for shell-associated icons.
+            if hicon.is_null() {
+                let ole32 = Library::new("ole32.dll").ok();
+                let com_inited = ole32.as_ref().is_some_and(|lib| {
+                    lib.get::<unsafe extern "system" fn(*mut c_void, u32) -> i32>(
+                        b"CoInitializeEx\0",
+                    )
+                    .ok()
+                    .map(|co_init| {
+                        let hr = co_init(
+                            std::ptr::null_mut(),
+                            COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE,
+                        );
+                        hr == 0 || hr == 1
+                    })
+                    .unwrap_or(false)
+                });
+
+                let mut shfi: ShFileInfoW = std::mem::zeroed();
+                let mut ok = sh_get_file_info(
+                    wide.as_ptr(),
+                    0,
+                    &mut shfi,
+                    std::mem::size_of::<ShFileInfoW>() as u32,
+                    SHGFI_ICON | SHGFI_LARGEICON,
+                );
+                if ok == 0 || shfi.hicon.is_null() {
+                    ok = sh_get_file_info(
+                        wide.as_ptr(),
+                        0,
+                        &mut shfi,
+                        std::mem::size_of::<ShFileInfoW>() as u32,
+                        SHGFI_ICON | SHGFI_SMALLICON,
+                    );
+                }
+                if ok != 0 && !shfi.hicon.is_null() {
+                    hicon = shfi.hicon;
+                }
+
+                if com_inited {
+                    if let Some(lib) = ole32.as_ref() {
+                        if let Ok(co_uninit) =
+                            lib.get::<unsafe extern "system" fn()>(b"CoUninitialize\0")
+                        {
+                            co_uninit();
+                        }
+                    }
+                }
+            }
+            if hicon.is_null() {
                 return String::new();
             }
 
             let mut ii: IconInfo = std::mem::zeroed();
-            let got_info = get_icon_info(shfi.hicon, &mut ii) != 0;
-            destroy_icon(shfi.hicon);
+            let got_info = get_icon_info(hicon, &mut ii) != 0;
+            destroy_icon(hicon);
             if !got_info {
                 return String::new();
             }
@@ -707,7 +826,7 @@ mod windows {
                     return String::new();
                 }
                 let (w, h) = (bmp.bm_width, bmp.bm_height);
-                if w <= 0 || h <= 0 || w > 64 || h > 64 {
+                if w <= 0 || h <= 0 || w > 256 || h > 256 {
                     return String::new();
                 }
                 let hdc = get_dc(std::ptr::null_mut());
@@ -773,7 +892,12 @@ mod windows {
                         255
                     };
                 }
-                encode_rgba_png_data_uri(w as u32, h as u32, &rgba)
+                let (out_w, out_h, out_rgba) = if w > 48 || h > 48 {
+                    downscale_rgba_square(&rgba, w as u32, h as u32, 32)
+                } else {
+                    (w as u32, h as u32, rgba)
+                };
+                encode_rgba_png_data_uri(out_w, out_h, &out_rgba)
             })();
 
             if !ii.hbm_mask.is_null() {

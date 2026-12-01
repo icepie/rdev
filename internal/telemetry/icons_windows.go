@@ -5,6 +5,7 @@ package telemetry
 import (
 	"image"
 	"image/color"
+	"runtime"
 	"strings"
 	"syscall"
 	"unsafe"
@@ -13,11 +14,13 @@ import (
 )
 
 const (
-	shgfiIcon      = 0x000000100
-	shgfiLargeIcon = 0x000000000
-	shgfiSmallIcon = 0x000000001
-	biRGB          = 0
-	dibRGBColors   = 0
+	shgfiIcon               = 0x000000100
+	shgfiLargeIcon          = 0x000000000
+	shgfiSmallIcon          = 0x000000001
+	biRGB                   = 0
+	dibRGBColors            = 0
+	coinitApartmentThreaded = 0x2
+	coinitDisableOle1DDE    = 0x4
 )
 
 type winSHFileInfoW struct {
@@ -64,7 +67,11 @@ var (
 	shell32Icons      = windows.NewLazySystemDLL("shell32.dll")
 	user32Icons       = windows.NewLazySystemDLL("user32.dll")
 	gdi32Icons        = windows.NewLazySystemDLL("gdi32.dll")
+	ole32Icons        = windows.NewLazySystemDLL("ole32.dll")
+	procExtractIconEx = shell32Icons.NewProc("ExtractIconExW")
 	procSHGetFileInfo = shell32Icons.NewProc("SHGetFileInfoW")
+	procCoInitEx      = ole32Icons.NewProc("CoInitializeEx")
+	procCoUninit      = ole32Icons.NewProc("CoUninitialize")
 	procDestroyIcon   = user32Icons.NewProc("DestroyIcon")
 	procGetIconInfo   = user32Icons.NewProc("GetIconInfo")
 	procGetDC         = user32Icons.NewProc("GetDC")
@@ -84,14 +91,52 @@ func resolveProcessIcon(_, exePath string) string {
 	})
 }
 
-func extractWindowsExeIconDataURI(exePath string) string {
+func extractWindowsHIcon(pathPtr *uint16) uintptr {
+	// Primary: ExtractIconExW reads embedded PE icon resources directly with
+	// zero COM dependency, avoiding silent SHGetFileInfoW failures on worker
+	// goroutines without an initialized STA apartment.
+	if err := procExtractIconEx.Find(); err == nil {
+		var hLarge, hSmall uintptr
+		r1, _, _ := procExtractIconEx.Call(
+			uintptr(unsafe.Pointer(pathPtr)),
+			0,
+			uintptr(unsafe.Pointer(&hLarge)),
+			uintptr(unsafe.Pointer(&hSmall)),
+			1,
+		)
+		if r1 > 0 && r1 != ^uintptr(0) {
+			if hLarge != 0 {
+				if hSmall != 0 {
+					procDestroyIcon.Call(hSmall)
+				}
+				return hLarge
+			}
+			if hSmall != 0 {
+				return hSmall
+			}
+		}
+	}
+
+	// Fallback: COM-guarded SHGetFileInfoW for executables without an embedded
+	// resource icon (shell-associated icons).
 	if err := procSHGetFileInfo.Find(); err != nil {
-		return ""
+		return 0
 	}
-	pathPtr, err := syscall.UTF16PtrFromString(exePath)
-	if err != nil {
-		return ""
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
+
+	comInitialized := false
+	if err := procCoInitEx.Find(); err == nil {
+		hr, _, _ := procCoInitEx.Call(0, coinitApartmentThreaded|coinitDisableOle1DDE)
+		// S_OK (0) or S_FALSE (1) requires matching CoUninitialize.
+		if hr == 0 || hr == 1 {
+			comInitialized = true
+		}
 	}
+	if comInitialized && procCoUninit.Find() == nil {
+		defer procCoUninit.Call()
+	}
+
 	var shfi winSHFileInfoW
 	r1, _, _ := procSHGetFileInfo.Call(
 		uintptr(unsafe.Pointer(pathPtr)),
@@ -100,22 +145,35 @@ func extractWindowsExeIconDataURI(exePath string) string {
 		unsafe.Sizeof(shfi),
 		shgfiIcon|shgfiLargeIcon,
 	)
-	if r1 == 0 || shfi.HIcon == 0 {
-		r1, _, _ = procSHGetFileInfo.Call(
-			uintptr(unsafe.Pointer(pathPtr)),
-			0,
-			uintptr(unsafe.Pointer(&shfi)),
-			unsafe.Sizeof(shfi),
-			shgfiIcon|shgfiSmallIcon,
-		)
-		if r1 == 0 || shfi.HIcon == 0 {
-			return ""
-		}
+	if r1 != 0 && shfi.HIcon != 0 {
+		return shfi.HIcon
 	}
-	defer procDestroyIcon.Call(shfi.HIcon)
+	r1, _, _ = procSHGetFileInfo.Call(
+		uintptr(unsafe.Pointer(pathPtr)),
+		0,
+		uintptr(unsafe.Pointer(&shfi)),
+		unsafe.Sizeof(shfi),
+		shgfiIcon|shgfiSmallIcon,
+	)
+	if r1 != 0 && shfi.HIcon != 0 {
+		return shfi.HIcon
+	}
+	return 0
+}
+
+func extractWindowsExeIconDataURI(exePath string) string {
+	pathPtr, err := syscall.UTF16PtrFromString(exePath)
+	if err != nil {
+		return ""
+	}
+	hIcon := extractWindowsHIcon(pathPtr)
+	if hIcon == 0 {
+		return ""
+	}
+	defer procDestroyIcon.Call(hIcon)
 
 	var ii winIconInfo
-	if ok, _, _ := procGetIconInfo.Call(shfi.HIcon, uintptr(unsafe.Pointer(&ii))); ok == 0 {
+	if ok, _, _ := procGetIconInfo.Call(hIcon, uintptr(unsafe.Pointer(&ii))); ok == 0 {
 		return ""
 	}
 	if ii.HbmMask != 0 {

@@ -35,6 +35,12 @@ type procSample struct {
 	at         time.Time
 }
 
+type procCachedMeta struct {
+	exe        string
+	user       string
+	restricted bool
+}
+
 // ProcessListResult bundles a tree-preserving process snapshot with deduplicated icons.
 type ProcessListResult struct {
 	Processes  []protocol.HostProcess
@@ -77,43 +83,50 @@ func (c *Collector) CollectProcesses(ctx context.Context, limit int) ProcessList
 		gpuByPID = c.gpu.collectProcessGPU()
 	}
 
-	procs, err := process.ProcessesWithContext(ctx)
-	if err != nil || len(procs) == 0 {
-		return ProcessListResult{}
-	}
-
 	now := time.Now()
 	prevSamples := c.snapshotProcSamples()
-	nextSamples := make(map[procKey]procSample, len(procs))
 
-	type procEntry struct {
-		row  protocol.HostProcess
-		proc *process.Process
-	}
-
-	all := make([]procEntry, 0, len(procs))
-	byPID := make(map[int32]int, len(procs))
+	var all []protocol.HostProcess
+	var byPID map[int32]int
 	restrictedCount := 0
 
-	for _, p := range procs {
-		if ctx.Err() != nil {
-			break
+	if platformAll, platformSamples, platformRestricted, ok := collectPlatformProcesses(ctx, c, gpuByPID, prevSamples, now); ok {
+		all = platformAll
+		restrictedCount = platformRestricted
+		c.storeProcSamples(platformSamples)
+		byPID = make(map[int32]int, len(all))
+		for i := range all {
+			byPID[all[i].PID] = i
 		}
-		row, sample, ok := collectOneProcess(ctx, p, gpuByPID[p.Pid], prevSamples, now, false)
-		if !ok {
-			restrictedCount++
-			continue
+	} else {
+		procs, err := process.ProcessesWithContext(ctx)
+		if err != nil || len(procs) == 0 {
+			return ProcessListResult{}
 		}
-		if row.Restricted {
-			restrictedCount++
+		nextSamples := make(map[procKey]procSample, len(procs))
+		all = make([]protocol.HostProcess, 0, len(procs))
+		byPID = make(map[int32]int, len(procs))
+
+		for _, p := range procs {
+			if ctx.Err() != nil {
+				break
+			}
+			row, sample, ok := collectOneProcess(ctx, p, gpuByPID[p.Pid], prevSamples, now, false)
+			if !ok {
+				restrictedCount++
+				continue
+			}
+			if row.Restricted {
+				restrictedCount++
+			}
+			if sample != nil {
+				nextSamples[procKey{pid: row.PID, startTime: row.StartTime}] = *sample
+			}
+			byPID[row.PID] = len(all)
+			all = append(all, row)
 		}
-		if sample != nil {
-			nextSamples[procKey{pid: row.PID, startTime: row.StartTime}] = *sample
-		}
-		byPID[row.PID] = len(all)
-		all = append(all, procEntry{row: row, proc: p})
+		c.storeProcSamples(nextSamples)
 	}
-	c.storeProcSamples(nextSamples)
 
 	totalCount := len(all)
 	if totalCount == 0 {
@@ -126,24 +139,24 @@ func (c *Collector) CollectProcesses(ctx context.Context, limit int) ProcessList
 		order[i] = i
 	}
 	sort.Slice(order, func(a, b int) bool {
-		return compareHostProcess(all[order[a]].row, all[order[b]].row)
+		return compareHostProcess(all[order[a]], all[order[b]])
 	})
 
 	selected := make(map[int32]bool, minInt(totalCount, limit))
 	if totalCount <= limit {
-		for _, entry := range all {
-			selected[entry.row.PID] = true
+		for i := range all {
+			selected[all[i].PID] = true
 		}
 	} else {
 		// Seed with top active processes.
 		for _, idx := range order[:limit] {
-			selected[all[idx].row.PID] = true
+			selected[all[idx].PID] = true
 		}
 		// Build children map so direct children of top active parents stay visible.
 		childrenOf := make(map[int32][]int32)
-		for _, entry := range all {
-			if entry.row.PPID > 0 && entry.row.PPID != entry.row.PID {
-				childrenOf[entry.row.PPID] = append(childrenOf[entry.row.PPID], entry.row.PID)
+		for i := range all {
+			if all[i].PPID > 0 && all[i].PPID != all[i].PID {
+				childrenOf[all[i].PPID] = append(childrenOf[all[i].PPID], all[i].PID)
 			}
 		}
 		hardCap := limit + 80
@@ -159,7 +172,7 @@ func (c *Collector) CollectProcesses(ctx context.Context, limit int) ProcessList
 				if !ok {
 					break
 				}
-				ppid := all[idx].row.PPID
+				ppid := all[idx].PPID
 				if ppid <= 0 || ppid == cur {
 					break
 				}
@@ -178,7 +191,7 @@ func (c *Collector) CollectProcesses(ctx context.Context, limit int) ProcessList
 			if len(selected) >= hardCap {
 				break
 			}
-			for _, childPID := range childrenOf[all[idx].row.PID] {
+			for _, childPID := range childrenOf[all[idx].PID] {
 				if len(selected) >= hardCap {
 					break
 				}
@@ -188,28 +201,41 @@ func (c *Collector) CollectProcesses(ctx context.Context, limit int) ProcessList
 	}
 
 	out := make([]protocol.HostProcess, 0, len(selected))
-	icons := make(map[string]string)
-	resolvedKeys := make(map[string]bool)
-
 	for _, idx := range order {
-		entry := all[idx]
-		if !selected[entry.row.PID] {
+		if !selected[all[idx].PID] {
 			continue
 		}
-		r := entry.row
-		key := processIconKey(r.Name, r.AppName, r.Exe)
+		out = append(out, all[idx])
+	}
+
+	// Enrich selected processes (e.g. Windows exe/user via PROCESS_QUERY_LIMITED_INFORMATION)
+	// before computing icon keys and extracting icons.
+	enrichSelectedPlatformProcesses(ctx, c, out)
+	if restrictedCount == 0 {
+		for i := range out {
+			if out[i].Restricted {
+				restrictedCount++
+			}
+		}
+	}
+
+	icons := make(map[string]string)
+	resolvedKeys := make(map[string]bool)
+	iconDeadline := time.Now().Add(2500 * time.Millisecond)
+
+	for i := range out {
+		key := processIconKey(out[i].Name, out[i].AppName, out[i].Exe)
 		if key != "" {
-			if !resolvedKeys[key] && len(resolvedKeys) < maxProcessIcons && ctx.Err() == nil {
+			if !resolvedKeys[key] && len(resolvedKeys) < maxProcessIcons && time.Now().Before(iconDeadline) {
 				resolvedKeys[key] = true
-				if icon := resolveProcessIcon(r.Name, r.Exe); icon != "" {
+				if icon := resolveProcessIcon(out[i].Name, out[i].Exe); icon != "" {
 					icons[key] = icon
 				}
 			}
 			if _, ok := icons[key]; ok {
-				r.IconKey = key
+				out[i].IconKey = key
 			}
 		}
-		out = append(out, r)
 	}
 
 	if len(icons) == 0 {
@@ -308,22 +334,17 @@ func (c *Collector) ProcessDetail(ctx context.Context, pid int32) (*protocol.Hos
 
 	// Scan direct children of pid.
 	var children []protocol.HostProcess
-	if allProcs, err := process.ProcessesWithContext(ctx); err == nil {
-		for _, cp := range allProcs {
-			if ctx.Err() != nil {
-				break
-			}
-			if cp.Pid == pid {
-				continue
-			}
-			ppid, err := cp.PpidWithContext(ctx)
-			if err != nil || ppid != pid {
-				continue
-			}
-			if crow, _, cok := collectOneProcess(ctx, cp, gpuByPID[cp.Pid], prevSamples, now, false); cok {
-				attachIcon(&crow)
-				children = append(children, crow)
-			}
+	for _, childPID := range findDirectChildPIDs(ctx, pid) {
+		if ctx.Err() != nil {
+			break
+		}
+		cp, err := process.NewProcessWithContext(ctx, childPID)
+		if err != nil {
+			continue
+		}
+		if crow, _, cok := collectOneProcess(ctx, cp, gpuByPID[childPID], prevSamples, now, false); cok {
+			attachIcon(&crow)
+			children = append(children, crow)
 		}
 	}
 	sort.Slice(children, func(i, j int) bool {
@@ -491,6 +512,31 @@ func (c *Collector) storeProcSamples(next map[procKey]procSample) {
 	}
 	c.mu.Lock()
 	c.procSamples = next
+	c.mu.Unlock()
+}
+
+func (c *Collector) snapshotProcMeta() map[procKey]procCachedMeta {
+	if c == nil {
+		return nil
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if len(c.procMeta) == 0 {
+		return nil
+	}
+	cp := make(map[procKey]procCachedMeta, len(c.procMeta))
+	for k, v := range c.procMeta {
+		cp[k] = v
+	}
+	return cp
+}
+
+func (c *Collector) storeProcMeta(next map[procKey]procCachedMeta) {
+	if c == nil || len(next) == 0 {
+		return
+	}
+	c.mu.Lock()
+	c.procMeta = next
 	c.mu.Unlock()
 }
 
