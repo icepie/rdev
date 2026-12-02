@@ -35,6 +35,7 @@ func (s *Server) HandleAPI(w http.ResponseWriter, r *http.Request) {
 		Desktop        *protocol.DesktopCapabilities `json:"desktop,omitempty"`
 		GPUDesktop     bool                          `json:"gpuDesktop,omitempty"`
 		CanSelfUpdate  bool                          `json:"canSelfUpdate,omitempty"`
+		Region         *DeviceRegion                 `json:"region,omitempty"`
 		Metrics        *protocol.MetricsSummary      `json:"metrics,omitempty"`
 	}
 
@@ -76,6 +77,7 @@ func (s *Server) HandleAPI(w http.ResponseWriter, r *http.Request) {
 			FileOperations: c.FileOperations,
 			GPUDesktop:     s.clientGPUDesktopAvailable(c),
 			CanSelfUpdate:  c.CanSelfUpdate,
+			Region:         s.resolveClientRegion(c),
 			Metrics:        c.telemetrySummary(),
 		}
 		if includePasswords {
@@ -176,6 +178,7 @@ func (s *Server) HandleTerminalAPI(w http.ResponseWriter, r *http.Request) {
 		Desktop        *protocol.DesktopCapabilities `json:"desktop,omitempty"`
 		GPUDesktop     bool                          `json:"gpuDesktop,omitempty"`
 		CanSelfUpdate  bool                          `json:"canSelfUpdate,omitempty"`
+		Region         *DeviceRegion                 `json:"region,omitempty"`
 		Metrics        *protocol.MetricsSummary      `json:"metrics,omitempty"`
 	}
 
@@ -196,6 +199,7 @@ func (s *Server) HandleTerminalAPI(w http.ResponseWriter, r *http.Request) {
 			FileOperations: c.FileOperations,
 			GPUDesktop:     s.clientGPUDesktopAvailable(c),
 			CanSelfUpdate:  c.CanSelfUpdate,
+			Region:         s.resolveClientRegion(c),
 			Metrics:        c.telemetrySummary(),
 		})
 	}

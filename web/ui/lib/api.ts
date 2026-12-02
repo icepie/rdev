@@ -311,6 +311,15 @@ export interface HostProcessDetail {
   wakeupsPerSec?: number;
 }
 
+export interface DeviceRegion {
+  countryCode: string;
+  city?: string;
+  cityZh?: string;
+  label?: string;
+  source?: "manual" | "geoip" | "lan" | string;
+  ip?: string;
+}
+
 export interface DeviceTelemetrySnapshot {
   device: string;
   displayName?: string;
@@ -318,6 +327,7 @@ export interface DeviceTelemetrySnapshot {
   os?: string;
   version?: string;
   connectedAt?: string;
+  region?: DeviceRegion | null;
   profile?: HostProfile | null;
   latest?: HostMetrics | null;
   history?: HostMetrics[];
@@ -352,6 +362,7 @@ export interface DeviceInfo {
   connectedAt: string;
   remoteAddr?: string;
   canSelfUpdate?: boolean;
+  region?: DeviceRegion | null;
   metrics?: MetricsSummary | null;
   [k: string]: unknown;
 }

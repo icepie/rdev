@@ -84,9 +84,15 @@ func requestClientIP(r *http.Request) string {
 	}
 	ip := net.ParseIP(host)
 	if ip != nil && ip.IsLoopback() {
-		// Behind a local reverse proxy (e.g. Caddy on 127.0.0.1), the proxy
-		// appends the real client IP at the end of X-Forwarded-For. Taking the
-		// rightmost entry prevents spoofing via a client-supplied XFF prefix.
+		// Behind a local reverse proxy (e.g. Caddy, Nginx, or cloudflared on
+		// 127.0.0.1), prefer CF-Connecting-IP when present, then the rightmost
+		// valid X-Forwarded-For entry (preventing client-supplied XFF spoofing),
+		// then X-Real-IP.
+		if cfip := strings.TrimSpace(r.Header.Get("CF-Connecting-IP")); cfip != "" {
+			if parsed := net.ParseIP(cfip); parsed != nil {
+				return parsed.String()
+			}
+		}
 		if xff := strings.TrimSpace(r.Header.Get("X-Forwarded-For")); xff != "" {
 			parts := strings.Split(xff, ",")
 			for i := len(parts) - 1; i >= 0; i-- {

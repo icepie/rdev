@@ -48,8 +48,10 @@ import {
 } from "../components/tooltip";
 import { DisclosureBody } from "../components/disclosure-body";
 import { Icon } from "../components/icon";
+import { CountryFlag, formatRegionTooltip } from "../components/country-flag";
 import { OsIcon } from "../components/os-icon";
 import { deviceOsProps } from "../components/os-icon-paths";
+import { RegionDialog, type RegionDialogTarget } from "../components/region-dialog";
 import { CodeBlock } from "../components/code-block";
 import { SegmentedControl } from "../components/segmented-control";
 import { Switch } from "../components/switch";
@@ -57,6 +59,7 @@ import { MetricMeter } from "../components/monitor/metric-meter";
 import { StatusDot } from "../components/monitor/status-dot";
 import { formatRate, formatUptime } from "../components/monitor/format";
 import { useCopy } from "../lib/clipboard";
+import { getRegionName, matchesRegionQuery, normalizeRegionCode } from "../lib/regions";
 import { COARSE_POINTER_HEADER_ICON_BUTTON_CLASS } from "../components/coarse-pointer-sizing";
 
 /* ── Server endpoint helpers (ported from web/index.html) ── */
@@ -85,7 +88,7 @@ interface DesktopCaps {
 
 type ClientFlavor = "go" | "rs";
 type DeviceViewMode = "table" | "grid";
-type DeviceSortKey = "default" | "name" | "cpu" | "memory" | "disk" | "net" | "version";
+type DeviceSortKey = "default" | "name" | "region" | "cpu" | "memory" | "disk" | "net" | "version";
 
 const DASHBOARD_VIEW_KEY = "rdev.dashboard.viewMode";
 
@@ -308,10 +311,14 @@ function DesktopBadge({
 /* ── Page ── */
 
 export function DashboardPage() {
-  const { t } = useI18n();
+  const i18n = useI18n();
+  const t = i18n.t;
+  const lang = i18n.lang || "en";
   const { open: openMobileNav } = useContext(MobileNavContext);
   const { devices, loading: devicesLoading, error: devicesError, refresh: refreshDevices, poll: pollDevices } = useDevices();
   const [deviceQuery, setDeviceQuery] = useState("");
+  const [regionFilter, setRegionFilter] = useState("");
+  const [regionTarget, setRegionTarget] = useState<RegionDialogTarget | null>(null);
   const [viewMode, setViewMode] = useState<DeviceViewMode>(() => {
     try {
       return localStorage.getItem(DASHBOARD_VIEW_KEY) === "grid" ? "grid" : "table";
@@ -619,21 +626,50 @@ export function DashboardPage() {
     }
   }, [handleUpdateDevice, outdatedDevices]);
 
+  const regionCounts = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const d of devices) {
+      const code = normalizeRegionCode(d.region?.countryCode);
+      if (code) counts.set(code, (counts.get(code) ?? 0) + 1);
+    }
+    return [...counts.entries()]
+      .sort((a, b) => (b[1] !== a[1] ? b[1] - a[1] : a[0].localeCompare(b[0])))
+      .map(([code, count]) => ({ code, count, name: getRegionName(code, lang) }));
+  }, [devices, lang]);
+
+  useEffect(() => {
+    if (regionFilter && !regionCounts.some((item) => item.code === regionFilter)) {
+      setRegionFilter("");
+    }
+  }, [regionCounts, regionFilter]);
+
   const normalizedDeviceQuery = deviceQuery.trim().toLowerCase();
+  const isFiltered = Boolean(normalizedDeviceQuery || regionFilter);
   const visibleDevices = useMemo(() => {
-    const filtered = normalizedDeviceQuery
-      ? devices.filter((d) =>
-          [d.id, d.displayName, d.os, d.version, d.metrics?.osName].some((v) =>
+    let filtered = devices;
+    if (regionFilter) {
+      filtered = filtered.filter((d) => normalizeRegionCode(d.region?.countryCode) === regionFilter);
+    }
+    if (normalizedDeviceQuery) {
+      filtered = filtered.filter(
+        (d) =>
+          [d.id, d.displayName, d.os, d.osName, d.version, d.metrics?.osName].some((v) =>
             v?.toLowerCase().includes(normalizedDeviceQuery),
-          ),
-        )
-      : devices;
+          ) || matchesRegionQuery(d.region, normalizedDeviceQuery),
+      );
+    }
     if (sortKey === "default") return filtered;
     const dir = sortDesc ? -1 : 1;
     return filtered.slice().sort((a, b) => {
       switch (sortKey) {
         case "name":
           return (a.displayName || a.id).localeCompare(b.displayName || b.id) * dir;
+        case "region": {
+          const ar = normalizeRegionCode(a.region?.countryCode) || "ZZZ";
+          const br = normalizeRegionCode(b.region?.countryCode) || "ZZZ";
+          if (ar !== br) return ar.localeCompare(br) * dir;
+          return (a.displayName || a.id).localeCompare(b.displayName || b.id) * dir;
+        }
         case "cpu":
           return ((a.metrics?.cpu ?? -1) - (b.metrics?.cpu ?? -1)) * dir;
         case "memory":
@@ -654,7 +690,7 @@ export function DashboardPage() {
           return 0;
       }
     });
-  }, [devices, normalizedDeviceQuery, sortKey, sortDesc]);
+  }, [devices, normalizedDeviceQuery, regionFilter, sortKey, sortDesc]);
 
   const totalSessions = useMemo(
     () => devices.reduce((sum, d) => sum + Number(d.sessions ?? 0), 0),
@@ -770,7 +806,7 @@ export function DashboardPage() {
             <Icon name="Radio" className="size-4 text-muted-foreground" />
             <span>{t("index.onlineDevices")}</span>
             <span className="rounded-full bg-surface-recessed px-2 py-0.5 text-2xs font-medium tabular-nums text-muted-foreground">
-              {normalizedDeviceQuery ? `${visibleDevices.length}/${devices.length}` : devices.length}
+              {isFiltered ? `${visibleDevices.length}/${devices.length}` : devices.length}
             </span>
           </CardTitle>
           <div className={cn("flex flex-wrap items-center gap-2", (devices.length > 0 || deviceQuery.length > 0) && "w-full sm:w-auto")}>
@@ -824,6 +860,51 @@ export function DashboardPage() {
             </Button>
           </div>
         </CardHeader>
+
+        {regionCounts.length > 0 && (
+          <div
+            role="group"
+            aria-label={t("region.filterLabel")}
+            data-region-filter-bar=""
+            className="scrollbar-none flex items-center gap-1.5 overflow-x-auto border-b border-border-seam/70 bg-surface-raised/35 px-4 py-2"
+          >
+            <button
+              type="button"
+              aria-pressed={regionFilter === ""}
+              onClick={() => setRegionFilter("")}
+              className={cn(
+                "inline-flex h-7 shrink-0 cursor-pointer items-center gap-1.5 rounded-full border px-2.5 text-xs transition-colors",
+                regionFilter === ""
+                  ? "border-primary/40 bg-primary/10 font-medium text-foreground"
+                  : "border-border-seam bg-card text-muted-foreground hover:bg-state-hover hover:text-foreground",
+              )}
+            >
+              <span>{t("region.all")}</span>
+              <span className="font-mono text-2xs tabular-nums opacity-75">{devices.length}</span>
+            </button>
+            {regionCounts.map((item) => {
+              const active = regionFilter === item.code;
+              return (
+                <button
+                  key={item.code}
+                  type="button"
+                  aria-pressed={active}
+                  onClick={() => setRegionFilter(active ? "" : item.code)}
+                  className={cn(
+                    "inline-flex h-7 shrink-0 cursor-pointer items-center gap-1.5 rounded-full border px-2.5 text-xs transition-colors",
+                    active
+                      ? "border-primary/40 bg-primary/10 font-medium text-foreground"
+                      : "border-border-seam bg-card text-muted-foreground hover:bg-state-hover hover:text-foreground",
+                  )}
+                >
+                  <CountryFlag code={item.code} />
+                  <span>{item.name}</span>
+                  <span className="font-mono text-2xs tabular-nums opacity-75">{item.count}</span>
+                </button>
+              );
+            })}
+          </div>
+        )}
 
         {updateNotice && (
           <div
@@ -897,11 +978,11 @@ export function DashboardPage() {
                   </>
                 ) : (
                   <>
-                    <Icon name={normalizedDeviceQuery ? "Search" : "Radio"} className="size-8 opacity-30" />
+                    <Icon name={isFiltered ? "Search" : "Radio"} className="size-8 opacity-30" />
                     <span className="text-sm">
                       {devicesError
                         ? t("common.error")
-                        : normalizedDeviceQuery
+                        : isFiltered
                           ? t("rail.noMatches")
                           : t("index.waitingDevices")}
                     </span>
@@ -933,12 +1014,23 @@ export function DashboardPage() {
                         className="flex min-w-0 items-center gap-2 font-semibold hover:underline"
                       >
                         <StatusDot online pulse className="size-2.5" />
+                        {d.region?.countryCode && (
+                          <Tooltip>
+                            <TooltipTrigger asChild>
+                              <span className="inline-flex shrink-0">
+                                <CountryFlag code={d.region.countryCode} />
+                              </span>
+                            </TooltipTrigger>
+                            <TooltipContent>{formatRegionTooltip(d.region, lang, t)}</TooltipContent>
+                          </Tooltip>
+                        )}
                         <OsIcon {...deviceOsProps(d)} className="size-4 shrink-0 text-muted-foreground" />
                         <span className="min-w-0">
                           <span className="block truncate text-sm text-foreground">{d.displayName || d.id}</span>
                           <span className="block truncate text-2xs font-normal text-muted-foreground">
                             {[
                               d.displayName && d.displayName !== d.id ? d.id : "",
+                              d.region?.label || "",
                               d.version || d.metrics?.osName || "",
                             ]
                               .filter(Boolean)
@@ -1092,6 +1184,18 @@ export function DashboardPage() {
                                 {t("index.navMonitor")}
                               </Link>
                             </DropdownMenuItem>
+                            <DropdownMenuItem
+                              onSelect={() =>
+                                setRegionTarget({
+                                  id: d.id,
+                                  displayName: d.displayName,
+                                  region: d.region ?? null,
+                                })
+                              }
+                            >
+                              <Icon name="Globe" />
+                              {t("region.set")}
+                            </DropdownMenuItem>
                             <DropdownMenuItem disabled={isUpdating} onSelect={() => handleUpdateDevice(d)}>
                               <Icon name={isUpdating ? "Spinner" : "ArrowUp"} />
                               {hasUpdate
@@ -1187,11 +1291,11 @@ export function DashboardPage() {
                       </>
                     ) : (
                       <>
-                        <Icon name={normalizedDeviceQuery ? "Search" : "Radio"} className="size-8 opacity-30" />
+                        <Icon name={isFiltered ? "Search" : "Radio"} className="size-8 opacity-30" />
                         <span className="text-sm">
                           {devicesError
                             ? t("common.error")
-                            : normalizedDeviceQuery
+                            : isFiltered
                               ? t("rail.noMatches")
                               : t("index.waitingDevices")}
                         </span>
@@ -1220,12 +1324,29 @@ export function DashboardPage() {
                       title={d.displayName && d.displayName !== d.id ? `${d.displayName} (${d.id})` : d.id}
                     >
                       <StatusDot online />
+                      {d.region?.countryCode && (
+                        <Tooltip>
+                          <TooltipTrigger asChild>
+                            <span className="inline-flex shrink-0">
+                              <CountryFlag code={d.region.countryCode} />
+                            </span>
+                          </TooltipTrigger>
+                          <TooltipContent>{formatRegionTooltip(d.region, lang, t)}</TooltipContent>
+                        </Tooltip>
+                      )}
                       <OsIcon {...deviceOsProps(d)} className="size-4 shrink-0 text-muted-foreground" />
                       <span className="min-w-0">
                         <span className="block truncate text-foreground">{d.displayName || d.id}</span>
-                        {d.displayName && d.displayName !== d.id && (
-                          <span className="block truncate font-mono text-2xs font-normal text-muted-foreground">{d.id}</span>
-                        )}
+                        {(d.displayName && d.displayName !== d.id) || d.region?.label ? (
+                          <span className="block truncate font-mono text-2xs font-normal text-muted-foreground">
+                            {[
+                              d.displayName && d.displayName !== d.id ? d.id : "",
+                              d.region?.label || "",
+                            ]
+                              .filter(Boolean)
+                              .join(" · ")}
+                          </span>
+                        ) : null}
                       </span>
                     </Link>
                   </TableCell>
@@ -1400,6 +1521,18 @@ export function DashboardPage() {
                               <Icon name="BarChart" />
                               {t("index.navMonitor")}
                             </Link>
+                          </DropdownMenuItem>
+                          <DropdownMenuItem
+                            onSelect={() =>
+                              setRegionTarget({
+                                id: d.id,
+                                displayName: d.displayName,
+                                region: d.region ?? null,
+                              })
+                            }
+                          >
+                            <Icon name="Globe" />
+                            {t("region.set")}
                           </DropdownMenuItem>
                           <DropdownMenuItem disabled={isUpdating} onSelect={() => handleUpdateDevice(d)}>
                             <Icon name={isUpdating ? "Spinner" : "ArrowUp"} />
@@ -1777,6 +1910,11 @@ export function DashboardPage() {
         </DisclosureBody>
       </Card>
 
+      <RegionDialog
+        target={regionTarget}
+        onClose={() => setRegionTarget(null)}
+        onSaved={() => refreshDevices()}
+      />
     </div>
   );
 }

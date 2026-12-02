@@ -23,6 +23,7 @@ import { Button } from "../components/button";
 import { Card, CardContent } from "../components/card";
 import { DisclosureBody } from "../components/disclosure-body";
 import { Icon } from "../components/icon";
+import { RegionDialog, type RegionDialogTarget } from "../components/region-dialog";
 import { MobileSidebarTrigger, SplitPageShell } from "../components/split-layout";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "../components/tabs";
 import { MetricChartCard, type ChartPoint } from "../components/monitor/chart-card";
@@ -69,10 +70,13 @@ function appendBounded(list: HostMetrics[], sample: HostMetrics, maxLen: number)
 }
 
 export function MonitorPage() {
-  const { t } = useI18n();
-  const { devices } = useDevices();
+  const i18n = useI18n();
+  const t = i18n.t;
+  const lang = i18n.lang || "en";
+  const { devices, refresh: refreshDevices } = useDevices();
   const [params, setParams] = useSearchParams();
   const [copiedId, copy] = useCopy();
+  const [regionTarget, setRegionTarget] = useState<RegionDialogTarget | null>(null);
 
   const selectedDevice = params.get("device") || "";
   const [timeRange, setTimeRange] = useState<MonitorTimeRange>("2m");
@@ -775,6 +779,15 @@ export function MonitorPage() {
               liveState={liveState}
               os={effectiveOS}
               version={effectiveVersion}
+              region={currentDeviceRecord?.region ?? snapshot?.region ?? null}
+              lang={lang}
+              onEditRegion={() =>
+                setRegionTarget({
+                  id: selectedDevice,
+                  displayName,
+                  region: currentDeviceRecord?.region ?? snapshot?.region ?? null,
+                })
+              }
               profile={profile}
               latest={latest}
               timeRange={timeRange}
@@ -955,6 +968,16 @@ export function MonitorPage() {
           </div>
         )}
       </div>
+      <RegionDialog
+        target={regionTarget}
+        onClose={() => setRegionTarget(null)}
+        onSaved={(devId, nextRegion) => {
+          if (devId === selectedDevice) {
+            setSnapshot((prev) => (prev ? { ...prev, region: nextRegion } : prev));
+          }
+          refreshDevices();
+        }}
+      />
     </SplitPageShell>
   );
 }

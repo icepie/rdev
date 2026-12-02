@@ -375,6 +375,7 @@ func (s *Server) HandleDeviceTelemetry(w http.ResponseWriter, r *http.Request) {
 		"os":          clientOS(client),
 		"version":     client.Version,
 		"connectedAt": client.ConnectedAt.Format(time.RFC3339),
+		"region":      s.resolveClientRegion(client),
 		"profile":     profile,
 		"latest":      latest,
 		"history":     history,

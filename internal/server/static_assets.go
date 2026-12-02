@@ -17,6 +17,7 @@ import (
 // Keep this in sync with the explicit eight-character hashes in vite.config.ts.
 // HTML and installer scripts are deliberately never immutable.
 var immutableStaticName = regexp.MustCompile(`^assets/(?:[^/]+/)*[^/]+-[A-Za-z0-9_-]{8}\.(?:js|mjs|css|woff2?|ttf|otf|svg|png|jpe?g|gif|webp|avif|ico|wasm)$`)
+var flagStaticName = regexp.MustCompile(`^flags/[a-z]{2}\.svg$`)
 
 // serveStatic serves build-time .br/.gz siblings, never compressing on a request.
 // Ranges address bytes of the selected representation, including encoded bytes.
@@ -155,6 +156,8 @@ func serveStatic(w http.ResponseWriter, r *http.Request, files fs.FS, name strin
 	}
 	if immutableStaticName.MatchString(name) {
 		w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
+	} else if flagStaticName.MatchString(name) {
+		w.Header().Set("Cache-Control", "public, max-age=86400")
 	}
 	http.ServeContent(w, r, name, info.ModTime(), content)
 }

@@ -14,6 +14,7 @@ import (
 	"sync"
 	"time"
 
+	"rdev/internal/geoip"
 	"rdev/internal/protocol"
 
 	"github.com/lxzan/gws"
@@ -80,6 +81,8 @@ type ClientConn struct {
 	ReconnectProof    string
 	Version           string
 	OS                string
+	RemoteIP          string
+	Geo               *geoip.Info
 	Conn              *gws.Conn
 	Transport         DeviceTransport
 	ConnectedAt       time.Time
@@ -216,6 +219,11 @@ type Server struct {
 	// DataDir/agent/sessions. AgentSessionTTL <= 0 disables persistence and
 	// the TTL cleanup entirely.
 	DataDir         string
+	GeoIPPath       string
+	geoResolver     *geoip.Resolver
+	geoOnce         sync.Once
+	regions         *deviceRegionStore
+	regionsOnce     sync.Once
 	AgentSessionTTL time.Duration
 	identity        *identityRegistry
 	identityOnce    sync.Once
@@ -310,6 +318,8 @@ func (h *wsHandler) handleRegister(socket *gws.Conn, msg *protocol.Message) {
 		ReconnectProof:    msg.ReconnectProof,
 		Version:           msg.ClientVersion,
 		OS:                msg.ClientOS,
+		RemoteIP:          remoteIPStr,
+		Geo:               h.srv.lookupClientGeo(remoteIPStr),
 		Conn:              socket,
 		Transport:         &wsDeviceTransport{conn: socket},
 		ConnectedAt:       time.Now(),

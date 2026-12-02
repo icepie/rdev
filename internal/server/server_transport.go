@@ -483,6 +483,8 @@ func (s *Server) registerStreamClient(transport DeviceTransport, msg *protocol.M
 		ReconnectProof:    msg.ReconnectProof,
 		Version:           msg.ClientVersion,
 		OS:                msg.ClientOS,
+		RemoteIP:          remoteIP,
+		Geo:               s.lookupClientGeo(remoteIP),
 		Transport:         transport,
 		ConnectedAt:       time.Now(),
 		Password:          msg.Password,

@@ -1,10 +1,12 @@
 import type { ReactNode } from "react";
 import { Link } from "react-router-dom";
-import type { HostMetrics, HostProfile } from "../../lib/api";
+import type { DeviceRegion, HostMetrics, HostProfile } from "../../lib/api";
+import { formatRegionLabel } from "../../lib/regions";
 import { cn } from "../../lib/utils";
 import { Badge } from "../badge";
 import { Button } from "../button";
 import { Card } from "../card";
+import { CountryFlag, formatRegionTooltip } from "../country-flag";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -33,6 +35,9 @@ export function MonitorInfoBar({
   liveState = online ? "live" : "offline",
   os,
   version,
+  region,
+  lang = "en",
+  onEditRegion,
   profile,
   latest,
   timeRange,
@@ -56,6 +61,9 @@ export function MonitorInfoBar({
   liveState?: MonitorLiveState;
   os?: string;
   version?: string;
+  region?: DeviceRegion | null;
+  lang?: string;
+  onEditRegion?: () => void;
   profile?: HostProfile | null;
   latest?: HostMetrics | null;
   timeRange: MonitorTimeRange;
@@ -120,7 +128,15 @@ export function MonitorInfoBar({
       ? `${localIps[0]} (+${localIps.length - 1})`
       : localIps[0];
 
-  const specs: { key: string; icon?: string; isOs?: boolean; value: string; tooltip?: string }[] = [
+  const regionText = formatRegionLabel(region, lang);
+  const regionTooltip = formatRegionTooltip(region, lang, t);
+
+  const specs: { key: string; icon?: string; isOs?: boolean; isRegion?: boolean; onClick?: () => void; value: string; tooltip?: string }[] = [
+    ...(regionText
+      ? [{ key: "region", isRegion: true, value: regionText, tooltip: regionTooltip || t("region.set"), onClick: onEditRegion }]
+      : onEditRegion
+        ? [{ key: "region", icon: "Globe", value: t("region.set"), tooltip: t("region.set"), onClick: onEditRegion }]
+        : []),
     ...(profile?.hostname && profile.hostname !== displayName && profile.hostname !== deviceId
       ? [{ key: "host", icon: "Monitor", value: profile.hostname, tooltip: profile.hostModel }]
       : []),
@@ -358,24 +374,35 @@ export function MonitorInfoBar({
               <span className="inline-flex max-w-full items-center gap-1.5 truncate sm:max-w-64">
                 {spec.isOs ? (
                   <OsIcon os={profile?.os || os} osName={profile?.osName} osId={profile?.osId} className="size-3.5 shrink-0" />
+                ) : spec.isRegion ? (
+                  <CountryFlag code={region?.countryCode} showFallback />
                 ) : (
                   spec.icon && <Icon name={spec.icon} className="size-3.5 shrink-0 opacity-75" />
                 )}
                 <span className="truncate">{spec.value}</span>
               </span>
             );
+            const triggerEl = spec.onClick ? (
+              <button
+                type="button"
+                onClick={spec.onClick}
+                className="inline-flex max-w-full cursor-pointer items-center rounded px-1 -mx-1 transition-colors hover:bg-state-hover hover:text-foreground"
+              >
+                {inner}
+              </button>
+            ) : (
+              <span tabIndex={spec.tooltip ? 0 : undefined} className="inline-flex max-w-full cursor-default hover:text-foreground">
+                {inner}
+              </span>
+            );
             return spec.tooltip ? (
               <Tooltip key={spec.key}>
-                <TooltipTrigger asChild>
-                  <span tabIndex={0} className="inline-flex max-w-full cursor-default hover:text-foreground">
-                    {inner}
-                  </span>
-                </TooltipTrigger>
+                <TooltipTrigger asChild>{triggerEl}</TooltipTrigger>
                 <TooltipContent>{spec.tooltip}</TooltipContent>
               </Tooltip>
             ) : (
               <span key={spec.key} className="inline-flex max-w-full">
-                {inner}
+                {triggerEl}
               </span>
             );
           })}

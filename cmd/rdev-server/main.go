@@ -29,6 +29,7 @@ func main() {
 		kcpAddr              = ":8082"
 		sshAddr              = ":2222"
 		dataDir              = ""
+		geoIPDB              = ""
 		releaseDir           = ""
 		adminToken           = ""
 		maxSessions          = 0
@@ -77,6 +78,11 @@ func main() {
 		case "--data", "-d":
 			if i+1 < len(os.Args) {
 				dataDir = os.Args[i+1]
+				i++
+			}
+		case "--geoip-db":
+			if i+1 < len(os.Args) {
+				geoIPDB = os.Args[i+1]
 				i++
 			}
 		case "--release-dir":
@@ -192,6 +198,7 @@ Options:
   --kcp       KCP/UDP client listen address for control and GPU tunnel (default :8082)
   --ssh, -s   SSH listen address (default :2222)
   --data, -d  Data directory for host key & authorized_keys (default ~/.rdev)
+  --geoip-db  Custom GeoIP MMDB path (MaxMind/IPinfo/DB-IP; default: <data>/geoip.mmdb or built-in DB; env RDEV_GEOIP_DB)
   --release-dir  Serve client release assets from <dir>/<tag>/<asset> locally,
              disabling all GitHub/mirror downloads (latest = highest tag dir)
   --admin-token, -t  Token for Web UI APIs, terminal, batch, upload (default: random, printed at startup; env RDEV_ADMIN_TOKEN)
@@ -261,6 +268,9 @@ Examples:
 	}
 	if env := os.Getenv("RDEV_PUBLIC_SERVER"); env != "" {
 		publicServer = env
+	}
+	if geoIPDB == "" {
+		geoIPDB = os.Getenv("RDEV_GEOIP_DB")
 	}
 	if env := os.Getenv("RDEV_UPDATE_INTERVAL"); env != "" {
 		if d, err := time.ParseDuration(env); err == nil && d > 0 {
@@ -342,6 +352,8 @@ Examples:
 	srv.AgentModel = agentModel
 	srv.AgentMaxTurns = agentMaxTurns
 	srv.DataDir = dataDir
+	srv.GeoIPPath = geoIPDB
+	srv.InitGeoIP()
 	srv.AgentSessionTTL = agentSessionTTL
 	if releaseDir != "" {
 		if info, err := os.Stat(releaseDir); err != nil || !info.IsDir() {
@@ -446,6 +458,7 @@ Examples:
 	mux.HandleFunc("/monitor", srv.StaticPageHandler("app.html"))
 	mux.HandleFunc("/api/clients", srv.HandleAPI)
 	mux.HandleFunc("/api/clients/events", srv.HandleDeviceEvents)
+	mux.HandleFunc("/api/clients/region", srv.HandleClientRegionAPI)
 	mux.HandleFunc("/api/clients/update", srv.HandleClientUpdate)
 	mux.HandleFunc("/api/telemetry", srv.HandleDeviceTelemetry)
 	mux.HandleFunc("/api/telemetry/stream", srv.HandleDeviceTelemetryStream)

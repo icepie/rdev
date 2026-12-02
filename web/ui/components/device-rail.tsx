@@ -4,8 +4,10 @@ import { useI18n } from "../lib/i18n";
 import { cn } from "../lib/utils";
 import { Input } from "./input";
 import { Icon } from "./icon";
+import { CountryFlag } from "./country-flag";
 import { OsIcon } from "./os-icon";
 import { deviceOsProps } from "./os-icon-paths";
+import { matchesRegionQuery } from "../lib/regions";
 import { SIDEBAR_ROW_CLASS } from "./workspace-sidebar";
 
 /* Left device-list rail shared by the Terminal / Files / Desktop pages,
@@ -30,7 +32,8 @@ export function DeviceRail({
   const search = query.trim().toLocaleLowerCase();
   const visibleDevices = devices.filter((device) =>
     device.id.toLocaleLowerCase().includes(search) ||
-    device.displayName?.toLocaleLowerCase().includes(search),
+    device.displayName?.toLocaleLowerCase().includes(search) ||
+    matchesRegionQuery(device.region, search),
   );
   const selectedOffline = Boolean(
     selectedDevice && !loading && !error && !devices.some((device) => device.id === selectedDevice),
@@ -130,6 +133,9 @@ export function DeviceRail({
               {...deviceOsProps(d)}
               className="size-3.5 shrink-0 text-subtle-foreground"
             />
+            {d.region?.countryCode && (
+              <CountryFlag code={d.region.countryCode} className="h-[12px] w-[16px]" />
+            )}
             <span className="min-w-0 flex-1 truncate">{d.displayName && d.displayName !== d.id ? `${d.displayName} (${d.id})` : d.id}</span>
             <span
               className="size-1.5 shrink-0 rounded-full bg-success"
