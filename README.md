@@ -427,3 +427,4 @@ curl -sL https://your-server/run.sh | sh -s -- wss://your-server --client rs
 
 - [Agent 工作区、上下文压缩、定时任务、后台任务与服务端设备路由](docs/agent-workspace.md)
 - [统一 UI 风格与响应式规则](docs/ui-style-guide.md)
+- [仪表盘增量指标、大规模列表与性能验收](docs/dashboard-telemetry.md)

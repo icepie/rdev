@@ -11,6 +11,63 @@ import (
 	"rdev/internal/protocol"
 )
 
+// Registration metadata is immutable after publication. Snapshot only pointers
+// under the registry lock; session counters and telemetry own their own locks.
+func (s *Server) snapshotClients() []*ClientConn {
+	s.mu.RLock()
+	clients := make([]*ClientConn, 0, len(s.clients))
+	for _, c := range s.clients {
+		clients = append(clients, c)
+	}
+	s.mu.RUnlock()
+	return clients
+}
+
+func (s *Server) sortedClients() []*ClientConn {
+	clients := s.snapshotClients()
+	sort.Slice(clients, func(i, j int) bool { return clients[i].ID < clients[j].ID })
+	return clients
+}
+
+type deviceInfo struct {
+	ID             string                        `json:"id"`
+	DisplayName    string                        `json:"displayName"`
+	RequestedID    string                        `json:"requestedId,omitempty"`
+	ConnectedAt    string                        `json:"connectedAt"`
+	Version        string                        `json:"version,omitempty"`
+	OS             string                        `json:"os,omitempty"`
+	OSName         string                        `json:"osName,omitempty"`
+	OSID           string                        `json:"osId,omitempty"`
+	HasPassword    bool                          `json:"hasPassword"`
+	FileOperations []string                      `json:"fileOperations,omitempty"`
+	Desktop        *protocol.DesktopCapabilities `json:"desktop,omitempty"`
+	GPUDesktop     bool                          `json:"gpuDesktop,omitempty"`
+	CanSelfUpdate  bool                          `json:"canSelfUpdate,omitempty"`
+	Region         *DeviceRegion                 `json:"region,omitempty"`
+	Metrics        *protocol.MetricsSummary      `json:"metrics,omitempty"`
+}
+
+func (s *Server) describeDevice(c *ClientConn) deviceInfo {
+	osName, osID := c.telemetryOSInfo()
+	return deviceInfo{
+		ID:             c.ID,
+		DisplayName:    clientDisplayName(c),
+		RequestedID:    c.RequestedID,
+		ConnectedAt:    c.ConnectedAt.Format(time.RFC3339),
+		Version:        c.Version,
+		OS:             clientOS(c),
+		OSName:         osName,
+		OSID:           osID,
+		HasPassword:    c.Password != "",
+		Desktop:        cloneDesktopCapabilities(c.Desktop),
+		FileOperations: c.FileOperations,
+		GPUDesktop:     s.clientGPUDesktopAvailable(c),
+		CanSelfUpdate:  c.CanSelfUpdate,
+		Region:         s.resolveClientRegion(c),
+		Metrics:        c.telemetrySummary(),
+	}
+}
+
 // HandleAPI returns the list of connected clients as JSON
 func (s *Server) HandleAPI(w http.ResponseWriter, r *http.Request) {
 	if !s.requireAuth(w, r) {
@@ -18,25 +75,11 @@ func (s *Server) HandleAPI(w http.ResponseWriter, r *http.Request) {
 	}
 
 	type clientInfo struct {
-		ID             string                        `json:"id"`
-		DisplayName    string                        `json:"displayName"`
-		RequestedID    string                        `json:"requestedId,omitempty"`
-		InstanceID     string                        `json:"instanceId,omitempty"`
-		Version        string                        `json:"version,omitempty"`
-		OS             string                        `json:"os,omitempty"`
-		OSName         string                        `json:"osName,omitempty"`
-		OSID           string                        `json:"osId,omitempty"`
-		ConnectedAt    string                        `json:"connectedAt"`
-		Sessions       int                           `json:"sessions"`
-		Forwards       int                           `json:"forwards"`
-		HasPassword    bool                          `json:"hasPassword"`
-		Password       string                        `json:"password,omitempty"`
-		FileOperations []string                      `json:"fileOperations,omitempty"`
-		Desktop        *protocol.DesktopCapabilities `json:"desktop,omitempty"`
-		GPUDesktop     bool                          `json:"gpuDesktop,omitempty"`
-		CanSelfUpdate  bool                          `json:"canSelfUpdate,omitempty"`
-		Region         *DeviceRegion                 `json:"region,omitempty"`
-		Metrics        *protocol.MetricsSummary      `json:"metrics,omitempty"`
+		deviceInfo
+		InstanceID string `json:"instanceId,omitempty"`
+		Sessions   int    `json:"sessions"`
+		Forwards   int    `json:"forwards"`
+		Password   string `json:"password,omitempty"`
 	}
 
 	/* ?passwords=1 includes each device's access password: the endpoint is
@@ -45,58 +88,21 @@ func (s *Server) HandleAPI(w http.ResponseWriter, r *http.Request) {
 	includePasswords := r.URL.Query().Get("passwords") == "1"
 	liveTelemetry := r.URL.Query().Get("live") == "1"
 
-	s.mu.RLock()
-	clients := make([]clientInfo, 0, len(s.clients))
-	var liveClients []*ClientConn
-	if liveTelemetry {
-		liveClients = make([]*ClientConn, 0, len(s.clients))
-	}
-	for _, c := range s.clients {
-		if liveTelemetry {
-			liveClients = append(liveClients, c)
-		}
+	snapshot := s.sortedClients()
+	clients := make([]clientInfo, 0, len(snapshot))
+	for _, c := range snapshot {
+		info := clientInfo{deviceInfo: s.describeDevice(c), InstanceID: c.InstanceID}
 		c.mu.Lock()
-		n := len(c.Sessions)
-		f := len(c.Forwards)
+		info.Sessions, info.Forwards = len(c.Sessions), len(c.Forwards)
 		c.mu.Unlock()
-		osName, osID := c.telemetryOSInfo()
-		info := clientInfo{
-			ID:             c.ID,
-			DisplayName:    clientDisplayName(c),
-			RequestedID:    c.RequestedID,
-			InstanceID:     c.InstanceID,
-			Version:        c.Version,
-			OS:             clientOS(c),
-			OSName:         osName,
-			OSID:           osID,
-			ConnectedAt:    c.ConnectedAt.Format(time.RFC3339),
-			Sessions:       n,
-			Forwards:       f,
-			HasPassword:    c.Password != "",
-			Desktop:        cloneDesktopCapabilities(c.Desktop),
-			FileOperations: c.FileOperations,
-			GPUDesktop:     s.clientGPUDesktopAvailable(c),
-			CanSelfUpdate:  c.CanSelfUpdate,
-			Region:         s.resolveClientRegion(c),
-			Metrics:        c.telemetrySummary(),
-		}
 		if includePasswords {
 			info.Password = c.Password
 		}
 		clients = append(clients, info)
 	}
-	s.mu.RUnlock()
-
-	if liveTelemetry && len(liveClients) > 0 {
-		s.touchDashboardTelemetry(liveClients)
+	if liveTelemetry {
+		s.touchDashboardTelemetry(snapshot)
 	}
-
-	sort.Slice(clients, func(i, j int) bool {
-		if clients[i].ID != clients[j].ID {
-			return clients[i].ID < clients[j].ID
-		}
-		return clients[i].ConnectedAt < clients[j].ConnectedAt
-	})
 
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(clients)
@@ -161,55 +167,11 @@ func (s *Server) HandleTerminalAPI(w http.ResponseWriter, r *http.Request) {
 	if !s.requireAuth(w, r) {
 		return
 	}
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-
-	type deviceInfo struct {
-		ID             string                        `json:"id"`
-		DisplayName    string                        `json:"displayName"`
-		RequestedID    string                        `json:"requestedId,omitempty"`
-		ConnectedAt    string                        `json:"connectedAt"`
-		Version        string                        `json:"version,omitempty"`
-		OS             string                        `json:"os,omitempty"`
-		OSName         string                        `json:"osName,omitempty"`
-		OSID           string                        `json:"osId,omitempty"`
-		HasPassword    bool                          `json:"hasPassword"`
-		FileOperations []string                      `json:"fileOperations,omitempty"`
-		Desktop        *protocol.DesktopCapabilities `json:"desktop,omitempty"`
-		GPUDesktop     bool                          `json:"gpuDesktop,omitempty"`
-		CanSelfUpdate  bool                          `json:"canSelfUpdate,omitempty"`
-		Region         *DeviceRegion                 `json:"region,omitempty"`
-		Metrics        *protocol.MetricsSummary      `json:"metrics,omitempty"`
+	snapshot := s.sortedClients()
+	devices := make([]deviceInfo, 0, len(snapshot))
+	for _, c := range snapshot {
+		devices = append(devices, s.describeDevice(c))
 	}
-
-	devices := make([]deviceInfo, 0, len(s.clients))
-	for _, c := range s.clients {
-		osName, osID := c.telemetryOSInfo()
-		devices = append(devices, deviceInfo{
-			ID:             c.ID,
-			DisplayName:    clientDisplayName(c),
-			RequestedID:    c.RequestedID,
-			ConnectedAt:    c.ConnectedAt.Format(time.RFC3339),
-			Version:        c.Version,
-			OS:             clientOS(c),
-			OSName:         osName,
-			OSID:           osID,
-			HasPassword:    c.Password != "",
-			Desktop:        cloneDesktopCapabilities(c.Desktop),
-			FileOperations: c.FileOperations,
-			GPUDesktop:     s.clientGPUDesktopAvailable(c),
-			CanSelfUpdate:  c.CanSelfUpdate,
-			Region:         s.resolveClientRegion(c),
-			Metrics:        c.telemetrySummary(),
-		})
-	}
-
-	sort.Slice(devices, func(i, j int) bool {
-		if devices[i].ID != devices[j].ID {
-			return devices[i].ID < devices[j].ID
-		}
-		return devices[i].ConnectedAt < devices[j].ConnectedAt
-	})
 
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(devices)

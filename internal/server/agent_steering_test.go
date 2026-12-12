@@ -148,6 +148,7 @@ func TestAgentSteeringContinuesAfterBackgroundWait(t *testing.T) {
 	}))
 	defer provider.Close()
 	srv := &Server{Agent: &AgentConfig{Providers: []AgentProvider{{ID: "p", BaseURL: provider.URL, APIKey: "fixture", Models: []AgentModelConfig{{ID: "m"}}}}}, AgentMaxTurns: 4}
+	t.Cleanup(srv.StopAgentMaintenance)
 	entry, err := srv.agentSessionFor(agentServerDeviceID, &ClientConn{ID: agentServerDeviceID})
 	if err != nil {
 		t.Fatal(err)

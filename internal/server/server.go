@@ -188,6 +188,7 @@ type Server struct {
 	agentSessionsMu         sync.Mutex
 	agentSessions           map[string]*agentSessionEntry // per-device agent state, owned by the server
 	agentEvictOnce          sync.Once
+	agentMaintenance        agentMaintenance
 	agentWG                 sync.WaitGroup // server-owned agent goroutines (turns/probes)
 
 	// Public config (set by main) for API/UI

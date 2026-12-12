@@ -333,7 +333,7 @@ func (s *Server) newAgentThreadLocked(entry *agentSessionEntry, threadID string,
 // becomes current (cold start; after that the in-memory entry is the source
 // of truth).
 func (s *Server) agentSessionFor(deviceID string, client *ClientConn) (*agentSessionEntry, error) {
-	s.agentEvictOnce.Do(func() { go s.agentEvictionLoop() })
+	s.agentEvictOnce.Do(func() { s.agentMaintenance.hourly(false, s.evictIdleAgentSessions) })
 	s.agentSessionsMu.Lock()
 	defer s.agentSessionsMu.Unlock()
 	if s.agentSessions == nil {
@@ -543,36 +543,31 @@ func (s *Server) agentBroadcastData(entry *agentSessionEntry, data []byte) {
 	}
 }
 
-// agentEvictionLoop hourly drops idle entries (no running turn, no attached
-// browser); the next connect cold-starts again from the JSONL history.
-func (s *Server) agentEvictionLoop() {
-	ticker := time.NewTicker(time.Hour)
-	defer ticker.Stop()
-	for range ticker.C {
-		s.agentSessionsMu.Lock()
-		for id, entry := range s.agentSessions {
-			busy := entry.worktreeBusy
-			for _, th := range entry.threads {
-				if th.running || th.autonomyPending || th.turnCtx != nil || len(th.queue) > 0 || (th.jobs != nil && (th.jobs.Running() || th.jobs.pendingPersistence())) {
-					busy = true
-					break
-				}
+// Idle entries cold-start from history when the next browser attaches.
+func (s *Server) evictIdleAgentSessions() {
+	s.agentSessionsMu.Lock()
+	for id, entry := range s.agentSessions {
+		busy := entry.worktreeBusy
+		for _, th := range entry.threads {
+			if th.running || th.autonomyPending || th.turnCtx != nil || len(th.queue) > 0 || (th.jobs != nil && (th.jobs.Running() || th.jobs.pendingPersistence())) {
+				busy = true
+				break
 			}
-			// Recently active entries stay: a browser may reconnect and
-			// expect the warm session (30 min grace).
-			if busy || len(entry.subs) > 0 || time.Since(entry.lastActive) < 30*time.Minute {
-				continue
-			}
-			for _, th := range entry.threads {
-				if th.jobs != nil {
-					th.jobs.Close()
-					th.jobs = nil
-				}
-			}
-			delete(s.agentSessions, id)
 		}
-		s.agentSessionsMu.Unlock()
+		// Recently active entries stay: a browser may reconnect and
+		// expect the warm session (30 min grace).
+		if busy || len(entry.subs) > 0 || time.Since(entry.lastActive) < 30*time.Minute {
+			continue
+		}
+		for _, th := range entry.threads {
+			if th.jobs != nil {
+				th.jobs.Close()
+				th.jobs = nil
+			}
+		}
+		delete(s.agentSessions, id)
 	}
+	s.agentSessionsMu.Unlock()
 }
 
 // agentThreadListLocked snapshots entry's threads, most recently updated

@@ -1,3 +1,4 @@
+import { desktopKeyboardRelease, useDesktopReconnect, useDesktopVideoResources } from "../lib/desktop-session";
 import {
   attachDesktopMediaSource,
   desktopDecoderStatus,
@@ -27,6 +28,7 @@ import {
   gpuDesktopMaxVideoSize,
   inputBackendLabel,
   loadDesktopSettings,
+  persistDesktopSettings,
   persistGpuDesktopSettings,
   sourceLabel,
   type ClipCaps,
@@ -200,10 +202,11 @@ function DesktopSession({
 
   const drawingRef = useRef(false);
   const pendingFrameRef = useRef<{ data: ArrayBuffer; connection: number; socket: WebSocket | null } | null>(null);
-  const reconnectTimerRef = useRef<number | undefined>(undefined);
+  const { reconnectTimerRef, desktopReconnectDelayRef, schedule } = useDesktopReconnect({
+    manual: manualDisconnectRef, sequence: connSeqRef, mode: connModeRef, device: deviceRef,
+  });
   const resizeTimerRef = useRef<number | undefined>(undefined);
   const lastAdaptiveSizeRef = useRef<{ width: number; height: number } | null>(null);
-  const desktopReconnectDelayRef = useRef(1000);
 
   const frameCountRef = useRef(0);
   const frameBytesRef = useRef(0);
@@ -215,15 +218,12 @@ function DesktopSession({
   const h264 = () => (h264Ref.current ??= new DesktopH264Decoder(paintImage, fallbackToMjpeg));
   const [desktopInput] = useState(() => new DesktopCanvasInput());
 
-  const gpuMediaSourceRef = useRef<MediaSource | null>(null);
-  const gpuMediaCleanupRef = useRef<(() => void) | null>(null);
-  const gpuSourceBufferRef = useRef<SourceBuffer | null>(null);
-  const gpuQueueRef = useRef<ArrayBuffer[]>([]);
+  const {
+    gpuMediaSourceRef, gpuMediaCleanupRef, gpuSourceBufferRef, gpuQueueRef,
+    gpuVideoDecoderRef, gpuVideoModeRef, gpuNeedKeyFrameRef, attachMedia, disposeVideo,
+  } = useDesktopVideoResources(videoRef);
   const gpuLastPointerRef = useRef(new Map<number, { x: number; y: number }>());
   const gpuHeldKeysRef = useRef(new Map<string, Record<string, unknown>>());
-  const gpuVideoDecoderRef = useRef<VideoDecoder | null>(null);
-  const gpuVideoModeRef = useRef<"mse" | "webcodecs">("mse");
-  const gpuNeedKeyFrameRef = useRef(false);
   const gpuLastStatsAtRef = useRef(0);
   const frameStatsAtRef = useRef(0);
   const gpuComposingRef = useRef(false);
@@ -262,16 +262,7 @@ function DesktopSession({
     const s = settingsRef.current;
     if (deviceRef.current) localStorage.setItem(P + "device", deviceRef.current);
     localStorage.setItem(P + "mode", s.mode);
-    localStorage.setItem(P + "source", s.source);
-    localStorage.setItem(P + "encoderBackend", s.encoderBackend);
-    localStorage.setItem(P + "decoderMode", s.decoderMode);
-    localStorage.setItem(P + "inputBackend", s.inputBackend);
-    localStorage.setItem(P + "fit", s.fit);
-    localStorage.setItem(P + "control", String(s.control));
-    localStorage.setItem(P + "showCursor", String(s.showCursor));
-    localStorage.setItem(P + "pointerLock", String(s.pointerLock));
-    localStorage.setItem(P + "globalMouse", String(s.globalMouse));
-    localStorage.setItem(P + "clipboardSyncMode", s.clipboardMode);
+    persistDesktopSettings(P, s);
     const rates = desktopStreamRates(s.fps, s.quality);
     localStorage.setItem(P + "fps", String(rates.fps));
     localStorage.setItem(P + "quality", String(rates.quality));
@@ -557,35 +548,7 @@ function DesktopSession({
 
   const closeGPUVideo = () => {
     setGpuEncoderStatus("");
-    gpuMediaCleanupRef.current?.();
-    gpuMediaCleanupRef.current = null;
-    gpuQueueRef.current = [];
-    gpuSourceBufferRef.current = null;
-    const ms = gpuMediaSourceRef.current;
-    if (ms && ms.readyState === "open") {
-      try {
-        ms.endOfStream();
-      } catch {
-        /* ignore */
-      }
-    }
-    if (gpuVideoDecoderRef.current) {
-      try {
-        gpuVideoDecoderRef.current.close();
-      } catch {
-        /* ignore */
-      }
-    }
-    gpuVideoDecoderRef.current = null;
-    gpuVideoModeRef.current = "mse";
-    gpuNeedKeyFrameRef.current = false;
-    gpuMediaSourceRef.current = null;
-    const video = videoRef.current;
-    if (video) {
-      if (video.src) URL.revokeObjectURL(video.src);
-      video.removeAttribute("src");
-      video.load();
-    }
+    disposeVideo();
     setGpuDisplay("none");
   };
 
@@ -641,8 +604,7 @@ function DesktopSession({
     statsStartedAtRef.current = performance.now();
     lastFrameAtRef.current = 0;
     setGpuDisplay("video");
-    const video = videoRef.current;
-    if (video) video.src = URL.createObjectURL(ms);
+    attachMedia(ms);
     gpuMediaCleanupRef.current = attachDesktopMediaSource(ms, {
       current: () => gpuMediaSourceRef.current === ms && gpuVideoModeRef.current === "mse",
       supported: (mime) => MS.isTypeSupported(mime),
@@ -810,58 +772,17 @@ function DesktopSession({
 
   /* ── Connect / disconnect ── */
 
-  const nextDesktopReconnectDelay = () => {
-    const base = desktopReconnectDelayRef.current;
-    desktopReconnectDelayRef.current = Math.min(30000, desktopReconnectDelayRef.current * 2);
-    const spread = Math.max(1, Math.floor(base / 5));
-    return base - spread + Math.floor(Math.random() * (spread * 2 + 1));
-  };
-
   const scheduleDesktopReconnect = (dev: string, connID: number) => {
-    const mode = connModeRef.current;
-    if (manualDisconnectRef.current || connID !== connSeqRef.current || !mode || dev !== deviceRef.current)
-      return;
-    const delay = nextDesktopReconnectDelay();
-    clearTimeout(reconnectTimerRef.current);
-    reconnectTimerRef.current = window.setTimeout(() => {
-      if (
-        !manualDisconnectRef.current &&
-        connID === connSeqRef.current &&
-        connModeRef.current === mode && dev === deviceRef.current
-      ) {
-        if (mode === "gpu") connectGPUDesktop(dev, true);
-        else void connect(false, true);
-      }
-    }, delay);
+    schedule(dev, connID, mode => {
+      if (mode === "gpu") connectGPUDesktop(dev, true);
+      else void connect(false, true);
+    });
   };
 
-  const desktopReleaseKeyboard = () => {
-    const ws = wsRef.current;
-    if (connModeRef.current !== "desktop" || !ws || ws.readyState !== WebSocket.OPEN) {
-      desktopInput.clear();
-      return;
-    }
-    try {
-      const release = (input: Record<string, unknown>) => ws.send(JSON.stringify({ op: "input", ...input }));
-      desktopInput.release(release);
-    } catch (e) {
-      setStatus(errMessage(e), "err");
-    }
-  };
-
-  const gpuReleaseKeyboard = () => {
-    const ws = wsRef.current;
-    if (connModeRef.current !== "gpu" || !ws || ws.readyState !== WebSocket.OPEN) {
-      gpuHeldKeysRef.current.clear();
-      return;
-    }
-    for (const held of gpuHeldKeysRef.current.values())
-      gpuSend({
-        KeyboardEvent: { ...held, event_type: "up", ctrl: false, alt: false, shift: false, meta: false },
-      });
-    gpuHeldKeysRef.current.clear();
-    gpuSend("ReleaseKeyboard");
-  };
+  const { desktopReleaseKeyboard, gpuReleaseKeyboard } = desktopKeyboardRelease({
+    socket: wsRef, mode: connModeRef, input: desktopInput, held: gpuHeldKeysRef,
+    sendGPU: gpuSend, onError: error => setStatus(errMessage(error), "err"),
+  });
 
   function disconnect() {
     manualDisconnectRef.current = true;
@@ -869,6 +790,7 @@ function DesktopSession({
     gpuReleaseKeyboard();
     connSeqRef.current++;
     clearTimeout(reconnectTimerRef.current);
+    clearTimeout(resizeTimerRef.current);
     rtcSessionRef.current = "";
     gpuRTCSourceNamesRef.current = null;
     rtcRef.current?.close();
@@ -1397,7 +1319,6 @@ function DesktopSession({
     pollClipboardSync,
     scheduleAdaptiveReconnect,
     updateGpuRangeLabels,
-    closeGPUVideo,
   });
   apiRef.current = {
     connect,
@@ -1414,7 +1335,6 @@ function DesktopSession({
     pollClipboardSync,
     scheduleAdaptiveReconnect,
     updateGpuRangeLabels,
-    closeGPUVideo,
   };
 
   /* ── Canvas/overlay listeners: elements unmount with connMode, so re-attach. ── */
@@ -1509,12 +1429,14 @@ function DesktopSession({
       clearTimeout(reconnectTimerRef.current);
       clearTimeout(resizeTimerRef.current);
       clipboard.stop();
+      h264Ref.current?.close();
+      disposeVideo();
       if (wsRef.current) {
         wsRef.current.close();
         wsRef.current = null;
       }
-      // Media listeners are page-lifetime state, not socket-lifetime state.
-      apiRef.current.closeGPUVideo();
+      rtcRef.current?.close();
+      rtcRef.current = null;
     },
     [],
   );

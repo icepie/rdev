@@ -51,7 +51,7 @@ export function RegionDialog({
 
   useEffect(() => {
     if (!target) return;
-    setSelectedCode(normalizeRegionCode(target.region?.countryCode));
+    setSelectedCode(target.region?.source === "manual" ? normalizeRegionCode(target.region.countryCode) : "");
     setLabel(target.region?.label || "");
     setQuery("");
     setError("");
@@ -80,20 +80,11 @@ export function RegionDialog({
         label: label.trim(),
       });
       onSaved?.(target.id, res.region);
-      onClose();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : t("common.error"));
-      setSaving(false);
-    }
-  };
-
-  const handleResetAuto = async () => {
-    if (!target || saving) return;
-    setSaving(true);
-    setError("");
-    try {
-      const res = await updateDeviceRegion(target.id, { clear: true });
-      onSaved?.(target.id, res.region);
+      if (res.error) {
+        setError(t("region.syncFailed"));
+        setSaving(false);
+        return;
+      }
       onClose();
     } catch (err) {
       setError(err instanceof Error ? err.message : t("common.error"));
@@ -121,17 +112,31 @@ export function RegionDialog({
           </DialogDescription>
         </DialogHeader>
 
-        <div className="space-y-3 py-1">
+        <fieldset disabled={saving} className="min-w-0 space-y-3 py-1">
           {/* Quick-pick popular regions */}
           <div className="space-y-1.5">
             <Label className="text-xs text-muted-foreground">{t("region.quickPick")}</Label>
             <div className="flex flex-wrap gap-1.5">
+              <Button
+                type="button"
+                size="sm"
+                variant={!selectedCode ? "default" : "outline"}
+                aria-pressed={!selectedCode}
+                onClick={() => setSelectedCode("")}
+                className="h-7 text-xs"
+              >
+                {t("region.sourceAuto")}
+                {target?.region?.source !== "manual" && target?.region?.countryCode
+                  ? ` · ${getRegionName(target.region.countryCode, lang)}`
+                  : ""}
+              </Button>
               {POPULAR_REGION_CODES.map((code) => {
                 const active = selectedCode === code;
                 return (
                   <button
                     key={code}
                     type="button"
+                    aria-pressed={active}
                     onClick={() => setSelectedCode(code)}
                     className={cn(
                       "inline-flex cursor-pointer items-center gap-1.5 rounded-md border px-2 py-1 text-xs transition-colors",
@@ -180,6 +185,7 @@ export function RegionDialog({
                       <button
                         key={opt.code}
                         type="button"
+                        aria-pressed={active}
                         onClick={() => setSelectedCode(opt.code)}
                         className={cn(
                           "flex cursor-pointer items-center gap-2 rounded px-2 py-1.5 text-left text-xs transition-colors",
@@ -219,7 +225,7 @@ export function RegionDialog({
               {error}
             </p>
           )}
-        </div>
+        </fieldset>
 
         <DialogFooter className="flex-col-reverse gap-2 sm:flex-row sm:items-center sm:justify-between">
           <Button
@@ -227,11 +233,11 @@ export function RegionDialog({
             variant="ghost"
             size="sm"
             disabled={saving}
-            onClick={handleResetAuto}
+            onClick={() => { setSelectedCode(""); setLabel(""); setQuery(""); }}
             className="text-xs text-muted-foreground hover:text-foreground"
           >
             <Icon name="Refresh" className="size-3.5" />
-            {t("region.resetAuto")}
+            {t("region.clearAll")}
           </Button>
           <div className="flex items-center justify-end gap-2">
             <Button type="button" variant="outline" size="sm" disabled={saving} onClick={onClose}>
@@ -240,7 +246,7 @@ export function RegionDialog({
             <Button
               type="button"
               size="sm"
-              disabled={saving || (!selectedCode && !label.trim())}
+              disabled={saving}
               onClick={handleSave}
             >
               {saving && <Icon name="Spinner" className="size-3.5 animate-spin motion-reduce:animate-none" />}

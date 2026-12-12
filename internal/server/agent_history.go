@@ -245,15 +245,3 @@ func (st *agentSessionStore) cleanup() {
 		log.Printf("agent history: removed %d expired session file(s)", removed)
 	}
 }
-
-// startJanitor runs one cleanup pass immediately, then hourly.
-func (st *agentSessionStore) startJanitor() {
-	go func() {
-		st.cleanup()
-		ticker := time.NewTicker(time.Hour)
-		defer ticker.Stop()
-		for range ticker.C {
-			st.cleanup()
-		}
-	}()
-}

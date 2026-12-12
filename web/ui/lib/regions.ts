@@ -1,4 +1,4 @@
-import { apiJSON, type DeviceRegion } from "./api";
+import { apiFetch, type DeviceRegion } from "./api";
 
 export interface RegionOption {
   code: string;
@@ -196,11 +196,17 @@ export interface UpdateDeviceRegionPayload {
   clear?: boolean;
 }
 
-export function updateDeviceRegion(
+interface RegionSaveResult {
+  deviceId: string;
+  region: DeviceRegion | null;
+  error?: "region_directory_sync_failed";
+}
+
+export async function updateDeviceRegion(
   deviceId: string,
   payload: UpdateDeviceRegionPayload,
-): Promise<{ deviceId: string; region: DeviceRegion | null }> {
-  return apiJSON<{ deviceId: string; region: DeviceRegion | null }>("/api/clients/region", {
+): Promise<RegionSaveResult> {
+  const response = await apiFetch("/api/clients/region", {
     method: "PUT",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
@@ -210,4 +216,10 @@ export function updateDeviceRegion(
       clear: Boolean(payload.clear),
     }),
   });
+  if (response.ok) return response.json();
+  if (response.status === 500 && response.headers.get("content-type")?.includes("application/json")) {
+    const result = await response.json();
+    if (result?.error === "region_directory_sync_failed" && result.deviceId === deviceId) return result;
+  }
+  throw new Error(`${response.status} ${response.statusText}`);
 }

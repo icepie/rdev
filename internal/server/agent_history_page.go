@@ -180,7 +180,7 @@ func (s *Server) agentStore() *agentSessionStore {
 		s.agentStoreInst = store
 		s.agentStoreMu.Unlock()
 		if s.Agent != nil && s.Agent.Enabled() {
-			store.startJanitor()
+			s.agentMaintenance.hourly(true, store.cleanup)
 		}
 	})
 	s.agentStoreMu.RLock()

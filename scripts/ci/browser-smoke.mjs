@@ -2,11 +2,12 @@
 /* Real-browser smoke test for the production Web bundle.
  *
  * Boots rdev-server + rdev-client on loopback with a fixed test admin token,
- * then drives headless Chromium through the real terminal page and files page:
- *   1. the device appears in the page's device list,
- *   2. typed input is echoed back through PTY -> server -> browser socket,
- *   3. the shell's `exit` arrives as a {"op":"exit"} control frame,
- *   4. a small file downloaded from the device matches the file on disk.
+ * then drives headless Chromium through the dashboard, terminal and files pages:
+ *   1. live telemetry, LAN detection and a note edit work on a real device,
+ *   2. a separate page can scroll and filter large synthetic device lists,
+ *   3. typed input is echoed back through PTY -> server -> browser socket,
+ *   4. the shell's `exit` arrives as a {"op":"exit"} control frame,
+ *   5. a small file downloaded from the device matches the file on disk.
  *
  * Isolated HOME/XDG/TMP dirs for both Go processes, no secrets, loopback only.
  * On failure the server/client logs and page screenshots stay in --artifacts.
@@ -246,6 +247,67 @@ try {
       Object.defineProperty(window, 'showSaveFilePicker', { value: undefined, configurable: true });
     } catch {}
   });
+
+  // The live dashboard uses one aggregate SSE stream. Verify real telemetry
+  // arrives and note-only edits preserve the loopback device's LAN detection.
+  const dashboard = await context.newPage();
+  pages.push(dashboard);
+  const streamReady = dashboard.waitForResponse(response => {
+    const url = new URL(response.url());
+    return url.pathname === '/api/clients/events' && url.searchParams.get('live') === '1'
+      && response.ok() && response.headers()['content-type']?.startsWith('text/event-stream');
+  });
+  await dashboard.goto(`${origin}/?token=${encodeURIComponent(TOKEN)}`, { waitUntil: 'domcontentloaded' });
+  await streamReady;
+  const deviceRow = dashboard.locator('tbody tr').filter({ hasText: DEVICE_NAME });
+  await deviceRow.locator('[role="progressbar"]:visible').first().waitFor({ timeout: READY_TIMEOUT });
+  await deviceRow.getByRole('button', { name: 'More actions' }).click();
+  await dashboard.getByRole('menuitem', { name: 'Set region' }).click();
+  const dialog = dashboard.getByRole('dialog');
+  await dialog.locator('#rdev-region-note').fill('smoke lab');
+  const saved = dashboard.waitForResponse(r => r.request().method() === 'PUT'
+    && new URL(r.url()).pathname === '/api/clients/region');
+  await dialog.getByRole('button', { name: 'Save', exact: true }).click();
+  const { region } = await (await saved).json();
+  assert.equal(region.source, 'lan');
+  assert.equal(region.label, 'smoke lab');
+  await deviceRow.getByText('smoke lab', { exact: false }).first().waitFor({ timeout: READY_TIMEOUT });
+  await dashboard.getByRole('button', { name: 'Card view' }).click();
+  await dashboard.getByText(DEVICE_NAME, { exact: true }).first().waitFor({ timeout: READY_TIMEOUT });
+  await dashboard.screenshot({ path: join(artifacts, 'dashboard.png') });
+  await dashboard.close();
+  pages.pop();
+  console.log('dashboard SSE, device meters, LAN note and card view verified');
+
+  // Keep synthetic data in an isolated context. Only replace the list
+  // response. The real device stream cannot add IDs to this snapshot.
+  const fleet = await browser.newPage({ locale: 'en-US', viewport: { width: 1440, height: 860 } });
+  pages.push(fleet);
+  let devices;
+  await fleet.route(url => url.pathname === '/api/clients', route => route.fulfill({ json: devices }));
+  const main = fleet.locator('main');
+  for (const count of [100, 1000, 5000]) {
+    devices = Array.from({ length: count }, (_, index) => ({
+      id: `device-${String(index).padStart(5, '0')}`, displayName: `Office workstation ${index}`,
+      version: 'v0.2.168', os: 'linux', connectedAt: '2026-10-12T09:15:00Z',
+      hasPassword: false, sessions: 0, forwards: 0,
+      metrics: { ts: 1700000000000, cpu: index % 100, memPct: 44.5, diskPct: 53.5 },
+    }));
+    await fleet.goto(`${origin}/?token=${encodeURIComponent(TOKEN)}`, { waitUntil: 'domcontentloaded' });
+    const rows = main.locator('tbody tr[data-index]');
+    await rows.first().getByText(devices[0].displayName, { exact: true }).waitFor();
+    const mounted = await rows.count();
+    assert.ok(mounted > 0 && mounted < 60, `mounted ${mounted} rows for ${count} devices`);
+    console.log(`dashboard: ${count} devices, ${mounted} rows, ${await fleet.locator('*').count()} DOM nodes`);
+    const last = devices.at(-1);
+    await main.evaluate(el => { el.scrollTop = el.scrollHeight; });
+    await rows.getByText(last.displayName, { exact: true }).waitFor();
+    await main.getByPlaceholder('Search devices').fill(last.id);
+    await rows.first().getByText(last.displayName, { exact: true }).waitFor();
+    assert.equal(await rows.count(), 1);
+  }
+  await fleet.close();
+  pages.pop();
 
   /* ── Terminal page ─────────────────────────────────────────── */
   const terminalPage = await context.newPage();

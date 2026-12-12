@@ -82,6 +82,11 @@ jobs:
       - name: Test
         run: go test ./...
 
+      - name: Race check device lists, telemetry, regions and Agent sessions
+        run: >-
+          go test -race -count=1 ./internal/server
+          -run '^Test(Region|Telemetry|MetricsRing|DeviceList|Dashboard|DeviceEvent|DeviceRegion|DeviceTelemetry|AgentMaintenance|AgentPrefs|AgentStop|AgentConcurrentChat|AgentQueuedChat|AgentReattach|AgentAttach)'
+
       - name: Build check
         run: |
           CGO_ENABLED=0 go build -trimpath -o /dev/null ./cmd/rdev-server
@@ -402,7 +407,7 @@ jobs:
 
   # ── Real browser smoke: web assets + Go server + Go client ───
   browser-smoke:
-    name: Browser smoke (terminal + files)
+    name: Browser smoke (dashboard + terminal + files)
     needs: test
     runs-on: ubuntu-latest
     timeout-minutes: 20

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"log"
+	"maps"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -42,15 +43,21 @@ type deviceRegionOverride struct {
 }
 
 type deviceRegionStore struct {
-	mu        sync.Mutex
-	loaded    bool
+	writeMu   sync.Mutex // serializes candidate generation and disk replacement
+	mu        sync.RWMutex
+	loadErr   error
 	overrides map[string]deviceRegionOverride
 }
 
 func (s *Server) regionStore() *deviceRegionStore {
 	s.regionsOnce.Do(func() {
 		if s.regions == nil {
-			s.regions = &deviceRegionStore{overrides: make(map[string]deviceRegionOverride)}
+			st := &deviceRegionStore{}
+			st.overrides, st.loadErr = readRegionOverrides(s.regionStorePath())
+			if st.loadErr != nil {
+				log.Printf("warning: read device regions: %v", st.loadErr)
+			}
+			s.regions = st
 		}
 	})
 	return s.regions
@@ -111,61 +118,61 @@ func (s *Server) lookupClientGeo(remoteIP string) *geoip.Info {
 	return r.Lookup(remoteIP)
 }
 
-func (s *Server) loadRegionStoreLocked(st *deviceRegionStore) {
-	if st.loaded {
-		return
-	}
-	st.loaded = true
-	if st.overrides == nil {
-		st.overrides = make(map[string]deviceRegionOverride)
-	}
-	path := s.regionStorePath()
+func readRegionOverrides(path string) (map[string]deviceRegionOverride, error) {
+	items := make(map[string]deviceRegionOverride)
 	if path == "" {
-		return
+		return items, nil
 	}
 	f, err := os.Open(path)
 	if errors.Is(err, os.ErrNotExist) {
-		return
+		return items, nil
 	}
 	if err != nil {
-		log.Printf("warning: read device regions %s: %v", path, err)
-		return
+		return nil, err
 	}
 	defer f.Close()
 	b, err := io.ReadAll(io.LimitReader(f, maxRegionStoreBytes+1))
-	if err != nil || len(b) > maxRegionStoreBytes {
-		return
+	if err != nil {
+		return nil, err
+	}
+	if len(b) > maxRegionStoreBytes {
+		return nil, errors.New("device regions store exceeds size limit")
 	}
 	var disk struct {
 		Overrides []deviceRegionOverride `json:"overrides"`
 	}
 	if err := json.Unmarshal(b, &disk); err != nil {
-		log.Printf("warning: parse device regions %s: %v", path, err)
-		return
+		return nil, err
+	}
+	if disk.Overrides == nil {
+		return nil, errors.New("missing device region overrides")
 	}
 	for _, ov := range disk.Overrides {
-		if ov.Key == "" {
-			continue
-		}
-		ov.CountryCode = geoip.NormalizeRegionCode(ov.CountryCode)
+		raw := ov.CountryCode
+		ov.CountryCode = geoip.NormalizeRegionCode(raw)
 		ov.Label = sanitizeRegionLabel(ov.Label)
-		if ov.CountryCode == "" && ov.Label == "" {
-			continue
+		if ov.Key == "" || (raw != "" && ov.CountryCode == "") || (ov.CountryCode == "" && ov.Label == "") {
+			return nil, errors.New("invalid device region override")
 		}
-		st.overrides[ov.Key] = ov
+		if _, exists := items[ov.Key]; exists {
+			return nil, errors.New("duplicate device region override")
+		}
+		items[ov.Key] = ov
 	}
+	return items, nil
 }
 
-func (s *Server) persistRegionStoreLocked(st *deviceRegionStore) error {
-	path := s.regionStorePath()
+// On success the new file is visible. Directory sync is a separate durability
+// step: a failure there cannot roll back the rename.
+func replaceRegionStore(path string, overrides map[string]deviceRegionOverride) error {
 	if path == "" {
 		return nil
 	}
 	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
 		return err
 	}
-	items := make([]deviceRegionOverride, 0, len(st.overrides))
-	for _, ov := range st.overrides {
+	items := make([]deviceRegionOverride, 0, len(overrides))
+	for _, ov := range overrides {
 		items = append(items, ov)
 	}
 	sort.Slice(items, func(i, j int) bool { return items[i].Key < items[j].Key })
@@ -193,9 +200,6 @@ func (s *Server) persistRegionStoreLocked(st *deviceRegionStore) error {
 	if err == nil {
 		err = os.Rename(tmp, path)
 	}
-	if err == nil {
-		err = syncScheduleDirectory(path)
-	}
 	if err != nil {
 		_ = os.Remove(tmp)
 		return err
@@ -222,9 +226,8 @@ func (s *Server) getRegionOverride(c *ClientConn) (deviceRegionOverride, bool) {
 		return deviceRegionOverride{}, false
 	}
 	st := s.regionStore()
-	st.mu.Lock()
-	defer st.mu.Unlock()
-	s.loadRegionStoreLocked(st)
+	st.mu.RLock()
+	defer st.mu.RUnlock()
 	if ov, ok := st.overrides[primary]; ok {
 		return ov, true
 	}
@@ -263,6 +266,9 @@ func (s *Server) resolveClientRegion(c *ClientConn) *DeviceRegion {
 	label := ""
 	if hasOverride {
 		if ov.CountryCode != "" {
+			if cc != ov.CountryCode {
+				city, cityZh = "", ""
+			}
 			cc = ov.CountryCode
 			source = "manual"
 		}
@@ -359,44 +365,25 @@ func (s *Server) HandleClientRegionAPI(w http.ResponseWriter, r *http.Request) {
 		primaryKey = "id:" + deviceID
 	}
 
-	st := s.regionStore()
-	st.mu.Lock()
-	s.loadRegionStoreLocked(st)
-	if clearOverride {
-		delete(st.overrides, primaryKey)
-		if fallbackKey != "" {
-			delete(st.overrides, fallbackKey)
-		}
-	} else {
-		if len(st.overrides) >= maxRegionOverrides {
-			if _, exists := st.overrides[primaryKey]; !exists {
-				st.mu.Unlock()
-				http.Error(w, "region override limit reached", http.StatusInsufficientStorage)
-				return
-			}
-		}
-		st.overrides[primaryKey] = deviceRegionOverride{
-			Key:         primaryKey,
-			CountryCode: cc,
-			Label:       label,
-			UpdatedAt:   time.Now().UTC(),
-		}
-		if fallbackKey != "" && fallbackKey != primaryKey {
-			delete(st.overrides, fallbackKey)
-		}
+	committed, err := s.saveRegionOverride(deviceRegionOverride{
+		Key: primaryKey, CountryCode: cc, Label: label, UpdatedAt: time.Now().UTC(),
+	}, fallbackKey, clearOverride, syncScheduleDirectory)
+	if committed {
+		s.mu.Lock()
+		s.notifyDeviceWatchersLocked()
+		s.mu.Unlock()
 	}
-	persistErr := s.persistRegionStoreLocked(st)
-	st.mu.Unlock()
-
-	if persistErr != nil {
-		log.Printf("device region persist failed: %v", persistErr)
-		http.Error(w, "failed to save region", http.StatusInternalServerError)
+	if err != nil {
+		log.Printf("device region persist failed: %v", err)
+	}
+	if !committed {
+		if errors.Is(err, errRegionLimit) {
+			http.Error(w, err.Error(), http.StatusInsufficientStorage)
+		} else {
+			http.Error(w, "failed to save region", http.StatusInternalServerError)
+		}
 		return
 	}
-
-	s.mu.Lock()
-	s.notifyDeviceWatchersLocked()
-	s.mu.Unlock()
 
 	var resolved *DeviceRegion
 	if client != nil {
@@ -409,9 +396,56 @@ func (s *Server) HandleClientRegionAPI(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(map[string]any{
+	result := map[string]any{
 		"deviceId": deviceID,
 		"region":   resolved,
-	})
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if err != nil {
+		// The override is already effective. Let the UI refresh its copy
+		// while warning about crash durability, even without an SSE stream.
+		result["error"] = "region_directory_sync_failed"
+		w.WriteHeader(http.StatusInternalServerError)
+	}
+	_ = json.NewEncoder(w).Encode(result)
+}
+
+var errRegionLimit = errors.New("region override limit reached")
+
+func (s *Server) saveRegionOverride(ov deviceRegionOverride, fallback string, clear bool, syncDir func(string) error) (bool, error) {
+	st := s.regionStore()
+	st.writeMu.Lock()
+	defer st.writeMu.Unlock()
+	path := s.regionStorePath()
+	if st.loadErr != nil {
+		// Retry after an operator repairs the file. Never overwrite unreadable data.
+		var loaded map[string]deviceRegionOverride
+		loaded, st.loadErr = readRegionOverrides(path)
+		if st.loadErr != nil {
+			return false, st.loadErr
+		}
+		st.mu.Lock()
+		st.overrides = loaded
+		st.mu.Unlock()
+	}
+	next := maps.Clone(st.overrides)
+	delete(next, fallback)
+	if clear {
+		delete(next, ov.Key)
+	} else {
+		next[ov.Key] = ov
+		if len(next) > maxRegionOverrides {
+			return false, errRegionLimit
+		}
+	}
+	if err := replaceRegionStore(path, next); err != nil {
+		return false, err
+	}
+	st.mu.Lock()
+	st.overrides = next
+	st.mu.Unlock()
+	if path == "" {
+		return true, nil
+	}
+	return true, syncDir(path)
 }

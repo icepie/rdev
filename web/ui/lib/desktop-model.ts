@@ -1,6 +1,5 @@
 /* Shared desktop-viewer model: protocol payload shapes, clipboard helpers and
- * the sizing/statistics math both Go desktop viewers render with. The page and
- * the agent panel keep their own transports and settings persistence. */
+ * the sizing/statistics math and preferences used by both desktop viewers. */
 
 export interface DesktopSource {
   id: string;
@@ -328,4 +327,15 @@ export function desktopFrameLine({
 }): string {
   const freshness = age === undefined ? "" : ` · ${age}s`;
   return `${fps} fps · ${kbps} kbps · ${formatBytes(bytes)}${freshness}`;
+}
+
+/** Persist common settings under each viewer's existing namespace. */
+export function persistDesktopSettings(prefix: string, s: DesktopSettingsBase) {
+  for (const key of [
+    "source", "encoderBackend", "decoderMode", "inputBackend", "fit",
+    "control", "showCursor", "pointerLock", "globalMouse",
+  ] as const) {
+    localStorage.setItem(prefix + key, String(s[key]));
+  }
+  localStorage.setItem(prefix + "clipboardSyncMode", s.clipboardMode);
 }

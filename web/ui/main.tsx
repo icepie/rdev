@@ -1,5 +1,5 @@
 import { ServerCapabilitiesProvider } from "./lib/server-capabilities";
-import { StrictMode, lazy, useEffect } from "react";
+import { StrictMode, lazy, useEffect, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { BrowserRouter, Route, Routes, Navigate, useLocation } from "react-router-dom";
 import "./styles/app.css";
@@ -25,6 +25,11 @@ const TaskRunPage = lazy(() => import("./pages/Tasks").then((m) => ({ default: m
 
 const BrowserPage = lazy(() => import("./pages/Browser").then(m => ({ default: m.BrowserPage })));
 
+function RoutedDevices({ children }: { children: ReactNode }) {
+  const { pathname } = useLocation();
+  return <DevicesProvider live={pathname === "/"}>{children}</DevicesProvider>;
+}
+
 function TitleSync() {
   const { t } = useI18n();
   const { pathname } = useLocation();
@@ -47,7 +52,7 @@ createRoot(document.getElementById("root")!).render(
           <UnauthorizedHandler>
             <BrowserRouter>
               <ServerCapabilitiesProvider>
-              <DevicesProvider>
+              <RoutedDevices>
                 <TitleSync />
                 <Routes>
                   <Route element={<AppShell />}>
@@ -68,7 +73,7 @@ createRoot(document.getElementById("root")!).render(
                     <Route path="*" element={<Navigate to="/" replace />} />
                   </Route>
                 </Routes>
-              </DevicesProvider>
+              </RoutedDevices>
               </ServerCapabilitiesProvider>
             </BrowserRouter>
           </UnauthorizedHandler>

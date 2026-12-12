@@ -70,7 +70,7 @@ func agentTestDataDir(t *testing.T) string {
 
 func newPrefsTestServer(t *testing.T) *Server {
 	t.Helper()
-	return &Server{
+	srv := &Server{
 		DataDir:         agentTestDataDir(t),
 		AgentSessionTTL: 24 * time.Hour,
 		Agent: &AgentConfig{Providers: []AgentProvider{{
@@ -81,6 +81,8 @@ func newPrefsTestServer(t *testing.T) *Server {
 		}}},
 		AgentMaxTurns: 4,
 	}
+	t.Cleanup(srv.StopAgentMaintenance)
+	return srv
 }
 
 func TestAgentPrefsRestorePriority(t *testing.T) {
@@ -454,9 +456,10 @@ func newTurnTestServer(t *testing.T, llmURL string) *Server {
 	srv.clients = map[string]*ClientConn{}
 	srv.sessions = map[string]*ProxySession{}
 	srv.clients["dev1"] = &ClientConn{
-		ID:        "dev1",
-		OS:        "linux",
-		Transport: &recordTransport{},
+		ID: "dev1",
+		OS: "linux",
+		// Complete background cwd probes instead of leaving them to time out.
+		Transport: &scriptedTransport{srv: srv, respond: func(string) (string, int) { return "", 1 }},
 		Sessions:  map[string]*ProxySession{},
 		Forwards:  map[string]*ProxyForward{},
 	}

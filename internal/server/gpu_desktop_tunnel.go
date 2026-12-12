@@ -223,6 +223,8 @@ func (s *Server) registerGPUDesktopTunnel(tunnel *gpuDesktopTunnel, client *Clie
 	s.gpuDesktopMu.Unlock()
 	if old != nil {
 		old.close()
+	} else {
+		s.notifyDeviceWatchersLocked()
 	}
 	log.Printf("gpu desktop tunnel registered: device=%s", tunnel.deviceID)
 	return true
@@ -230,11 +232,17 @@ func (s *Server) registerGPUDesktopTunnel(tunnel *gpuDesktopTunnel, client *Clie
 
 func (s *Server) unregisterGPUDesktopTunnel(tunnel *gpuDesktopTunnel) {
 	s.gpuDesktopMu.Lock()
-	if s.gpuDesktopTunnels[tunnel.deviceID] == tunnel {
+	removed := s.gpuDesktopTunnels[tunnel.deviceID] == tunnel
+	if removed {
 		delete(s.gpuDesktopTunnels, tunnel.deviceID)
 		log.Printf("gpu desktop tunnel unregistered: device=%s", tunnel.deviceID)
 	}
 	s.gpuDesktopMu.Unlock()
+	if removed {
+		s.mu.RLock()
+		s.notifyDeviceWatchersLocked()
+		s.mu.RUnlock()
+	}
 }
 
 func (s *Server) gpuDesktopTunnel(deviceID string) *gpuDesktopTunnel {

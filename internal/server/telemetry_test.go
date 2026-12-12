@@ -14,7 +14,7 @@ import (
 func TestMetricsRingBufferWrap(t *testing.T) {
 	ring := newMetricsRing(3)
 	for i := int64(1); i <= 5; i++ {
-		ring.push(protocol.HostMetrics{TS: i * 1000, CPU: float64(i * 10)})
+		ring.push(&historyPoint{TS: i * 1000, CPU: float64(i * 10)})
 	}
 	snap := ring.snapshot()
 	if len(snap) != 3 {

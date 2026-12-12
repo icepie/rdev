@@ -66,6 +66,7 @@ func TestAgentQueueSteerOrdering(t *testing.T) {
 		}}},
 		AgentMaxTurns: 4,
 	}
+	t.Cleanup(srv.StopAgentMaintenance)
 	entry, err := srv.agentSessionFor("dev1", &ClientConn{ID: "dev1"})
 	if err != nil {
 		t.Fatalf("agentSessionFor: %v", err)
@@ -150,6 +151,7 @@ func TestAgentDequeueDropsQueuedMessage(t *testing.T) {
 		}}},
 		AgentMaxTurns: 4,
 	}
+	t.Cleanup(srv.StopAgentMaintenance)
 	entry, err := srv.agentSessionFor("dev1", &ClientConn{ID: "dev1"})
 	if err != nil {
 		t.Fatalf("agentSessionFor: %v", err)

@@ -72,6 +72,7 @@ func TestAgentAskToolRoundTrip(t *testing.T) {
 		}}},
 		AgentMaxTurns: 4,
 	}
+	t.Cleanup(srv.StopAgentMaintenance)
 	entry, err := srv.agentSessionFor("dev1", &ClientConn{ID: "dev1"})
 	if err != nil {
 		t.Fatalf("agentSessionFor: %v", err)
@@ -156,6 +157,7 @@ func TestAgentUltrathinkEffort(t *testing.T) {
 		}}},
 		AgentMaxTurns: 4,
 	}
+	t.Cleanup(srv.StopAgentMaintenance)
 	entry, err := srv.agentSessionFor("dev1", &ClientConn{ID: "dev1"})
 	if err != nil {
 		t.Fatalf("agentSessionFor: %v", err)

@@ -334,6 +334,7 @@ Examples:
 	sshPort := portFromAddr(sshAddr)
 
 	srv := server.NewServer()
+	defer srv.StopAgentMaintenance()
 	srv.BrowserEnabled = browserEnabled
 	srv.WebRTCEnabled = webRTCEnabled
 	if webRTCICEServersSet {

@@ -1,7 +1,7 @@
 package server
 
 import (
-	"fmt"
+	"io"
 	"net/http"
 	"time"
 )
@@ -52,23 +52,52 @@ func (s *Server) HandleDeviceEvents(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-cache")
 	w.Header().Set("X-Accel-Buffering", "no")
 	controller := http.NewResponseController(w)
+	// Existing presence subscribers never activate device telemetry.
+	var live <-chan time.Time
+	var stream dashboardStream
+	if r.URL.Query().Get("live") == "1" {
+		stream = make(dashboardStream)
+		ticker := time.NewTicker(telemetryLiveIntervalMs * time.Millisecond)
+		defer ticker.Stop()
+		live = ticker.C
+	}
 	heartbeat := time.NewTicker(20 * time.Second)
 	defer heartbeat.Stop()
 	for {
-		payload := "event: devices\ndata: {}\n\n"
+		var payload, metrics []byte
 		select {
 		case <-r.Context().Done():
 			return
 		case <-events:
+			// Registration, replacement or metadata change: fetch a fresh
+			// snapshot and discard references to departed devices.
+			clear(stream)
+			payload = []byte("event: devices\ndata: {}\n\n")
+		case <-live:
+			batch, err := stream.batch(s)
+			if err != nil {
+				return
+			}
+			metrics = batch
 		case <-heartbeat.C:
-			payload = ": keepalive\n\n"
+			payload = []byte(": keepalive\n\n")
 		}
 		_ = controller.SetWriteDeadline(time.Now().Add(10 * time.Second))
-		if _, err := fmt.Fprint(w, payload); err != nil {
+		if metrics != nil {
+			if _, err := io.WriteString(w, "event: metrics\ndata: "); err != nil {
+				return
+			}
+			if _, err := w.Write(metrics); err != nil {
+				return
+			}
+			payload = []byte("\n\n")
+		}
+		if _, err := w.Write(payload); err != nil {
 			return
 		}
 		if err := controller.Flush(); err != nil {
 			return
 		}
+		_ = controller.SetWriteDeadline(time.Time{})
 	}
 }

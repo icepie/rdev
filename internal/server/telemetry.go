@@ -29,27 +29,98 @@ type telemetryEvent struct {
 	payload []byte
 }
 
+// Keep the existing history JSON fields, excluding the same high-cardinality
+// arrays as before. Both histories share an immutable point when samples overlap.
+type historyPoint struct {
+	TS               int64                    `json:"ts"` // unix milliseconds
+	UptimeSec        uint64                   `json:"uptimeSec,omitempty"`
+	CPU              float64                  `json:"cpu"`
+	LoadAvg          [3]float64               `json:"loadAvg,omitempty"`
+	HasLoadAvg       bool                     `json:"hasLoadAvg,omitempty"`
+	MemTotal         uint64                   `json:"memTotal"`
+	MemUsed          uint64                   `json:"memUsed"`
+	MemBuffCache     uint64                   `json:"memBuffCache,omitempty"`
+	MemWired         uint64                   `json:"memWired,omitempty"`
+	MemCompressed    uint64                   `json:"memCompressed,omitempty"`
+	MemPressure      float64                  `json:"memPressure,omitempty"`      // 0..100
+	MemPressureLevel int                      `json:"memPressureLevel,omitempty"` // 0=normal, 1=warn, 2=critical
+	MemPct           float64                  `json:"memPct"`
+	SwapTotal        uint64                   `json:"swapTotal,omitempty"`
+	SwapUsed         uint64                   `json:"swapUsed,omitempty"`
+	DiskTotal        uint64                   `json:"diskTotal,omitempty"`
+	DiskUsed         uint64                   `json:"diskUsed,omitempty"`
+	DiskPct          float64                  `json:"diskPct,omitempty"`
+	DiskReadBps      uint64                   `json:"diskReadBps,omitempty"`
+	DiskWriteBps     uint64                   `json:"diskWriteBps,omitempty"`
+	DiskReadOps      float64                  `json:"diskReadOps,omitempty"`
+	DiskWriteOps     float64                  `json:"diskWriteOps,omitempty"`
+	NetRxBps         uint64                   `json:"netRxBps,omitempty"`
+	NetTxBps         uint64                   `json:"netTxBps,omitempty"`
+	NetRxTotal       uint64                   `json:"netRxTotal,omitempty"`
+	NetTxTotal       uint64                   `json:"netTxTotal,omitempty"`
+	Temperatures     map[string]float64       `json:"temperatures,omitempty"`
+	BatteryPct       *float64                 `json:"batteryPct,omitempty"`
+	BatteryState     string                   `json:"batteryState,omitempty"`
+	Battery          *protocol.HostBattery    `json:"battery,omitempty"`
+	PowerW           float64                  `json:"powerW,omitempty"`
+	GPUs             []protocol.HostGPUMetric `json:"gpus,omitempty"`
+	ClientRSS        uint64                   `json:"clientRss,omitempty"`
+}
+
+func compactMetrics(m *protocol.HostMetrics) *historyPoint {
+	return &historyPoint{
+		TS:               m.TS,
+		UptimeSec:        m.UptimeSec,
+		CPU:              m.CPU,
+		LoadAvg:          m.LoadAvg,
+		HasLoadAvg:       m.HasLoadAvg,
+		MemTotal:         m.MemTotal,
+		MemUsed:          m.MemUsed,
+		MemBuffCache:     m.MemBuffCache,
+		MemWired:         m.MemWired,
+		MemCompressed:    m.MemCompressed,
+		MemPressure:      m.MemPressure,
+		MemPressureLevel: m.MemPressureLevel,
+		MemPct:           m.MemPct,
+		SwapTotal:        m.SwapTotal,
+		SwapUsed:         m.SwapUsed,
+		DiskTotal:        m.DiskTotal,
+		DiskUsed:         m.DiskUsed,
+		DiskPct:          m.DiskPct,
+		DiskReadBps:      m.DiskReadBps,
+		DiskWriteBps:     m.DiskWriteBps,
+		DiskReadOps:      m.DiskReadOps,
+		DiskWriteOps:     m.DiskWriteOps,
+		NetRxBps:         m.NetRxBps,
+		NetTxBps:         m.NetTxBps,
+		NetRxTotal:       m.NetRxTotal,
+		NetTxTotal:       m.NetTxTotal,
+		Temperatures:     m.Temperatures,
+		BatteryPct:       m.BatteryPct,
+		BatteryState:     m.BatteryState,
+		Battery:          m.Battery,
+		PowerW:           m.PowerW,
+		GPUs:             m.GPUs,
+		ClientRSS:        m.ClientRSS,
+	}
+}
+
 type metricsRing struct {
-	items []protocol.HostMetrics
+	items []*historyPoint
 	cap   int
 	head  int
-	count int
 }
 
 func newMetricsRing(capacity int) *metricsRing {
-	return &metricsRing{
-		items: make([]protocol.HostMetrics, capacity),
-		cap:   capacity,
-	}
+	return &metricsRing{cap: capacity}
 }
 
-func (r *metricsRing) push(sample protocol.HostMetrics) {
+func (r *metricsRing) push(sample *historyPoint) {
 	if r.cap <= 0 {
 		return
 	}
-	if r.count < r.cap {
-		r.items[(r.head+r.count)%r.cap] = sample
-		r.count++
+	if len(r.items) < r.cap {
+		r.items = append(r.items, sample)
 		return
 	}
 	r.items[r.head] = sample
@@ -57,34 +128,27 @@ func (r *metricsRing) push(sample protocol.HostMetrics) {
 }
 
 func (r *metricsRing) lastTS() int64 {
-	if r.count == 0 {
+	if len(r.items) == 0 {
 		return 0
 	}
-	return r.items[(r.head+r.count-1)%r.cap].TS
+	return r.items[(r.head+len(r.items)-1)%len(r.items)].TS
 }
 
-func (r *metricsRing) snapshot() []protocol.HostMetrics {
-	if r.count == 0 {
-		return []protocol.HostMetrics{}
-	}
-	out := make([]protocol.HostMetrics, r.count)
-	for i := range r.count {
-		out[i] = r.items[(r.head+i)%r.cap]
-	}
-	return out
+func (r *metricsRing) snapshot() []*historyPoint {
+	out := make([]*historyPoint, 0, len(r.items))
+	out = append(out, r.items[r.head:]...)
+	return append(out, r.items[:r.head]...)
 }
 
 type deviceTelemetry struct {
-	mu                sync.Mutex
-	profile           *protocol.HostProfile
-	latest            *protocol.HostMetrics
-	history           *metricsRing
-	liveHistory       *metricsRing
-	watchers          map[chan telemetryEvent]struct{}
-	unsubscribeTimer  *time.Timer
-	liveSubscribed    bool
-	summaryTimer      *time.Timer
-	summarySubscribed bool
+	mu           sync.Mutex
+	profile      *protocol.HostProfile
+	latest       *protocol.HostMetrics
+	summary      *protocol.MetricsSummary
+	history      *metricsRing
+	liveHistory  *metricsRing
+	watchers     map[chan telemetryEvent]struct{}
+	subscription telemetrySubscription
 }
 
 func newDeviceTelemetry() *deviceTelemetry {
@@ -113,7 +177,7 @@ func (c *ClientConn) telemetrySummary() *protocol.MetricsSummary {
 	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	return protocol.SummarizeMetrics(t.latest, t.profile)
+	return t.summary
 }
 
 // telemetryOSInfo returns the host's detected osName and osId from HostProfile
@@ -145,11 +209,14 @@ func (s *Server) handleHostProfile(client *ClientConn, msg *protocol.Message) {
 		cp.GPUs = append([]protocol.HostGPUInfo(nil), cp.GPUs...)
 	}
 	t := client.telemetryState()
-	payload, _ := json.Marshal(&cp)
 
 	t.mu.Lock()
 	t.profile = &cp
-	t.broadcastLocked(telemetryEvent{kind: "profile", payload: payload})
+	t.summary = protocol.SummarizeMetrics(t.latest, t.profile)
+	if len(t.watchers) != 0 {
+		payload, _ := json.Marshal(&cp)
+		t.broadcastLocked(telemetryEvent{kind: "profile", payload: payload})
+	}
 	t.mu.Unlock()
 }
 
@@ -161,23 +228,19 @@ func (s *Server) handleHostMetrics(client *ClientConn, msg *protocol.Message) {
 	if sample.TS <= 0 {
 		sample.TS = time.Now().UnixMilli()
 	}
-	// Compact copy for long-horizon ring buffer (drops heavy per-core/per-NIC arrays).
-	compact := sample
-	compact.CPUPerCore = nil
-	compact.CPUBreakdown = nil
-	compact.Disks = nil
-	compact.NetIfaces = nil
-
+	compact := compactMetrics(&sample)
 	t := client.telemetryState()
-	payload, _ := json.Marshal(&sample)
-
 	t.mu.Lock()
 	t.latest = &sample
+	t.summary = protocol.SummarizeMetrics(&sample, t.profile)
 	t.liveHistory.push(compact)
 	if last := t.history.lastTS(); last == 0 || sample.TS-last >= telemetryHistoryMinSpacingMs {
 		t.history.push(compact)
 	}
-	t.broadcastLocked(telemetryEvent{kind: "metrics", payload: payload})
+	if len(t.watchers) != 0 {
+		payload, _ := json.Marshal(&sample)
+		t.broadcastLocked(telemetryEvent{kind: "metrics", payload: payload})
+	}
 	t.mu.Unlock()
 }
 
@@ -232,100 +295,22 @@ func (s *Server) handleHostInspectResult(client *ClientConn, msg *protocol.Messa
 func (s *Server) subscribeDeviceTelemetry(client *ClientConn) (<-chan telemetryEvent, func()) {
 	t := client.telemetryState()
 	ch := make(chan telemetryEvent, 8)
-
 	t.mu.Lock()
-	if t.unsubscribeTimer != nil {
-		t.unsubscribeTimer.Stop()
-		t.unsubscribeTimer = nil
-	}
 	t.watchers[ch] = struct{}{}
-	needEnable := !t.liveSubscribed
-	if needEnable {
-		t.liveSubscribed = true
-	}
 	t.mu.Unlock()
-
-	if needEnable {
-		_ = client.Send(&protocol.Message{
-			Type:              protocol.MsgMetricsSubscribe,
-			MetricsIntervalMs: telemetryLiveIntervalMs,
-			MetricsDetail:     true,
-		})
-	}
-
-	var once sync.Once
-	return ch, func() {
-		once.Do(func() {
-			t.mu.Lock()
-			delete(t.watchers, ch)
-			if len(t.watchers) == 0 && t.liveSubscribed {
-				if t.unsubscribeTimer != nil {
-					t.unsubscribeTimer.Stop()
-				}
-				t.unsubscribeTimer = time.AfterFunc(telemetryUnsubscribeGrace, func() {
-					t.mu.Lock()
-					shouldDisable := len(t.watchers) == 0 && t.liveSubscribed
-					keepSummary := t.summarySubscribed
-					if shouldDisable {
-						t.liveSubscribed = false
-					}
-					t.unsubscribeTimer = nil
-					t.mu.Unlock()
-					if shouldDisable {
-						intervalMs := 0
-						if keepSummary {
-							intervalMs = telemetryLiveIntervalMs
-						}
-						_ = client.Send(&protocol.Message{
-							Type:              protocol.MsgMetricsSubscribe,
-							MetricsIntervalMs: intervalMs,
-							MetricsDetail:     false,
-						})
-					}
-				})
-			}
-			t.mu.Unlock()
-		})
-	}
+	t.subscription.changeViewers(client, 1)
+	return ch, sync.OnceFunc(func() {
+		t.mu.Lock()
+		delete(t.watchers, ch)
+		t.mu.Unlock()
+		t.subscription.changeViewers(client, -1)
+	})
 }
 
-// touchDashboardTelemetry keeps lightweight summary metrics (detail=false)
-// streaming at 2s cadence while the homepage dashboard is actively polling,
-// then automatically returns devices to idle cadence once polling stops.
 func (s *Server) touchDashboardTelemetry(clients []*ClientConn) {
-	for _, client := range clients {
-		if client == nil {
-			continue
-		}
-		t := client.telemetryState()
-		t.mu.Lock()
-		if t.summaryTimer != nil {
-			t.summaryTimer.Stop()
-		}
-		needEnable := !t.summarySubscribed && !t.liveSubscribed
-		t.summarySubscribed = true
-		c := client
-		t.summaryTimer = time.AfterFunc(telemetryDashboardLease, func() {
-			t.mu.Lock()
-			shouldDisable := t.summarySubscribed && !t.liveSubscribed
-			t.summarySubscribed = false
-			t.summaryTimer = nil
-			t.mu.Unlock()
-			if shouldDisable {
-				_ = c.Send(&protocol.Message{
-					Type:              protocol.MsgMetricsSubscribe,
-					MetricsIntervalMs: 0,
-					MetricsDetail:     false,
-				})
-			}
-		})
-		t.mu.Unlock()
-		if needEnable {
-			_ = client.Send(&protocol.Message{
-				Type:              protocol.MsgMetricsSubscribe,
-				MetricsIntervalMs: telemetryLiveIntervalMs,
-				MetricsDetail:     false,
-			})
+	for _, c := range clients {
+		if c != nil {
+			c.telemetryState().subscription.renew(c)
 		}
 	}
 }
@@ -567,13 +552,7 @@ type devicePromSample struct {
 }
 
 func (s *Server) collectDevicePromSamples() []devicePromSample {
-	s.mu.RLock()
-	clients := make([]*ClientConn, 0, len(s.clients))
-	for _, c := range s.clients {
-		clients = append(clients, c)
-	}
-	s.mu.RUnlock()
-
+	clients := s.snapshotClients()
 	out := make([]devicePromSample, 0, len(clients))
 	for _, c := range clients {
 		if sum := c.telemetrySummary(); sum != nil {
