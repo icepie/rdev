@@ -112,7 +112,12 @@ func cleanSelfExecutablePath(raw string) string {
 
 func resolveSelfExecutable() (string, error) {
 	if initialExecutable != "" {
-		return initialExecutable, nil
+		// A process can survive an earlier self-replacement while its cached
+		// path has since been removed. Never hand that stale path to
+		// selfupdate, which would try to rename it to a second-level .old file.
+		if _, err := os.Stat(initialExecutable); err == nil {
+			return initialExecutable, nil
+		}
 	}
 	exe, err := os.Executable()
 	if err != nil {
@@ -121,7 +126,14 @@ func resolveSelfExecutable() (string, error) {
 	if resolved, err := filepath.EvalSymlinks(exe); err == nil && resolved != "" {
 		exe = resolved
 	}
-	return cleanSelfExecutablePath(exe), nil
+	cleaned := cleanSelfExecutablePath(exe)
+	if _, err := os.Stat(cleaned); err == nil {
+		return cleaned, nil
+	}
+	// os.Executable may point at a deleted inode on Linux. In that state an
+	// in-place update cannot be made safely, so report a clear error instead of
+	// letting minio/selfupdate emit a misleading rename .old -> ..old.old.
+	return "", fmt.Errorf("executable path %q is no longer present", cleaned)
 }
 
 // SupportsSelfUpdate reports whether this build/version can perform verified
