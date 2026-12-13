@@ -112,6 +112,7 @@ func cleanSelfExecutablePath(raw string) string {
 
 func resolveSelfExecutable() (string, error) {
 	if initialExecutable != "" {
+		initialExecutable = cleanSelfExecutablePath(initialExecutable)
 		// A process can survive an earlier self-replacement while its cached
 		// path has since been removed. Never hand that stale path to
 		// selfupdate, which would try to rename it to a second-level .old file.
