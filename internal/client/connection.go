@@ -139,6 +139,18 @@ func (h *wsEventHandler) OnOpen(socket *gws.Conn) {
 	// (in handleMessage when MsgRegister response arrives with sshPort)
 }
 
+func isConnectionReplacedErr(err error) bool {
+	return err != nil && strings.Contains(err.Error(), "connection replaced")
+}
+
+func (c *Client) markReplaced() {
+	c.replaced.Store(true)
+}
+
+func (c *Client) isReplaced() bool {
+	return c.replaced.Load()
+}
+
 func (h *wsEventHandler) OnClose(socket *gws.Conn, err error) {
 	log.Printf("connection closed: %v", err)
 	c := h.client
@@ -150,6 +162,9 @@ func (h *wsEventHandler) OnClose(socket *gws.Conn, err error) {
 	uploads, desktops := c.teardownState()
 	c.mu.Unlock()
 	c.finishTeardown(uploads, desktops)
+	if isConnectionReplacedErr(err) {
+		c.markReplaced()
+	}
 	c.notifyDisconnect()
 }
 
@@ -225,11 +240,19 @@ func (h *wsEventHandler) handleBinaryMessage(raw []byte) {
 
 // Run starts the client with auto-reconnect
 func (c *Client) Run() error {
+	if err := c.acquireInstanceLock(); err != nil {
+		return err
+	}
+	defer c.releaseInstanceLock()
+
 	sigCh := make(chan os.Signal, 1)
 	signal.Notify(sigCh, syscall.SIGINT, syscall.SIGTERM)
 	backoff := newReconnectBackoff(c.reconnectMin, c.reconnectMax)
 
 	for {
+		if c.isReplaced() {
+			return fmt.Errorf("connection replaced by another client instance; exiting to avoid reconnect loop")
+		}
 		if c.drainReconnectSignals() {
 			backoff.Reset()
 		}
@@ -250,6 +273,9 @@ func (c *Client) Run() error {
 			case <-c.reconnectReset:
 				backoff.Reset()
 			case <-c.done:
+				if c.isReplaced() {
+					return fmt.Errorf("connection replaced by another client instance; exiting to avoid reconnect loop")
+				}
 				if c.drainReconnectSignals() {
 					backoff.Reset()
 				}
@@ -546,6 +572,9 @@ func (c *Client) streamReadLoop(conn net.Conn, transport clientTransport) {
 		case tframe.KindPing:
 			_ = transport.(*streamClientTransport).write(tframe.KindPong, frame.Payload)
 		case tframe.KindClose:
+			if strings.Contains(string(frame.Payload), "connection replaced") {
+				c.markReplaced()
+			}
 			return
 		}
 	}

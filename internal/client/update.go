@@ -66,6 +66,7 @@ func (c *Client) handleClientUpdate(msg *protocol.Message) {
 	if res.Updated {
 		log.Printf("remote update applied (%s -> %s); restarting client", res.CurrentVersion, res.TargetVersion)
 		time.Sleep(300 * time.Millisecond)
+		c.releaseInstanceLock()
 		if restartErr := updater.RestartSelf(); restartErr != nil {
 			log.Printf("remote update restart failed: %v", restartErr)
 		}

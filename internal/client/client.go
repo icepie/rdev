@@ -13,8 +13,10 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
+	"github.com/gofrs/flock"
 	"github.com/lxzan/gws"
 	gossh "golang.org/x/crypto/ssh"
 	"rdev/internal/protocol"
@@ -120,7 +122,11 @@ type Client struct {
 	instanceID           string
 	deviceIdentity       string
 	reconnectProof       string
+	identityPath         string
 	identityErr          error
+	lockMu               sync.Mutex
+	instanceLock         *flock.Flock
+	replaced             atomic.Bool
 	password             string
 	shell                string
 	version              string
@@ -171,7 +177,7 @@ type Client struct {
 
 // NewClient creates a new client
 func NewClient(serverURL, clientID, password, shell string) *Client {
-	savedIdentity, _, identityErr := loadClientIdentity(serverURL, clientID)
+	savedIdentity, identityPath, identityErr := loadClientIdentity(serverURL, clientID)
 	displayName := strings.TrimSpace(os.Getenv("RDEV_DISPLAY_NAME"))
 	if displayName == "" {
 		displayName, _ = os.Hostname()
@@ -184,6 +190,7 @@ func NewClient(serverURL, clientID, password, shell string) *Client {
 		instanceID:      newClientInstanceID(),
 		deviceIdentity:  savedIdentity.DeviceIdentity,
 		reconnectProof:  savedIdentity.ReconnectProof,
+		identityPath:    identityPath,
 		identityErr:     identityErr,
 		password:        password,
 		shell:           shell,
