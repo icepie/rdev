@@ -1,10 +1,12 @@
 package dev.icepie.rdev;
 
+import android.content.Context;
 import android.os.Environment;
 import android.util.Log;
 
 import org.json.JSONObject;
 
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
@@ -16,6 +18,7 @@ import java.util.concurrent.ConcurrentHashMap;
 final class AndroidTerminalManager {
     private static final String TAG = "RDevTerm";
     private static final int MAX_SESSIONS = 8;
+    private static final int MAX_PENDING_TERMUX_INPUT = 16 * 1024;
     private final RDevAgentService service;
     private final Map<String, Session> sessions = new ConcurrentHashMap<>();
     private final Map<String, AndroidSftpSession> sftpSessions = new ConcurrentHashMap<>();
@@ -44,16 +47,28 @@ final class AndroidTerminalManager {
             String command = msg.optString("command", "");
             String cwd = safeDirectory(msg.optString("cwd", homePath())).getAbsolutePath();
             if (command.length() == 0) {
-                Session session = new Session(sessionId, null, cwd, true);
+                boolean preferTermux = service.getSharedPreferences("rdev", Context.MODE_PRIVATE)
+                    .getBoolean(AndroidTermuxShell.PREFERENCE, false);
+                Session session = new Session(sessionId, null, cwd, true, !preferTermux && useRootShell());
+                if (preferTermux) {
+                    session.termux = new AndroidTermuxShell();
+                    session.termuxInput = new ByteArrayOutputStream();
+                    session.rows = msg.optInt("rows");
+                    session.cols = msg.optInt("cols");
+                }
                 sessions.put(sessionId, session);
-                sendBanner(session);
-                Log.i(TAG, "line session started id=" + sessionId + " cwd=" + cwd);
+                if (preferTermux) {
+                    new Thread(() -> runTermux(session), "rdev-term-termux").start();
+                } else {
+                    sendBanner(session);
+                }
                 return;
             }
 
-            ProcessBuilder builder = shellBuilder(command, cwd);
+            boolean root = useRootShell();
+            ProcessBuilder builder = shellBuilder(command, cwd, root);
             Process process = builder.start();
-            Session session = new Session(sessionId, process, cwd, false);
+            Session session = new Session(sessionId, process, cwd, false, root);
             sessions.put(sessionId, session);
             startReader(session, process.getInputStream(), false);
             startReader(session, process.getErrorStream(), true);
@@ -62,6 +77,59 @@ final class AndroidTerminalManager {
         } catch (Exception e) {
             Log.w(TAG, "session start failed id=" + sessionId, e);
             service.sendClose(sessionId);
+        }
+    }
+
+    private void runTermux(Session session) {
+        AndroidTermuxShell shell = session.termux;
+        int rows;
+        int cols;
+        try {
+            if (!AndroidTermuxShell.hasCommandService(service)) throw new IOException("app unavailable");
+            if (!AndroidTermuxShell.hasPermission(service)) throw new IOException("Termux permission not granted");
+            synchronized (session) {
+                rows = session.rows;
+                cols = session.cols;
+            }
+            shell.start(service, rows, cols);
+        } catch (IOException | RuntimeException e) {
+            shell.close();
+            synchronized (session) {
+                if (session.closed) return;
+                Log.i(TAG, "Termux startup failed", e);
+                sendRaw(session, "Termux unavailable (" + e.getMessage()
+                    + "); using Android system shell. Check Termux setup and permissions.\r\n");
+                if (session.termuxInput.size() > 0) {
+                    sendRaw(session, "Input sent before the shell was ready was discarded.\r\n");
+                }
+                sendBanner(session);
+                session.termux = null;
+                session.termuxInput = null;
+            }
+            return;
+        }
+
+        int code = -1;
+        try (AndroidTermuxShell connection = shell) {
+            synchronized (session) {
+                if (session.closed) return;
+                sendRaw(session, "RDev Termux shell (PTY)\r\n");
+                if (session.rows != rows || session.cols != cols) connection.resize(session.rows, session.cols);
+                session.termuxInput.writeTo(connection.input());
+                session.termuxInput = null;
+                if (session.stdinClosed) connection.closeInput();
+                session.termuxReady = true;
+            }
+            InputStream output = connection.output();
+            byte[] buffer = new byte[8192];
+            for (int n; !session.closed && (n = output.read(buffer)) != -1; ) {
+                if (n > 0) service.sendBinary(RDevProtocol.BIN_DATA, session.id, buffer, n);
+            }
+            if (!session.closed) code = connection.exitCode();
+        } catch (IOException e) {
+            if (!session.closed) Log.i(TAG, "Termux session ended", e);
+        } finally {
+            finishSession(session, code);
         }
     }
 
@@ -77,6 +145,15 @@ final class AndroidTerminalManager {
             return;
         }
         try {
+            synchronized (session) {
+                if (session.termux != null) {
+                    if (session.termuxReady) session.termux.input().write(data);
+                    else if (data.length <= MAX_PENDING_TERMUX_INPUT - session.termuxInput.size()) {
+                        session.termuxInput.write(data, 0, data.length);
+                    }
+                    return;
+                }
+            }
             byte[] normalized = normalizeInput(data);
             if (session.lineMode) {
                 handleLineInput(session, normalized);
@@ -95,12 +172,29 @@ final class AndroidTerminalManager {
         AndroidSftpSession sftp = sftpSessions.get(sessionId);
         if (sftp != null) return;
         Session session = sessions.get(sessionId);
-        if (session == null || session.process == null) return;
+        if (session == null) return;
+        synchronized (session) {
+            if (session.termux != null) {
+                if (session.termuxReady) {
+                    try { session.termux.closeInput(); } catch (IOException ignored) {}
+                } else session.stdinClosed = true;
+                return;
+            }
+        }
+        if (session.process == null) return;
         try { session.process.getOutputStream().close(); } catch (IOException ignored) {}
     }
 
     void handleResize(String sessionId, int rows, int cols) {
-        Log.d(TAG, "resize ignored id=" + sessionId + " rows=" + rows + " cols=" + cols);
+        Session session = sessions.get(sessionId);
+        if (session == null) return;
+        synchronized (session) {
+            session.rows = rows;
+            session.cols = cols;
+            if (session.termuxReady) {
+                try { session.termux.resize(rows, cols); } catch (IOException ignored) {}
+            }
+        }
     }
 
     void close(String sessionId) {
@@ -113,6 +207,8 @@ final class AndroidTerminalManager {
         Session session = sessions.remove(sessionId);
         if (session == null) return;
         session.closed = true;
+        AndroidTermuxShell termux = session.termux;
+        if (termux != null) termux.close();
         if (session.process == null) return;
         try { session.process.getOutputStream().close(); } catch (IOException ignored) {}
         try { session.process.destroy(); } catch (Throwable ignored) {}
@@ -220,7 +316,7 @@ final class AndroidTerminalManager {
         if (handleCd(session, command)) return;
         Process process = null;
         try {
-            process = shellBuilder(command, session.cwd).start();
+            process = shellBuilder(command, session.cwd, session.root).start();
             session.activeProcess = process;
             Thread stdout = startProcessReader(session, process.getInputStream(), false);
             Thread stderr = startProcessReader(session, process.getErrorStream(), true);
@@ -246,7 +342,7 @@ final class AndroidTerminalManager {
         if (!"cd".equals(command) && !command.startsWith("cd ")) return false;
         String target = command.length() == 2 ? homePath() : command.substring(3).trim();
         if (target.length() == 0 || "~".equals(target)) target = homePath();
-        if (useRootShell()) {
+        if (session.root) {
             String resolvedTarget = target.startsWith("/") ? target : (session.cwd.endsWith("/") ? session.cwd + target : session.cwd + "/" + target);
             AndroidRootManager.ExecResult res = AndroidRootManager.getInstance().exec(
                 "cd " + AndroidRootManager.shellQuote(resolvedTarget) + " && pwd", 3000
@@ -273,9 +369,9 @@ final class AndroidTerminalManager {
         return true;
     }
 
-    private ProcessBuilder shellBuilder(String command, String cwd) {
+    private ProcessBuilder shellBuilder(String command, String cwd, boolean root) {
         ProcessBuilder builder;
-        if (useRootShell()) {
+        if (root) {
             String fullCmd = "export PATH=/data/adb/magisk:/data/adb/ksu/bin:/data/adb/ap/bin:/sbin:/system/bin:/system/xbin:/vendor/bin:/product/bin:/apex/com.android.runtime/bin:/data/data/com.termux/files/usr/bin:$PATH; "
                 + "cd " + AndroidRootManager.shellQuote(cwd) + " 2>/dev/null; " + command;
             builder = new ProcessBuilder(AndroidRootManager.getInstance().getSuBinary(), "-c", fullCmd);
@@ -347,7 +443,7 @@ final class AndroidTerminalManager {
     }
 
     private void sendBanner(Session session) {
-        if (useRootShell()) {
+        if (session.root) {
             sendRaw(session, "RDev Android shell (root via su, virtual PTY line mode)\r\n");
         } else {
             sendRaw(session, "RDev Android shell (/system/bin/sh, virtual PTY line mode)\r\n");
@@ -400,7 +496,7 @@ final class AndroidTerminalManager {
         synchronized (session) {
             session.awaitingPrompt = false;
             if (!session.lineStart) sendRawLocked(session, "\r\n", false);
-            sendRawLocked(session, session.cwd + (useRootShell() ? " # " : " $ "), false);
+            sendRawLocked(session, session.cwd + (session.root ? " # " : " $ "), false);
             session.promptVisible = true;
         }
     }
@@ -492,8 +588,11 @@ final class AndroidTerminalManager {
     private void waitSession(Session session) {
         int code = -1;
         try { code = session.process.waitFor(); } catch (InterruptedException e) { Thread.currentThread().interrupt(); }
-        if (sessions.get(session.id) == session) {
-            sessions.remove(session.id);
+        finishSession(session, code);
+    }
+
+    private void finishSession(Session session, int code) {
+        if (sessions.remove(session.id, session)) {
             session.closed = true;
             service.sendExitCode(session.id, code);
             service.sendClose(session.id);
@@ -504,6 +603,13 @@ final class AndroidTerminalManager {
         final String id;
         final Process process;
         final boolean lineMode;
+        final boolean root;
+        volatile AndroidTermuxShell termux;
+        boolean termuxReady;
+        boolean stdinClosed;
+        ByteArrayOutputStream termuxInput;
+        int rows;
+        int cols;
         final StringBuilder input = new StringBuilder();
         final Queue<String> pendingLines = new ArrayDeque<>();
         volatile String cwd;
@@ -516,11 +622,12 @@ final class AndroidTerminalManager {
         boolean escapeCsi;
         volatile Process activeProcess;
 
-        Session(String id, Process process, String cwd, boolean lineMode) {
+        Session(String id, Process process, String cwd, boolean lineMode, boolean root) {
             this.id = id;
             this.process = process;
             this.cwd = cwd;
             this.lineMode = lineMode;
+            this.root = root;
         }
     }
 }

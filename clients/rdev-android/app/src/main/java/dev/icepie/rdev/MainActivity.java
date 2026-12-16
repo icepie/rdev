@@ -31,11 +31,14 @@ import android.widget.TextView;
 
 public class MainActivity extends Activity {
     private static final int REQUEST_MEDIA_PROJECTION = 1001;
+    private static final int REQUEST_TERMUX = 1004;
     private EditText serverField;
     private EditText idField;
     private EditText displayNameField;
     private EditText passwordField;
     private TextView statusView;
+    private TextView termuxStatusView;
+    private android.widget.Switch termuxSwitch;
     private SharedPreferences prefs;
     private String statusMessage = "本机可作为 RDev 被控端，支持终端、文件管理和远程桌面。";
     private boolean pendingAutoConnect;
@@ -216,6 +219,23 @@ public class MainActivity extends Activity {
         appSettings.setOnClickListener(v -> startActivity(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:" + getPackageName()))));
         permissions.addView(appSettings, topMarginParams(dp(10)));
         root.addView(permissions, sectionParams());
+
+        LinearLayout terminal = card("终端", "授权后，新打开的交互终端优先使用 Termux；不可用时使用非 Root 系统 Shell。", colors);
+        termuxSwitch = new android.widget.Switch(this);
+        termuxSwitch.setText("优先使用 Termux Shell");
+        termuxSwitch.setTextColor(colors.text);
+        termuxSwitch.setChecked(prefs.getBoolean(AndroidTermuxShell.PREFERENCE, false));
+        termuxSwitch.setOnCheckedChangeListener((btn, checked) -> {
+            prefs.edit().putBoolean(AndroidTermuxShell.PREFERENCE, checked).apply();
+            if (checked && AndroidTermuxShell.hasCommandService(this) && !AndroidTermuxShell.hasPermission(this)) {
+                requestPermissions(new String[] {AndroidTermuxShell.PERMISSION}, REQUEST_TERMUX);
+            }
+            updateTermuxStatus();
+        });
+        terminal.addView(termuxSwitch, matchWrap());
+        termuxStatusView = text("", 13, colors.text, Typeface.NORMAL);
+        terminal.addView(termuxStatusView, topMarginParams(dp(6)));
+        root.addView(terminal, sectionParams());
 
         LinearLayout rootCard = card("Root 增强（Magisk / KernelSU）", "已 Root 设备可免弹窗桌面、免无障碍触控、Root 终端、完整进程/CPU 监控及远程静默 OTA 更新。", colors);
         android.widget.Switch rootEnableSwitch = new android.widget.Switch(this);
@@ -465,7 +485,26 @@ public class MainActivity extends Activity {
         updateStatus();
     }
 
+    @Override public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+        if (requestCode == REQUEST_TERMUX) updateTermuxStatus();
+    }
+
+    private void updateTermuxStatus() {
+        if (termuxStatusView == null) return;
+        boolean installed = AndroidTermuxShell.hasCommandService(this);
+        termuxSwitch.setEnabled(installed || termuxSwitch.isChecked());
+        if (!installed) {
+            termuxStatusView.setText("未检测到支持外部命令的 Termux。请先安装并打开 Termux 完成初始化。");
+        } else if (!AndroidTermuxShell.hasPermission(this)) {
+            termuxStatusView.setText("已检测到 Termux。请授予 RDev「在 Termux 环境中运行命令」权限。");
+        } else {
+            termuxStatusView.setText("已授权。还需在 Termux 的 ~/.termux/termux.properties 中设置 allow-external-apps=true。");
+        }
+    }
+
     private void updateStatus() {
+        updateTermuxStatus();
         if (statusView == null) return;
         statusView.setText(statusText(statusMessage));
     }

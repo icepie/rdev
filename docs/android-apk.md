@@ -189,6 +189,14 @@ MediaCodec H.264 access units are muxed to fragmented MP4 (`Fmp4Muxer`) and push
 5. Grant **触控 / AutoJs 无障碍权限** to enable **RDev Remote Input** (tap/swipe/text/system keys) and **RDev AutoJs Scripts** (the `autojs` tool). Without it the device registers `input=false`, `viewOnly=true`.
 6. Optional: **键盘设置** / **切换键盘** for `RDevInputMethodService`, **文件权限** for the all-files access SFTP needs, **后台保活** to exempt the service from battery optimization.
 
+### Use Termux for interactive terminals
+
+1. Install and open Termux once so it can initialize its packages.
+2. In Termux, set `allow-external-apps=true` in `~/.termux/termux.properties`.
+3. In **RDev Android → 终端**, enable **优先使用 Termux Shell** and grant the Android permission to run commands in Termux. Only enable this for an RDev server you trust to access your Termux files and tools.
+
+New web and SSH interactive terminals then use the Termux login shell, including the shell selected with `chsh`. If Termux cannot start or its permission has been revoked, the terminal shows the reason for the fallback and opens an unprivileged Android system shell. This preference does not change one-shot command execution, SFTP, or file manager access.
+
 ## Embedded AutoJs6
 
 RDev Android 0.2.129 embeds AutoJs6 6.8.0 from the pinned `third_party/autojs6` submodule. It preserves upstream application initialization, Rhino, script modules and the AutoJs accessibility service. No separate AutoJs application is required. OpenCV 4.8.0 is bundled from `third_party/autojs6-opencv`, verified against its native provenance hashes, and checked for 16 KiB page alignment during the build.
