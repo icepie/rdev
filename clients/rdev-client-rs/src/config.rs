@@ -59,6 +59,18 @@ pub struct Args {
     #[arg(long = "no-desktop", env = "RDEV_NO_DESKTOP")]
     pub no_desktop: bool,
 
+    /// Run in headless CLI mode (disable desktop GUI).
+    #[arg(long = "no-gui", env = "RDEV_NO_GUI")]
+    pub no_gui: bool,
+
+    /// Force desktop GUI mode.
+    #[arg(long = "gui", env = "RDEV_GUI")]
+    pub gui: bool,
+
+    /// Optional rdev:// deep-link argument passed by the OS URL handler.
+    #[arg(value_name = "URL")]
+    pub scheme_url: Option<String>,
+
     #[arg(
         long = "gpu-desktop-local",
         env = "RDEV_GPU_DESKTOP_LOCAL",

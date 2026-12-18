@@ -471,6 +471,7 @@ Examples:
 	mux.HandleFunc("/api/batch/devices", srv.RequireAuth(srv.HandleBatchDevicesAPI))
 	mux.HandleFunc("/api/config", srv.HandleConfigAPI)
 	mux.HandleFunc("/api/release/latest", srv.HandleReleaseLatestAPI)
+	mux.HandleFunc("/api/client-downloads", srv.HandleClientDownloadsAPI)
 	mux.HandleFunc("/api/vnc/settings", srv.HandleVNCSettingsAPI)
 	mux.HandleFunc("/api/upload", srv.HandleFileUpload)
 	mux.HandleFunc("/download-release", srv.HandleReleaseDownload)

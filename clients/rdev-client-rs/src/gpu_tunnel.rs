@@ -719,6 +719,9 @@ mod tests {
             auto_update: false,
             update_interval: Duration::from_secs(60),
             no_desktop: false,
+            no_gui: true,
+            gui: false,
+            scheme_url: None,
             gpu_desktop_local: "127.0.0.1:1701".to_string(),
             no_gpu_desktop_tunnel: false,
             #[cfg(target_os = "linux")]

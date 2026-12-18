@@ -68,6 +68,7 @@ func main() {
 	if len(cfg.Command) == 0 {
 		fatal(fmt.Errorf("missing child command; use --config or pass command after flags"))
 	}
+	cfg.Command = ensureServiceHeadlessArg(cfg.Command)
 
 	logFile, err := openLog(cfg.Log)
 	if err != nil {
@@ -264,4 +265,23 @@ func (s *wrapperService) stop() {
 	case <-time.After(10 * time.Second):
 		log.Printf("child did not stop before timeout")
 	}
+}
+
+func ensureServiceHeadlessArg(cmd []string) []string {
+	if len(cmd) == 0 {
+		return cmd
+	}
+	base := strings.ToLower(filepath.Base(cmd[0]))
+	if !strings.HasPrefix(base, "rdev-client") {
+		return cmd
+	}
+	for _, arg := range cmd[1:] {
+		if arg == "--no-gui" || arg == "--gui" {
+			return cmd
+		}
+	}
+	out := make([]string, len(cmd)+1)
+	copy(out, cmd)
+	out[len(cmd)] = "--no-gui"
+	return out
 }

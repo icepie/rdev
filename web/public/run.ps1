@@ -1,4 +1,4 @@
-# rdev-client one-click runner for Windows
+﻿# rdev-client one-click runner for Windows
 # Compatible with: PowerShell 2.0+ (Win7/8/8.1/10/11)
 # Uses built-in Windows/.NET facilities; no OpenSSL or external verifier required.
 # Downloads and cached payloads are not authenticated by this script.
@@ -383,7 +383,8 @@ function global:RDev {
         [ValidateSet('go','rs')]
         [string]$Client = 'go',
         [string]$Mirror = 'auto',
-        [switch]$ServerOnly
+        [switch]$ServerOnly,
+        [switch]$Gui
     )
 
     if ($Server -is [Array]) { $Server = ($Server -join ',') }
@@ -574,6 +575,7 @@ function global:RDev {
     if ($Password)  { $A += @("-p", $Password) }
     if ($Shell)     { if ($Client -eq 'rs') { $A += @("--shell", $Shell) } else { $A += @("-S", $Shell) } }
     if ($SshPort -and $Client -ne 'rs')   { $A += @("--ssh-port", $SshPort) }
+    if (-not $Gui -and $env:RDEV_GUI -ne '1') { $A += "--no-gui" }
 
     if ($WinPTYDir) { $env:RDEV_WINPTY_DIR = $WinPTYDir }
 

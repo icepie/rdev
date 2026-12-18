@@ -2,6 +2,13 @@ import { DeviceList } from "./dashboard/DeviceList";
 import { compareVersionStrings, isUpdateAvailable } from "./dashboard/versions";
 import { legacyWindowsBootstrap } from "../lib/windows-bootstrap";
 import {
+  buildRDevSchemeURL,
+  detectVisitorPlatform,
+  fallbackDownloadItems,
+  pickRecommendedDownload,
+  type ClientDownloadItem,
+} from "../lib/client-downloads";
+import {
   useCallback,
   useContext,
   useEffect,
@@ -239,7 +246,15 @@ export function DashboardPage() {
   });
   const [flavor, setFlavor] = useState<ClientFlavor>("go");
   const [serverOnly, setServerOnly] = useState(false);
-  const [installTab, setInstallTab] = useState("linux");
+  const [installTab, setInstallTab] = useState("desktop");
+  const [schemeId, setSchemeId] = useState("");
+  const [schemePassword, setSchemePassword] = useState("");
+  const [showAllDownloads, setShowAllDownloads] = useState(false);
+  const [downloadItems, setDownloadItems] = useState<ClientDownloadItem[]>(() =>
+    fallbackDownloadItems(),
+  );
+  const [serverConnectHint, setServerConnectHint] = useState("");
+  const visitorPlatform = useMemo(() => detectVisitorPlatform(), []);
   const [hintsOpenOverride, setHintsOpenOverride] = useState<boolean | null>(null);
   const [androidTrying, setAndroidTrying] = useState(false);
   const [configError, setConfigError] = useState("");
@@ -263,6 +278,21 @@ export function DashboardPage() {
       })
       .catch(() => {
         /* release lookup is optional */
+      });
+    apiFetch("/api/client-downloads", { signal: ac.signal })
+      .then(async (res) => {
+        if (!res.ok) return;
+        const data = (await res.json()) as {
+          connectServer?: string;
+          items?: ClientDownloadItem[];
+        };
+        if (data.connectServer) setServerConnectHint(data.connectServer);
+        if (Array.isArray(data.items) && data.items.length > 0) {
+          setDownloadItems(data.items);
+        }
+      })
+      .catch(() => {
+        /* fallback items are already loaded */
       });
     return () => ac.abort();
   }, []);
@@ -1002,6 +1032,10 @@ export function DashboardPage() {
           )}
           <Tabs value={installTab} onValueChange={setInstallTab}>
             <TabsList className="max-w-full justify-start overflow-x-auto [&>button]:shrink-0">
+              <TabsTrigger value="desktop" className="gap-1.5">
+                <Icon name="Monitor" className="size-3.5" />
+                {t("index.tabDesktop")}
+              </TabsTrigger>
               <TabsTrigger value="linux" className="gap-1.5">
                 <OsIcon os="linux" />
                 <OsIcon os="macos" />
@@ -1020,6 +1054,155 @@ export function DashboardPage() {
                 {t("index.tabAndroid")}
               </TabsTrigger>
             </TabsList>
+
+            <TabsContent value="desktop" className="pt-3">
+              {(() => {
+                const connectTarget = serverConnectHint || serverList();
+                const schemeURL = buildRDevSchemeURL({
+                  server: connectTarget,
+                  id: schemeId,
+                  password: schemePassword,
+                  auto: true,
+                });
+                const recommended = pickRecommendedDownload(
+                  downloadItems,
+                  visitorPlatform,
+                  flavor,
+                );
+                const hrefFor = (item: ClientDownloadItem) =>
+                  serverOnly ? item.proxyUrl : item.directUrl;
+                return (
+                  <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
+                    <div className="flex flex-col gap-3 rounded-lg border border-border bg-muted/20 p-4">
+                      <div>
+                        <div className="flex items-center gap-2 text-sm font-medium">
+                          <Icon name="ExternalLink" className="size-4 text-timeline-accent" />
+                          <span>{t("index.desktopSchemeTitle")}</span>
+                        </div>
+                        <p className="mt-1 text-xs text-muted-foreground">
+                          {t("index.desktopSchemeDesc")}
+                        </p>
+                      </div>
+                      <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                        <Input
+                          value={schemeId}
+                          onChange={(e) => setSchemeId(e.target.value)}
+                          placeholder={t("index.desktopSchemeIdPlaceholder")}
+                          className="h-8 text-xs"
+                        />
+                        <div className="flex gap-1.5">
+                          <Input
+                            value={schemePassword}
+                            onChange={(e) => setSchemePassword(e.target.value)}
+                            placeholder={t("index.desktopSchemePwPlaceholder")}
+                            className="h-8 text-xs"
+                          />
+                          <Button
+                            type="button"
+                            variant="outline"
+                            size="sm"
+                            className="h-8 shrink-0 px-2 text-xs"
+                            onClick={() => setSchemePassword(randomPassword())}
+                          >
+                            {t("index.desktopSchemeRandomPw")}
+                          </Button>
+                        </div>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <Button
+                          type="button"
+                          size="sm"
+                          className="gap-1.5"
+                          onClick={() => {
+                            window.location.href = schemeURL;
+                          }}
+                        >
+                          <Icon name="Rocket" className="size-3.5" />
+                          {t("index.desktopSchemeOpen")}
+                        </Button>
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          className="gap-1.5"
+                          onClick={() => copy("scheme-url", schemeURL)}
+                        >
+                          <Icon
+                            name={copiedId === "scheme-url" ? "Check" : "Copy"}
+                            className="size-3.5"
+                          />
+                          {t("index.desktopSchemeCopy")}
+                        </Button>
+                      </div>
+                      <p className="text-[11px] text-muted-foreground">
+                        {t("index.desktopSchemeHint")}
+                      </p>
+                    </div>
+
+                    <div className="flex flex-col gap-3 rounded-lg border border-border bg-muted/20 p-4">
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-2 text-sm font-medium">
+                          <Icon name="Download" className="size-4 text-timeline-accent" />
+                          <span>{t("index.desktopDownloadTitle")}</span>
+                        </div>
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="sm"
+                          className="h-7 px-2 text-xs text-muted-foreground"
+                          onClick={() => setShowAllDownloads((v) => !v)}
+                        >
+                          {showAllDownloads
+                            ? t("index.desktopDownloadHideAll")
+                            : t("index.desktopDownloadAll")}
+                        </Button>
+                      </div>
+                      {recommended && (
+                        <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-timeline-accent/35 bg-timeline-accent/5 px-3 py-2.5">
+                          <div className="min-w-0">
+                            <div className="text-[11px] font-medium text-timeline-accent">
+                              {t("index.desktopDownloadRecommended")}
+                            </div>
+                            <div className="truncate text-sm font-medium">
+                              {recommended.label}
+                            </div>
+                          </div>
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="outline"
+                            className="shrink-0 gap-1.5 border-timeline-accent/40 bg-timeline-accent/10 text-timeline-accent hover:bg-timeline-accent/20"
+                            onClick={() => {
+                              location.href = hrefFor(recommended);
+                            }}
+                          >
+                            <Icon name="Download" className="size-3.5" />
+                            <span>{recommended.asset}</span>
+                          </Button>
+                        </div>
+                      )}
+                      {showAllDownloads && (
+                        <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
+                          {downloadItems.map((item) => (
+                            <a
+                              key={item.id}
+                              href={hrefFor(item)}
+                              className="flex items-center justify-between gap-2 rounded-md border border-border bg-background/60 px-2.5 py-1.5 text-xs transition-colors hover:border-timeline-accent/40 hover:bg-muted/40"
+                            >
+                              <span className="truncate font-medium">{item.label}</span>
+                              <Icon
+                                name="Download"
+                                className="size-3.5 shrink-0 text-muted-foreground"
+                              />
+                            </a>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                );
+              })()}
+            </TabsContent>
 
             <TabsContent value="linux" className="pt-3">
               <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">

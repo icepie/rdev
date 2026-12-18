@@ -47,6 +47,8 @@ while [ $# -gt 0 ]; do
         --rs)          RDEV_CLIENT="rs"; shift ;;
         --no-mirror)   MIRRORS=""; shift ;;
         --server-only) RDEV_SERVER_ONLY=1; shift ;;
+        --gui)         RDEV_GUI=1; shift ;;
+        --no-gui)      RDEV_GUI=0; shift ;;
         -h|--help)
             echo "Usage: sh run.sh [SERVER_URL] [options]"
             echo ""
@@ -67,6 +69,7 @@ while [ $# -gt 0 ]; do
             echo "  --no-mirror          Skip CN mirrors (server proxy is still tried first)"
             echo "  --server-only        Download only from the RDev server; never use mirrors or github.com"
             echo "                       (for fully local assets the server needs --release-dir)"
+            echo "  --gui                Launch desktop GUI (default: headless --no-gui for script runs)"
             echo ""
             echo "Examples:"
             echo "  curl -sL http://SERVER/run.sh | sh -s -- ws://SERVER:8080"
@@ -582,6 +585,9 @@ else
     [ -n "$RDEV_PASSWORD" ] && set -- "$@" -p "$RDEV_PASSWORD"
     [ -n "$RDEV_SHELL" ] && set -- "$@" -S "$RDEV_SHELL"
     [ -n "$RDEV_SSH_PORT" ] && set -- "$@" --ssh-port "$RDEV_SSH_PORT"
+fi
+if [ "${RDEV_GUI:-0}" != "1" ]; then
+    set -- "$@" --no-gui
 fi
 
 echo "" >&2

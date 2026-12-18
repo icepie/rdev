@@ -173,6 +173,15 @@ type Client struct {
 
 	// OnConnect is called after successfully connecting and registering.
 	OnConnect func(c *Client)
+	// OnStateChange is called whenever the observable connection state changes.
+	OnStateChange func(RuntimeSnapshot)
+
+	state           ConnectionState
+	activeEndpoint  string
+	activeTransport string
+	lastErr         string
+	nextRetryAt     time.Time
+	connectedAt     time.Time
 }
 
 // NewClient creates a new client

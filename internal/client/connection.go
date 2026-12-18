@@ -1,6 +1,7 @@
 package client
 
 import (
+	"context"
 	"crypto/rand"
 	"fmt"
 	"log"
@@ -238,32 +239,57 @@ func (h *wsEventHandler) handleBinaryMessage(raw []byte) {
 	}
 }
 
-// Run starts the client with auto-reconnect
+// Run starts the client with auto-reconnect until interrupted by OS signal.
 func (c *Client) Run() error {
+	return c.RunContext(context.Background())
+}
+
+// RunContext starts the client with auto-reconnect until ctx is cancelled, an
+// OS termination signal arrives, or the connection is replaced by another
+// instance.
+func (c *Client) RunContext(ctx context.Context) error {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	if err := c.acquireInstanceLock(); err != nil {
+		c.emitState(StateDisconnected, err.Error(), time.Time{})
 		return err
 	}
 	defer c.releaseInstanceLock()
+	defer c.emitState(StateDisconnected, "", time.Time{})
 
 	sigCh := make(chan os.Signal, 1)
 	signal.Notify(sigCh, syscall.SIGINT, syscall.SIGTERM)
+	defer signal.Stop(sigCh)
 	backoff := newReconnectBackoff(c.reconnectMin, c.reconnectMax)
 
 	for {
+		if ctx.Err() != nil {
+			c.cleanup()
+			return nil
+		}
 		if c.isReplaced() {
-			return fmt.Errorf("connection replaced by another client instance; exiting to avoid reconnect loop")
+			err := fmt.Errorf("connection replaced by another client instance; exiting to avoid reconnect loop")
+			c.emitState(StateReplaced, err.Error(), time.Time{})
+			return err
 		}
 		if c.drainReconnectSignals() {
 			backoff.Reset()
 		}
+		c.emitState(StateConnecting, "", time.Time{})
 		err := c.connect()
 		if err != nil {
 			delay := backoff.Next()
 			log.Printf("connection error: %v, reconnecting in %s...", err, delay.Round(time.Millisecond))
+			c.emitState(StateReconnecting, err.Error(), time.Now().Add(delay))
 			select {
 			case <-time.After(delay):
 				continue
+			case <-ctx.Done():
+				c.cleanup()
+				return nil
 			case <-sigCh:
+				c.cleanup()
 				return nil
 			}
 		}
@@ -273,20 +299,34 @@ func (c *Client) Run() error {
 			case <-c.reconnectReset:
 				backoff.Reset()
 			case <-c.done:
+				if ctx.Err() != nil {
+					c.cleanup()
+					return nil
+				}
 				if c.isReplaced() {
-					return fmt.Errorf("connection replaced by another client instance; exiting to avoid reconnect loop")
+					err := fmt.Errorf("connection replaced by another client instance; exiting to avoid reconnect loop")
+					c.emitState(StateReplaced, err.Error(), time.Time{})
+					return err
 				}
 				if c.drainReconnectSignals() {
 					backoff.Reset()
 				}
 				delay := backoff.Next()
 				log.Printf("disconnected, reconnecting in %s...", delay.Round(time.Millisecond))
+				c.emitState(StateReconnecting, "connection closed", time.Now().Add(delay))
 				select {
 				case <-time.After(delay):
 					connected = false
+				case <-ctx.Done():
+					c.cleanup()
+					return nil
 				case <-sigCh:
+					c.cleanup()
 					return nil
 				}
+			case <-ctx.Done():
+				c.cleanup()
+				return nil
 			case <-sigCh:
 				c.cleanup()
 				return nil
@@ -485,9 +525,12 @@ func (c *Client) connectWebSocket(serverURL string) error {
 	}
 
 	if u, uerr := url.Parse(wsURL); uerr == nil {
+		scheme := strings.ToUpper(u.Scheme)
 		u.Path, u.RawQuery, u.Fragment = "", "", ""
 		c.mu.Lock()
 		c.activeWSBase = u.String()
+		c.activeEndpoint = u.String()
+		c.activeTransport = scheme
 		c.mu.Unlock()
 	}
 
@@ -530,6 +573,8 @@ func (c *Client) connectStream(kind, endpoint string) error {
 	c.transport = transport
 	c.conn = nil
 	c.activeWSBase = ""
+	c.activeEndpoint = endpoint
+	c.activeTransport = strings.ToUpper(kind)
 	c.mu.Unlock()
 	if err := c.send(c.registrationMessage()); err != nil {
 		conn.Close()
@@ -669,6 +714,7 @@ func (c *Client) handleMessage(msg *protocol.Message) {
 		c.mu.Unlock()
 		c.reconnectBackoffReset()
 		c.startTelemetryLoop()
+		c.emitState(StateConnected, "", time.Time{})
 		if c.OnConnect != nil {
 			c.OnConnect(c)
 		}

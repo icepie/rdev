@@ -31,7 +31,7 @@ jobs:
 
       - uses: actions/setup-go@v7
         with:
-          go-version: '1.26'
+          go-version: '1.27'
 
       - name: Install Rust
         uses: dtolnay/rust-toolchain@stable
@@ -470,14 +470,19 @@ jobs:
         if: matrix.android == true
         env:
           RDEV_VERSION: ${{ github.ref_name }}
-        run: cargo build --release --target ${{ matrix.target }}
+        run: cargo build --release --no-default-features --target ${{ matrix.target }}
 
       - name: Build embedded desktop release
         if: matrix.package_linux != true && matrix.android != true
         env:
           MACOSX_DEPLOYMENT_TARGET: ${{ matrix.deployment_target }}
           RDEV_VERSION: ${{ github.ref_name }}
-        run: cargo build --release --features '${{ matrix.desktop_features || 'embedded-rdev-desktop' }}' --target ${{ matrix.target }}
+        run: |
+          EXTRA_FLAGS=""
+          if [ "${{ matrix.win7 }}" = "true" ]; then
+            EXTRA_FLAGS="--no-default-features"
+          fi
+          cargo build --release $EXTRA_FLAGS --features '${{ matrix.desktop_features || 'embedded-rdev-desktop' }}' --target ${{ matrix.target }}
 
       - name: Stage artifact
         shell: bash
@@ -753,7 +758,7 @@ jobs:
 
       - uses: actions/setup-go@v7
         with:
-          go-version: '1.26'
+          go-version: '1.27'
 
       - name: Download all artifacts
         uses: actions/download-artifact@v8
