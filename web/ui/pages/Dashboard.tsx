@@ -279,9 +279,9 @@ export function DashboardPage() {
       .catch(() => {
         /* release lookup is optional */
       });
-    apiFetch("/api/client-downloads", { signal: ac.signal })
+    Promise.resolve(apiFetch("/api/client-downloads", { signal: ac.signal }))
       .then(async (res) => {
-        if (!res.ok) return;
+        if (!res || !res.ok) return;
         const data = (await res.json()) as {
           connectServer?: string;
           items?: ClientDownloadItem[];
