@@ -103,13 +103,24 @@ func TestGo264DesktopStreamDecodesWithFFmpeg(t *testing.T) {
 		stream.Write(annexB)
 	}
 
-	cmd := exec.Command(ffmpeg, "-v", "error", "-f", "h264", "-i", "pipe:0",
-		"-f", "rawvideo", "-pix_fmt", "yuv420p", "pipe:1")
-	cmd.Stdin = bytes.NewReader(stream.Bytes())
+	// Count decoded pictures directly. Older FFmpeg defaults can drop frames
+	// while synchronizing raw output to a guessed constant frame rate.
 	var decoded, stderr bytes.Buffer
-	cmd.Stdout = &decoded
-	cmd.Stderr = &stderr
-	if err := cmd.Run(); err != nil {
+	decode := func(option, value string) error {
+		decoded.Reset()
+		stderr.Reset()
+		cmd := exec.Command(ffmpeg, "-v", "error", "-f", "h264", "-i", "pipe:0",
+			option, value, "-f", "rawvideo", "-pix_fmt", "yuv420p", "pipe:1")
+		cmd.Stdin = bytes.NewReader(stream.Bytes())
+		cmd.Stdout = &decoded
+		cmd.Stderr = &stderr
+		return cmd.Run()
+	}
+	err = decode("-fps_mode", "passthrough")
+	if err != nil && strings.Contains(stderr.String(), "Unrecognized option 'fps_mode'") {
+		err = decode("-vsync", "0")
+	}
+	if err != nil {
 		t.Fatalf("ffmpeg decode: %v: %s", err, stderr.String())
 	}
 	if want := width * height * 3 / 2 * frameCount; decoded.Len() != want {

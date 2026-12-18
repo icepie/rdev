@@ -5,6 +5,8 @@ VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo "dev
 LDFLAGS = -s -w -buildid= -X main.version=$(VERSION)
 # Static embeds ship gzip-only (see vite.config.ts), so no UPX is needed or wanted.
 GO_BUILD_FLAGS ?= -trimpath -buildvcs=false -gcflags="all=-l"
+# Keep the client size flags, but allow inlining inside the ARM64 codec.
+CLIENT_GO_BUILD = go build $(GO_BUILD_FLAGS) $(if $(filter arm64,$(1)),-gcflags=github.com/oops1/go.264/...=-l=0)
 GO264_TAGS ?=
 GO_WIN7 ?= go
 WIN7_SERVICE_DIST = target/win7-service
@@ -30,7 +32,7 @@ server: web
 	go build $(GO_BUILD_FLAGS) -ldflags "$(LDFLAGS)" -o rdev-server ./cmd/rdev-server
 
 client:
-	go build $(GO_BUILD_FLAGS) $(GO264_TAGS) -ldflags "$(LDFLAGS)" -o rdev-client ./cmd/rdev-client
+	$(call CLIENT_GO_BUILD,$(shell go env GOARCH)) $(GO264_TAGS) -ldflags "$(LDFLAGS)" -o rdev-client ./cmd/rdev-client
 
 
 clean:
@@ -113,14 +115,17 @@ cross-windows: \
 rdev-server-linux-%: web
 	CGO_ENABLED=0 GOOS=linux GOARCH=$* go build $(GO_BUILD_FLAGS) -ldflags "$(LDFLAGS)" -o $@ ./cmd/rdev-server
 
+.PHONY: FORCE_GO264_ARM64
+rdev-client-linux-arm64 rdev-client-darwin-arm64: FORCE_GO264_ARM64
+
 rdev-client-linux-%:
-	CGO_ENABLED=0 GOOS=linux GOARCH=$* go build $(GO_BUILD_FLAGS) $(GO264_TAGS) -ldflags "$(LDFLAGS)" -o $@ ./cmd/rdev-client
+	CGO_ENABLED=0 GOOS=linux GOARCH=$* $(call CLIENT_GO_BUILD,$*) $(GO264_TAGS) -ldflags "$(LDFLAGS)" -o $@ ./cmd/rdev-client
 
 rdev-server-darwin-%: web
 	CGO_ENABLED=0 GOOS=darwin GOARCH=$* go build $(GO_BUILD_FLAGS) -ldflags "$(LDFLAGS)" -o $@ ./cmd/rdev-server
 
 rdev-client-darwin-%:
-	CGO_ENABLED=0 GOOS=darwin GOARCH=$* go build $(GO_BUILD_FLAGS) $(GO264_TAGS) -ldflags "$(LDFLAGS)" -o $@ ./cmd/rdev-client
+	CGO_ENABLED=0 GOOS=darwin GOARCH=$* $(call CLIENT_GO_BUILD,$*) $(GO264_TAGS) -ldflags "$(LDFLAGS)" -o $@ ./cmd/rdev-client
 
 rdev-server-windows-amd64.exe: web
 	CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build $(GO_BUILD_FLAGS) -ldflags "$(LDFLAGS)" -o $@ ./cmd/rdev-server

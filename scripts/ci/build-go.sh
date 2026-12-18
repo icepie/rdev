@@ -24,7 +24,11 @@ go_bin=${GO:-go}
 mkdir -p "$(dirname "$output")"
 rm -f "$output"
 
-# shellcheck disable=SC2086 # the ldflags string is intentionally word-split
-"$go_bin" build -trimpath -buildvcs=false -gcflags="$RDEV_GCFLAGS" -ldflags "$RDEV_LDFLAGS $extra" -o "$output" "$package"
+# Override the size-oriented default only for the ARM64 client codec.
+compiler_flags=(-gcflags="$RDEV_GCFLAGS")
+if [[ "$package" == ./cmd/rdev-client && "${GOARCH:-$("$go_bin" env GOARCH)}" == arm64 ]]; then
+  compiler_flags+=(-gcflags=github.com/oops1/go.264/...=-l=0)
+fi
+"$go_bin" build -trimpath -buildvcs=false "${compiler_flags[@]}" -ldflags "$RDEV_LDFLAGS $extra" -o "$output" "$package"
 
 ls -l "$output"
