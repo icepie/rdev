@@ -11,7 +11,7 @@ permissions:
   contents: write
 
 env:
-  GO_WIN7_VERSION: 'patched-1.26.4'
+  GO_WIN7_VERSION: 'patched-1.27.5'
   # Shared release linker flags for every Go target (used by scripts/ci/build-go.sh).
   RDEV_LDFLAGS: '-s -w -buildid= -X main.version=${{ github.ref_name }}'
 

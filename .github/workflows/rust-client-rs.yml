@@ -477,12 +477,7 @@ jobs:
         env:
           MACOSX_DEPLOYMENT_TARGET: ${{ matrix.deployment_target }}
           RDEV_VERSION: ${{ github.ref_name }}
-        run: |
-          EXTRA_FLAGS=""
-          if [ "${{ matrix.win7 }}" = "true" ]; then
-            EXTRA_FLAGS="--no-default-features"
-          fi
-          cargo build --release $EXTRA_FLAGS --features '${{ matrix.desktop_features || 'embedded-rdev-desktop' }}' --target ${{ matrix.target }}
+        run: cargo build --release ${{ matrix.win7 == true && '--no-default-features' || '' }} --features '${{ matrix.desktop_features || 'embedded-rdev-desktop' }}' --target ${{ matrix.target }}
 
       - name: Stage artifact
         shell: bash
