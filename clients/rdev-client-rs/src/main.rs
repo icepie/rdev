@@ -1010,6 +1010,8 @@ async fn handle_binary(
 
 #[cfg(not(windows))]
 fn install_default_tls_provider() {
+    // Keep the existing ring backend for cross builds until a PQ-capable provider is validated.
+    #[allow(deprecated)]
     let _ = rustls::crypto::ring::default_provider().install_default();
 }
 
