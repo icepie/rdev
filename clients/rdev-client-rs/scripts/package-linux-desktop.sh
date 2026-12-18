@@ -235,9 +235,18 @@ export TMPDIR=${TMPDIR:-/tmp}
 rm -rf "$DIST_DIR"
 mkdir -p "$DIST_DIR"
 
+EXTRA_CARGO_ARGS=()
+case "$DISTRO" in
+  centos7*)
+    # CentOS 7 ships glibc 2.17 without memfd_create required by cpui_render.
+    EXTRA_CARGO_ARGS+=(--no-default-features)
+    ;;
+esac
+
 cargo build \
   --release \
   --manifest-path "$CRATE_DIR/Cargo.toml" \
+  "${EXTRA_CARGO_ARGS[@]}" \
   --features "$FEATURES" \
   --target "$TARGET"
 
