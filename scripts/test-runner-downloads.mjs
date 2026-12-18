@@ -22,7 +22,7 @@ function fixture(client = 'go') {
     writeFileSync(join(runtime, 'lib/runtime.txt'), 'sidecar');
     execFileSync('tar', ['-czf', payload, '-C', root, 'runtime']);
   } else { writeFileSync(payload, program); }
-  const curl = `#!${process.execPath}\n` + `const fs=require('fs');const a=process.argv.slice(2);const url=new URL(a[a.indexOf('-o')-1]);const asset=url.searchParams.get('asset')||url.pathname.split('/').pop();const out=a[a.indexOf('-o')+1];fs.appendFileSync(process.env.RDEV_TEST_ROOT+'/requests',url.href+'\\n');if(asset.endsWith('.sig')||fs.existsSync(process.env.RDEV_TEST_ROOT+'/offline')||(process.env.RDEV_TEST_FAIL_PROXY&&url.pathname.endsWith('/download-release-proxy')))process.exit(22);try{fs.copyFileSync(process.env.RDEV_TEST_ROOT+'/payload',out)}catch{process.exit(22)}\n`;
+  const curl = `#!${process.execPath}\n` + `const fs=require('fs');const a=process.argv.slice(2);const url=new URL(a[a.indexOf('-o')-1]);const asset=url.searchParams.get('asset')||url.pathname.split('/').pop();const out=a[a.indexOf('-o')+1];fs.appendFileSync(process.env.RDEV_TEST_ROOT+'/requests',url.href+'\\n');if(url.pathname==='/api/release/latest'){fs.writeFileSync(out,JSON.stringify({tag:asset.includes('-rs-')?'v1.2.2':'v1.2.3'}));process.exit(0)}if(asset.endsWith('.sig')||fs.existsSync(process.env.RDEV_TEST_ROOT+'/offline')||(process.env.RDEV_TEST_FAIL_PROXY&&url.pathname.endsWith('/download-release-proxy')))process.exit(22);try{fs.copyFileSync(process.env.RDEV_TEST_ROOT+'/payload',out)}catch{process.exit(22)}\n`;
   writeFileSync(join(bin, 'curl'), curl, { mode: 0o755 });
   writeFileSync(join(bin, 'uname'), '#!/bin/sh\ncase "$1" in -s) echo Linux;; -m) echo x86_64;; -o) echo GNU/Linux;; *) echo fixture;; esac\n', { mode: 0o755 });
   writeFileSync(join(bin, 'id'), '#!/bin/sh\necho 0\n', { mode: 0o755 });
@@ -32,9 +32,9 @@ function fixture(client = 'go') {
     symlinkSync(path, join(bin, tool));
   }
   const output = join(root, 'args');
-  const run = (env = {}, extra = []) => {
+  const run = (env = {}, extra = [], latest = false) => {
     rmSync(output, { force: true });
-    return spawnSync('sh', [runner, '--server', 'ws://fixture.test:8080', '--version', '1.2.3', '--client', client, '--no-mirror', '--id', 'device with spaces', '--password', 'semi;quote"', '--shell', '/a shell', '--ssh-port', '2200', ...extra], {
+    return spawnSync('sh', [runner, '--server', 'ws://fixture.test:8080', ...(latest ? [] : ['--version', '1.2.3']), '--client', client, '--no-mirror', '--id', 'device with spaces', '--password', 'semi;quote"', '--shell', '/a shell', '--ssh-port', '2200', ...extra], {
       env: { ...process.env, ANDROID_ROOT: '', PATH: bin, HOME: home, TMPDIR: temp, RDEV_TEST_ROOT: root, RDEV_TEST_OUTPUT: output, ...env }, encoding: 'utf8', timeout: 30000,
     });
   };
@@ -147,3 +147,20 @@ test('termux prefix selects the android asset when uname lacks -o', () => {
     f.close();
   }
 });
+
+for (const client of ['go', 'rs']) {
+  test(`macOS ${client}: server-only resolves the latest tag for the selected asset`, () => {
+    const f = fixture(client);
+    try {
+      writeFileSync(join(f.root, 'bin', 'uname'), '#!/bin/sh\ncase "$1" in -s) echo Darwin;; -m) echo arm64;; esac\n');
+      const result = f.run({}, ['--server-only'], true);
+      assert.equal(result.status, 0, result.stderr);
+      const asset = client === 'rs' ? 'rdev-client-rs-darwin-arm64.tar.gz' : 'rdev-client-darwin-arm64';
+      const tag = client === 'rs' ? 'v1.2.2' : 'v1.2.3';
+      assert.deepEqual(readFileSync(join(f.root, 'requests'), 'utf8').trim().split('\n'), [
+        `http://fixture.test:8080/api/release/latest?asset=${asset}`,
+        `http://fixture.test:8080/download-release-proxy?asset=${asset}&tag=${tag}`,
+      ]);
+    } finally { f.close(); }
+  });
+}

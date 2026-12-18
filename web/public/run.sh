@@ -252,7 +252,7 @@ resolve_latest_tag() {
     base="$(server_http_base 2>/dev/null || true)"
     tmp_latest="${TMPBASE:-${TMPDIR:-/tmp}}/rdev-latest-$$.json"
     if [ -n "$base" ]; then
-        if dl "$base/api/release/latest" "$tmp_latest" 2>/dev/null && [ -s "$tmp_latest" ]; then
+        if dl "$base/api/release/latest?asset=$1" "$tmp_latest" 2>/dev/null && [ -s "$tmp_latest" ]; then
             RESOLVED_TAG="$(json_tag_value < "$tmp_latest")"
         fi
         rm -f "$tmp_latest" 2>/dev/null
@@ -479,9 +479,11 @@ fi
 trap 'cache_lock_release; rm -rf "$WORK_DIR"' 0
 CACHE_BASE="$TMPBASE/rdev-cache"
 mkdir -p "$CACHE_BASE"
-resolve_latest_tag
-TAG="$RESOLVED_TAG"
-SAFE_TAG="$(safe_name "$RESOLVED_TAG")"
+select_asset_version() {
+    resolve_latest_tag "$1"
+    TAG="$RESOLVED_TAG"
+    SAFE_TAG="$(safe_name "$RESOLVED_TAG")"
+}
 RUN_BIN=""
 CLIENT_LABEL="rdev-client"
 
@@ -507,6 +509,7 @@ if [ "$RDEV_CLIENT" = "rs" ]; then
             exit 1
             ;;
     esac
+    select_asset_version "$ASSET"
     CACHE_KEY="rs-${SAFE_TAG}-${OS}-${ARCH}-$(safe_name "$ASSET")"
     if ! load_release "$CACHE_KEY" "$ASSET"; then
         # Releases up to v0.2.151 named this package rdev-client-gpu-*.
@@ -546,6 +549,7 @@ else
     fi
     BINARY="rdev-client-${OS}-${ASSET_ARCH}"
     [ "$OS" = "windows" ] && BINARY="${BINARY}.exe"
+    select_asset_version "$BINARY"
     CACHE_KEY="go-${SAFE_TAG}-${OS}-${ASSET_ARCH}-$(safe_name "$BINARY")"
     load_release "$CACHE_KEY" "$BINARY" || {
         echo "Error: no source supplied a usable release package; check the server address, version, network or mirror settings." >&2
