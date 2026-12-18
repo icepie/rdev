@@ -46,7 +46,7 @@ for (const client of ['go', 'rs']) {
     const f = fixture(client);
     try {
       let result = f.run(); assert.equal(result.status, 0, result.stderr);
-      const expected = ['-s', 'ws://fixture.test:8080', '-i', 'device with spaces', '-p', 'semi;quote"', client === 'rs' ? '--shell' : '-S', '/a shell', ...(client === 'rs' ? [] : ['--ssh-port', '2200'])];
+      const expected = ['-s', 'ws://fixture.test:8080', '-i', 'device with spaces', '-p', 'semi;quote"', client === 'rs' ? '--shell' : '-S', '/a shell', ...(client === 'rs' ? [] : ['--ssh-port', '2200']), '--no-gui'];
       assert.deepEqual(readFileSync(f.output, 'utf8').trimEnd().split('\n'), expected);
       assert.ok(!readFileSync(join(f.root, 'requests'), 'utf8').includes('.sig'));
       writeFileSync(join(f.root, 'offline'), '');
@@ -117,7 +117,7 @@ for (const client of ['go', 'rs']) {
       assert.equal(result.status, 0, result.stderr);
       assert.deepEqual(readFileSync(f.output, 'utf8').trimEnd().split('\n'), [
         '-s', 'ws://fixture.test:8080', '-i', 'device with spaces', '-p', 'semi;quote"',
-        client === 'rs' ? '--shell' : '-S', '/a shell', ...(client === 'rs' ? [] : ['--ssh-port', '2200']),
+        client === 'rs' ? '--shell' : '-S', '/a shell', ...(client === 'rs' ? [] : ['--ssh-port', '2200']), '--no-gui',
       ]);
       assert.deepEqual(readdirSync(blocked), [], 'Rejected work directories must be cleaned');
       const fallback = join(f.home, '.cache', 'rdev');

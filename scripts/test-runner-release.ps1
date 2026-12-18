@@ -136,7 +136,7 @@ try {
     }
     $script:LaunchArguments = ''
     RDev -Server 'ws://fixture.test:8080' -Client rs -Mirror none -Version '3.0.0' -Id 'device with spaces' -Password 'semi;quote"' -Shell 'C:\a shell\'
-    $ExpectedArguments = '"-s" "ws://fixture.test:8080" "-i" "device with spaces" "-p" "semi;quote\"" "--shell" "C:\a shell\\"'
+    $ExpectedArguments = '"-s" "ws://fixture.test:8080" "-i" "device with spaces" "-p" "semi;quote\"" "--shell" "C:\a shell\\" "--no-gui"'
     if ($script:LaunchArguments -ne $ExpectedArguments) { throw "Incorrect elevated argv: $script:LaunchArguments" }
     Write-Host 'PASS PowerShell release regression without OpenSSL or signatures: metadata fallback/pinning, raw/ZIP package cache, preserved sidecars, invalid-package rejection and elevated argument quoting'
 } finally {

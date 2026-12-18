@@ -8,7 +8,7 @@ COPY tsconfig.json vite.config.ts ./
 COPY web ./web
 RUN bun run build
 
-FROM golang:1.26-alpine AS go-build
+FROM golang:1.27-alpine AS go-build
 WORKDIR /src
 ARG TARGETOS=linux
 ARG TARGETARCH=amd64
