@@ -38,10 +38,21 @@ curl -fsSL https://rdev.example.com/run.sh | sh -s -- --server wss://rdev.exampl
 
 ## 界面一览
 
+### 设备总览与文件预览
+
+<a href="docs/images/dashboard.png"><img width="49%" alt="设备总览，按卡片查看不同平台的在线设备和资源用量" src="docs/images/dashboard.png"></a>
+<a href="docs/images/files.png"><img width="49%" alt="文件工作区，目录树与 Markdown 预览并排显示" src="docs/images/files.png"></a>
+
+### 设备监控与 Agent 工作区
+
 <a href="docs/images/monitor.png"><img width="49%" alt="设备监控，展示 CPU、内存、磁盘 I/O 和网络流量曲线" src="docs/images/monitor.png"></a>
 <a href="docs/images/agent-operation.png"><img width="49%" alt="Agent 工作区，工具结果与设备文件原文并排显示" src="docs/images/agent-operation.png"></a>
 
-点击图片查看原图。更多操作见[设备监控](docs/workflows.md#查看设备负载)、[Agent 工具调用](docs/workflows.md#使用-agent-读取构建报告)、[分屏终端](docs/workflows.md#浏览器终端)和[文件预览](docs/workflows.md#浏览和传输文件)。
+### 分屏终端
+
+[![浏览器终端并排查看设备上的构建记录和服务状态](docs/images/terminal.png)](docs/images/terminal.png)
+
+点击任意截图查看原图。各功能的操作步骤见[图文操作指南](docs/workflows.md)。
 
 ## 工作原理
 
