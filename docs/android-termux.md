@@ -4,18 +4,20 @@ RDev ships two Android paths: the Termux-hosted CLI clients documented here, and
 
 ## One-click start
 
-In Termux:
+Replace `rdev.example.com` with your own trusted [RDev server](deployment.md). In Termux, download and inspect the runner before executing it. Keep the generated device password private.
 
 ```sh
 pkg install -y curl
-curl -sL https://r.niceaigc.cn/run.sh | sh -s -- wss://r.niceaigc.cn -p YOUR_PASSWORD
+curl -fsSL https://rdev.example.com/run.sh -o run.sh
+sh run.sh --server wss://rdev.example.com --random-password
 ```
 
 Use the Rust performance client without desktop capture:
 
 ```sh
 pkg install -y curl tar
-curl -sL https://r.niceaigc.cn/run.sh | sh -s -- wss://r.niceaigc.cn -p YOUR_PASSWORD --client rs
+curl -fsSL https://rdev.example.com/run.sh -o run.sh
+sh run.sh --server wss://rdev.example.com --random-password --client rs
 ```
 
 ## Behavior
