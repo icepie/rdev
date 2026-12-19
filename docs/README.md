@@ -4,10 +4,11 @@
 
 ## 第一次使用
 
-1. [在本机连接第一台设备](../README.md#快速开始)，确认 Web 终端和 SSH 能执行命令。
-2. [部署服务端](deployment.md)，规划端口、HTTPS/WSS 和访问权限。已有容器环境可直接查看 [Docker Compose](deployment.md#docker-compose)。
-3. [安装客户端](clients.md)，选择对应平台的二进制文件或安装脚本。
-4. [跟着截图操作](workflows.md)，查看监控、打开终端、预览文件、连接远程桌面或查看 Agent 工具调用。
+1. [部署服务端](deployment.md)，配置 HTTPS/WSS 和访问权限。容器部署见 [Docker Compose](deployment.md#docker-compose)。
+2. 部署完成后，打开面板并按设备系统接入客户端。[快速开始](../README.md#快速开始)
+3. 查看监控、连接远程桌面、打开终端或浏览 Agent 工具调用。[图文操作指南](workflows.md)
+
+需要手动安装或先在本机验证时，参见[客户端安装指南](clients.md)和[本机试用](../CONTRIBUTING.md#本机试用)。
 
 ## 日常使用与维护
 

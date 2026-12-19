@@ -1,57 +1,40 @@
 # RDev
 
+**一行命令接入设备，解锁远程操作。**
+
+在浏览器里控制桌面、运行终端命令、传文件，或让 Agent 读取设备文件并协助排查。也可以用标准 SSH 工具连接。设备主动连接 RDev 服务端，位于 NAT 后也能接入。
+
+为现代浏览器提供低延迟远程桌面。设备支持时可启用 H.264 硬件编码，网络允许时可通过 WebRTC 直传桌面视频。
+
 [![Build](https://github.com/icepie/rdev/actions/workflows/build.yml/badge.svg?branch=main)](https://github.com/icepie/rdev/actions/workflows/build.yml)
 [![Release](https://img.shields.io/github/v/release/icepie/rdev?label=release)](https://github.com/icepie/rdev/releases)
 [![Go](https://img.shields.io/github/go-mod/go-version/icepie/rdev)](go.mod)
 
-**通过 SSH 和浏览器调试远程设备。** 设备主动连接你部署的 RDev 服务端。即使设备在 NAT 后面、没有公网地址，也能用设备 ID 登录 Shell、传文件、转发端口，或从浏览器查看主机负载和远程桌面。
-
-[快速开始](#快速开始) · [下载发行版](https://github.com/icepie/rdev/releases) · [部署指南](docs/deployment.md) · [文档中心](docs/README.md) · [参与开发](CONTRIBUTING.md)
-
-![RDev 深色监控页，左侧切换设备，右侧查看 CPU、内存、磁盘和网络的两分钟趋势](docs/images/monitor.png)
-
-*本地运行的 RDev Web UI，设备和指标为示例数据。更多截图见[操作指南](docs/workflows.md)，包括[远程桌面](docs/workflows.md#远程桌面)和 [Agent 操作](docs/workflows.md#使用-agent-读取构建报告)。*
+[快速开始](#快速开始) · [部署服务端](docs/deployment.md) · [下载发行版](https://github.com/icepie/rdev/releases) · [文档中心](docs/README.md) · [参与开发](CONTRIBUTING.md)
 
 ## 快速开始
 
-在同一台 Linux 或 macOS 电脑上打开两个 Bash 窗口，进入存放二进制文件的目录。示例只监听本机，关闭自动更新，并将试用数据放在 `~/.rdev-demo`。
+**1. 打开面板。** 服务端部署好后，用管理员令牌登录自己的 RDev 面板，在首页找到「一键启动客户端」。
 
-从 [Releases](https://github.com/icepie/rdev/releases) 选择同时含有服务端和 Go 客户端的版本。以 Linux x86-64 为例，下载 `rdev-server-linux-amd64` 和 `rdev-client-linux-amd64`，分别重命名为 `rdev-server` 和 `rdev-client`。也可以在源码根目录运行 [`make build`](CONTRIBUTING.md#构建与测试)。
-
-### 1. 启动服务端
+**2. 接入设备。** 在 Linux 或 macOS 设备的终端运行这一行。将示例域名改成你部署且信任的服务端。
 
 ```bash
-chmod +x rdev-server rdev-client
-./rdev-server --data "$HOME/.rdev-demo/server" --no-auto-update \
-  --http 127.0.0.1:19090 --ssh 127.0.0.1:19222 --tcp "" --kcp ""
+curl -fsSL https://rdev.example.com/run.sh | sh -s -- --server wss://rdev.example.com --random-password
 ```
 
-打开 [本机仪表盘](http://127.0.0.1:19090)，输入终端打印的管理员令牌。首次启动时设备列表为空。未指定固定令牌时，每次启动都会生成新令牌。
+| 设备系统 | 从面板接入 |
+| --- | --- |
+| **Linux / macOS** | 也可以切到「Linux / macOS」，点击「复制（随机密码）」，在设备终端粘贴运行。 |
+| **Windows** | 切到「Windows」，点击「复制（随机密码）」，在设备的 PowerShell 粘贴运行。 |
+| **Android** | 切到「Android」，下载并安装 APK。打开 App，填入服务端的 WSS 地址、设备 ID 和访问密码，保存后点「启动在线」。按需授权录屏和触控。[Android 接入说明](docs/android-apk.md#run-steps) |
 
-### 2. 接入第一台设备
+**3. 开始操作。** 等设备出现在面板上，点击该行的桌面、终端或文件图标。使用 SSH 时，用户名填设备 ID，密码用客户端设置或生成的设备密码。Agent 可在配置模型后从设备行打开。
 
-在第二个窗口输入非空的试用密码。客户端以当前用户的权限运行，启动信息可能包含连接凭据，请妥善保管。
+![RDev 浏览器远程桌面，连接 build-01 后查看设备屏幕上的示例构建报告](docs/images/remote-desktop.png)
 
-```bash
-read -rsp '设备密码: ' device_password
-echo
-RDEV_IDENTITY_DIR="$HOME/.rdev-demo/client" ./rdev-client \
-  --server ws://127.0.0.1:19090 --id build-01 --display-name 构建节点 \
-  --password "${device_password:?请设置非空密码}" --no-gui --no-auto-update
-```
+*从浏览器查看已接入的 Linux 设备。更多界面见[图文操作指南](docs/workflows.md)，包括[监控](docs/workflows.md#查看设备负载)和 [Agent 工具操作](docs/workflows.md#使用-agent-读取构建报告)。*
 
-### 3. 验证连接
-
-仪表盘出现 **构建节点** 后，点击该行的终端图标，运行 `pwd`。也可以在另一个终端使用 OpenSSH，[核对服务端主机密钥](docs/deployment.md#访问控制)后输入刚才的设备密码。
-
-```bash
-ssh -p 19222 build-01@127.0.0.1 'echo rdev-ok'
-```
-
-看到 `rdev-ok` 即表示命令已在设备上执行。SSH 用户名使用仪表盘显示的实际设备 ID。结束试用时，依次在客户端和服务端窗口按 Ctrl+C。
-
-> [!IMPORTANT]
-> 管理员令牌可以访问设备终端和文件。设备密码为空时，SSH 允许开放访问。跨主机部署前，请配置 HTTPS/WSS、限制注册入口并保护数据目录。详见[部署与访问控制](docs/deployment.md)。
+[本机试用](CONTRIBUTING.md#本机试用) · [手动安装、Termux 和旧版 Windows](docs/clients.md)
 
 ## 工作原理
 

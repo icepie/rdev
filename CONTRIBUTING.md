@@ -18,7 +18,45 @@ CGO_ENABLED=0 make build
 ./rdev-client --version
 ```
 
-`make build` 使用 `bun install --frozen-lockfile`，再运行 Vite 和 Go 编译器。按[快速开始](README.md#快速开始)启动这两个程序。只构建 Go 客户端可用 `make client`，无图形界面构建可用 `make client-nogui`。
+`make build` 使用 `bun install --frozen-lockfile`，再运行 Vite 和 Go 编译器。按下方的本机试用步骤启动这两个程序。只构建 Go 客户端可用 `make client`，无图形界面构建可用 `make client-nogui`。
+
+### 本机试用
+
+在同一台 Linux 或 macOS 电脑上打开两个 Bash 窗口，进入存放二进制文件的目录。示例只监听本机，关闭自动更新，并将试用数据放在 `~/.rdev-demo`。
+
+从 [Releases](https://github.com/icepie/rdev/releases) 选择同时含有服务端和 Go 客户端的版本。以 Linux x86-64 为例，下载 `rdev-server-linux-amd64` 和 `rdev-client-linux-amd64`，分别重命名为 `rdev-server` 和 `rdev-client`。也可以在源码根目录运行 [`make build`](#构建与测试)。
+
+#### 1. 启动服务端
+
+```bash
+chmod +x rdev-server rdev-client
+./rdev-server --data "$HOME/.rdev-demo/server" --no-auto-update \
+  --http 127.0.0.1:19090 --ssh 127.0.0.1:19222 --tcp "" --kcp ""
+```
+
+打开 [本机仪表盘](http://127.0.0.1:19090)，输入终端打印的管理员令牌。首次启动时设备列表为空。未指定固定令牌时，每次启动都会生成新令牌。
+
+#### 2. 接入第一台设备
+
+在第二个窗口输入非空的试用密码。客户端以当前用户的权限运行，启动信息可能包含连接凭据，请妥善保管。
+
+```bash
+read -rsp '设备密码: ' device_password
+echo
+RDEV_IDENTITY_DIR="$HOME/.rdev-demo/client" ./rdev-client \
+  --server ws://127.0.0.1:19090 --id build-01 --display-name 构建节点 \
+  --password "${device_password:?请设置非空密码}" --no-gui --no-auto-update
+```
+
+#### 3. 验证连接
+
+仪表盘出现 **构建节点** 后，点击该行的终端图标，运行 `pwd`。也可以在另一个终端使用 OpenSSH，[核对服务端主机密钥](docs/deployment.md#访问控制)后输入刚才的设备密码。
+
+```bash
+ssh -p 19222 build-01@127.0.0.1 'echo rdev-ok'
+```
+
+看到 `rdev-ok` 即表示命令已在设备上执行。SSH 用户名使用仪表盘显示的实际设备 ID。结束试用时，依次在客户端和服务端窗口按 Ctrl+C。
 
 ### 按修改范围验证
 
