@@ -2,13 +2,13 @@
 
 [文档中心](README.md) · [快速开始](../README.md#快速开始) · [排查连接问题](deployment.md#故障排查)
 
-以下截图来自本地运行的 RDev。设备列表和性能曲线使用示例数据，终端与文件页连接本机 Go 客户端，操作目录里放的是项目示例文件。以下命令使用本机试用的设备 ID 和端口。[本机试用](../CONTRIBUTING.md#本机试用)
+以下截图来自本地运行的 RDev。设备列表和性能曲线使用示例数据。远程桌面、终端与文件页连接本机 Go 客户端，使用示例地形项目和构建报告。以下命令使用本机试用的设备 ID 和端口。[本机试用](../CONTRIBUTING.md#本机试用)
 
 ## 查看设备负载
 
-在首页按设备 ID、显示名或操作系统搜索。表格能按 CPU、内存、磁盘和网络排序。下图中“构建节点”是显示名，连接时用下方的 `build-01`。右侧的终端、桌面和文件图标可以直接打开对应设备。
+在首页按设备 ID、显示名或操作系统搜索，用右上方的按钮切换卡片和表格视图。下图中“构建节点”是显示名，连接时用下方的 `build-01`。点击设备卡片底部的图标即可打开终端、桌面、文件或 Agent。
 
-![九台示例设备的系统、资源用量、版本、连接状态和操作入口](images/dashboard.png)
+![六台示例设备的卡片，显示各自的系统、资源用量、版本、连接状态和操作入口](images/dashboard.png)
 
 进入监控页，选择左侧的设备，从 2 分钟、15 分钟、1 小时中选一个时间范围。例如构建变慢时，先对照 CPU 和磁盘 I/O 曲线，再打开终端确认进程。短时峰值在较长时间范围内可能不明显。详见[仪表盘数据更新机制](dashboard-telemetry.md)。
 
@@ -39,9 +39,9 @@ ssh -N -R 127.0.0.1:13001:127.0.0.1:3000 -p 19222 build-01@127.0.0.1
 
 ## 浏览器终端
 
-打开 `/terminal?device=build-01`，确认标签上的设备 ID 后再执行命令。图中使用的是同机试用环境，所以在设备上也能用回环地址检查服务端。跨主机时，回环地址指向当前设备。
+打开 `/terminal?device=build-01`，确认标签上的设备 ID 后再执行命令。用「向右拆分」并排打开两个会话，一个查看构建记录，另一个检查服务状态。图中设备与服务端在同一台机器上，所以可以通过回环地址检查服务端。
 
-![浏览器终端在 build-01 列出示例文件并查询本机健康检查，返回 ok](images/terminal.png)
+![两个浏览器终端并排显示，左侧查看构建记录，右侧验证服务端返回 ok](images/terminal.png)
 
 <details>
 <summary>在终端中显示图片</summary>
@@ -75,9 +75,9 @@ printf '\033_Ga=T,f=100,s=10,v=10;%s\033\\\n' \
 
 ## 浏览和传输文件
 
-打开 `/files?device=build-01`，展开目录并选择文件即可预览。图中选中了 Dockerfile，右侧显示带行号和语法高亮的内容。用右上角的“打开第二窗格”并排查看两个目录，传输前核对源设备、目标设备和路径。
+打开 `/files?device=build-01`，展开目录并选择文件即可预览。图中选中了 `release-notes.md`，右侧渲染了 Markdown 表格和清单，可在「预览」和「源码」之间切换。用右上角的「打开第二窗格」并排查看两个目录，传输前核对源设备、目标设备和路径。
 
-![文件工作区左侧为目录树，右侧打开 Dockerfile 源码预览](images/files.png)
+![文件工作区左侧为目录树，右侧预览 release-notes.md 的构建结果和产物清单](images/files.png)
 
 [文件工作区说明](file-workspace.md)列出了预览格式、跨设备复制、传输校验与断线恢复规则。
 
@@ -88,17 +88,17 @@ printf '\033_Ga=T,f=100,s=10,v=10;%s\033\\\n' \
 
 ## 远程桌面
 
-打开 `/remote-desktop?device=build-01`，点击「连接」。截图中的构建报告在设备侧的 Linux X11 图形会话中打开，由 Go 客户端捕获并传到浏览器。通过「画面与控制」选择捕获源、调整画质或启用输入控制。可用选项取决于设备系统及权限。详见[远程桌面与平台支持](remote-desktop.md)。
+打开 `/remote-desktop?device=build-01`，点击「连接」。图中 Blender 正在设备侧的 Linux X11 图形会话中运行，Go 客户端将画面传到浏览器。通过「画面与控制」选择捕获源、调整画质或启用输入控制。可用选项取决于设备系统及权限。[远程桌面与平台支持](remote-desktop.md)
 
-![RDev 远程桌面显示 build-01 的 Linux X11 会话，画面中打开了示例构建报告](images/remote-desktop.png)
+![RDev 浏览器远程桌面显示 Linux 设备上的 Blender，视图中打开了示例三维地形](images/remote-desktop.png)
 
 需要外部 VNC Viewer 时，在服务端添加 `--vnc 127.0.0.1:5900`，使用支持 VeNCrypt Plain 的查看器，用户名填设备 ID，密码填设备密码。
 
 ## 使用 Agent 读取构建报告
 
-完成服务端模型配置后，打开 `/agent?device=build-01`，选择含有 `build-report.txt` 的工作目录，发送「请读取构建节点上的 build-report.txt，概括检查结果、耗时和产物数量。」展开「读取了」工具卡片，可以对照文件原文与下方摘要。[服务端模型配置](agent-configuration.md) · [Agent 工作区](agent-workspace.md)
+完成服务端模型配置后，打开 `/agent?device=build-01`，选择含有 `build-report.txt` 的工作目录，发送「请读取构建节点上的 build-report.txt，概括检查结果、耗时和产物数量。」展开「读取了」工具卡片查看返回内容，点击文件名可在右侧打开原文。[服务端模型配置](agent-configuration.md) · [Agent 工作区](agent-workspace.md)
 
-![Agent 对话显示用户请求、展开的 read_file 工具结果和构建摘要](images/agent-operation.png)
+![Agent 对话显示展开的 read_file 工具结果和构建摘要，右侧并排显示文件原文](images/agent-operation.png)
 
 截图使用本地模拟模型接口和示例报告。RDev 实际调用了 `read_file`，从本地接入的设备读取报告并显示工具结果。
 

@@ -30,11 +30,18 @@ curl -fsSL https://rdev.example.com/run.sh | sh -s -- --server wss://rdev.exampl
 
 **3. 开始操作。** 等设备出现在面板上，点击该行的桌面、终端或文件图标。使用 SSH 时，用户名填设备 ID，密码用客户端设置或生成的设备密码。Agent 可在配置模型后从设备行打开。
 
-![RDev 浏览器远程桌面，连接 build-01 后查看设备屏幕上的示例构建报告](docs/images/remote-desktop.png)
+[![在 RDev 浏览器远程桌面中操作 Linux 设备上的 Blender 地形场景](docs/images/remote-desktop.png)](docs/images/remote-desktop.png)
 
-*从浏览器查看已接入的 Linux 设备。更多界面见[图文操作指南](docs/workflows.md)，包括[监控](docs/workflows.md#查看设备负载)和 [Agent 工具操作](docs/workflows.md#使用-agent-读取构建报告)。*
+*本地示例设备上的 Blender 界面，经 RDev 远程桌面传到浏览器。*
 
 [本机试用](CONTRIBUTING.md#本机试用) · [手动安装、Termux 和旧版 Windows](docs/clients.md)
+
+## 界面一览
+
+<a href="docs/images/monitor.png"><img width="49%" alt="设备监控，展示 CPU、内存、磁盘 I/O 和网络流量曲线" src="docs/images/monitor.png"></a>
+<a href="docs/images/agent-operation.png"><img width="49%" alt="Agent 工作区，工具结果与设备文件原文并排显示" src="docs/images/agent-operation.png"></a>
+
+点击图片查看原图。更多操作见[设备监控](docs/workflows.md#查看设备负载)、[Agent 工具调用](docs/workflows.md#使用-agent-读取构建报告)、[分屏终端](docs/workflows.md#浏览器终端)和[文件预览](docs/workflows.md#浏览和传输文件)。
 
 ## 工作原理
 
