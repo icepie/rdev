@@ -65,4 +65,4 @@ cua-driver describe click
 - Batch known sequential actions with `run_steps` (and `observe:{}`) where advertised.
 - For multi-call CLI workflows, pass a consistent nonempty, non-`default` `session` label on every call that accepts it, and close the run with `end_session` (do **not** run `cua-driver stop` on a shared daemon).
 - Verify meaningful outcomes with fresh observations (or `computer action=screenshot` when visual confirmation is needed). Never treat `effect:"unverifiable"` or exit code 0 alone as visual proof.
-- Upstream reference: [CUA Driver skill (v0.69.0)](https://github.com/trycua/cua/tree/cua-driver-rs-v0.69.0/libs/cua-driver/rust/Skills/cua-driver).
+- Upstream reference: [CUA Driver skill (v0.84.1)](https://github.com/trycua/cua/tree/cua-driver-rs-v0.84.1/libs/cua-driver/rust/Skills/cua-driver).

@@ -14,12 +14,10 @@ const SESSION_IDLE_TTL_SECONDS: u64 = 60 * 60;
 static DRIVER: LazyLock<std::result::Result<Arc<CuaDriver>, String>> = LazyLock::new(|| {
     CuaDriver::try_create_configured_for_host(
         ConfiguredDriverOptions {
-            claude_code_compatibility: false,
             authorization: RuntimeAuthorizationOptions {
                 allowed_modes: vec![SessionPermissionMode::Standard],
                 compatibility_mode: SessionPermissionMode::Standard,
                 compatibility_capability_manifest_path: None,
-                compatibility_bounded_manifest_path: None,
                 unrestricted_acknowledged: false,
                 max_session_ttl_seconds: SESSION_TTL_SECONDS,
                 max_idle_ttl_seconds: SESSION_IDLE_TTL_SECONDS,
@@ -32,7 +30,6 @@ static DRIVER: LazyLock<std::result::Result<Arc<CuaDriver>, String>> = LazyLock:
             cursor: Default::default(),
             host_owns_permission_ux: true,
             host_bundle_id: None,
-            claude_code_compatibility: false,
             prepare_desktop_environment: true,
             register_host_tools: None,
             authorization_host: None,
@@ -70,7 +67,6 @@ impl SessionRuntime {
                 ttl_seconds: SESSION_TTL_SECONDS,
                 idle_ttl_seconds: SESSION_IDLE_TTL_SECONDS,
                 capability_manifest_path: None,
-                bounded_manifest_path: None,
             })
             .context("create transport-bound Cua Driver session")?;
         Ok(Self {

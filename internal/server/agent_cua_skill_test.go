@@ -24,7 +24,7 @@ func TestSkillListsPackagesAndResourcesAndLoadsCUAGuidance(t *testing.T) {
 		t.Fatalf("listed resources = %s", files)
 	}
 	for file, markers := range map[string][]string{
-		"SKILL.md":    {"version: 0.69.0", "CLI.md"},
+		"SKILL.md":    {"version: 0.84.1", "CLI.md"},
 		"WORKFLOW.md": {"Cursor visibility", "CLI.md"},
 		"CLI.md":      {"https://cua.ai/driver/install.sh", "https://cua.ai/driver/install.ps1", "cua-driver doctor"},
 	} {
