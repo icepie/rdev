@@ -1,0 +1,170 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 520" width="900" height="520" role="img" aria-label="TailHTTP Loopback Benchmark (Light)">
+  <title>TailHTTP Loopback Benchmark</title>
+  <desc>Loopback HTTP/1.1 benchmark comparing TailHTTP against FlyingFox 0.27.1 on macOS, cpp-httplib 0.20.1 on Windows, and GNU libmicrohttpd 1.0.11 on Linux.</desc>
+  <defs>
+    <style>
+      .sans { font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Segoe UI", Inter, sans-serif; }
+      .mono { font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; }
+    </style>
+    <linearGradient id="bgHTTP_light" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#f8fafc"/>
+      <stop offset="100%" stop-color="#eef2ff"/>
+    </linearGradient>
+  </defs>
+  <rect x="0" y="0" width="900" height="520" rx="16" fill="url(#bgHTTP_light)"/>
+  <rect x="0.5" y="0.5" width="899" height="519" rx="15.5" fill="none" stroke="#0f172a" stroke-opacity="0.09"/>
+  <text x="24" y="36" class="sans" font-size="17.5" font-weight="650" fill="#0f172a">TailHTTP Loopback Benchmark <tspan font-size="12.5" font-weight="450" fill="#475569">· RFC 9112 · Zero external HTTP deps</tspan></text>
+  <rect x="656" y="24" width="10" height="10" rx="3" fill="#059669"/>
+  <text x="672" y="33.5" class="sans" font-size="12.5" font-weight="600" fill="#047857">TailHTTP</text>
+  <rect x="748" y="24" width="10" height="10" rx="3" fill="#dc2626" fill-opacity="0.80"/>
+  <text x="764" y="33.5" class="sans" font-size="12.5" font-weight="600" fill="#b91c1c">Baseline library</text>
+  <rect x="22" y="56" width="276" height="412" rx="12" fill="#ffffff" stroke="#0f172a" stroke-opacity="0.08"/>
+  <text x="38" y="80" class="sans" font-size="14" font-weight="650" fill="#0f172a">macOS</text>
+  <text x="282" y="80" text-anchor="end" class="mono" font-size="11" font-weight="500" fill="#64748b">M3 Pro</text>
+  <text x="38" y="96" class="mono" font-size="11" font-weight="550" fill="#b91c1c">vs. FlyingFox 0.27.1</text>
+  <line x1="38" y1="106" x2="282" y2="106" stroke="#0f172a" stroke-opacity="0.07"/>
+  <text x="38" y="126" class="sans" font-size="12.5" font-weight="650" fill="#0f172a">256 MiB Download</text>
+  <text x="282" y="126" text-anchor="end" class="mono" font-size="12" font-weight="700" fill="#047857">1.63×</text>
+  <rect x="38" y="136" width="148" height="10" rx="5" fill="#f1f5f9"/>
+  <rect x="38" y="136" width="148.0" height="10" rx="5" fill="#059669"/>
+  <text x="282" y="145" text-anchor="end" class="mono" font-size="11.5" font-weight="700" fill="#047857">1,901 MiB/s</text>
+  <rect x="38" y="154" width="148" height="10" rx="5" fill="#f1f5f9"/>
+  <rect x="38" y="154" width="90.5" height="10" rx="5" fill="#dc2626" fill-opacity="0.80"/>
+  <text x="282" y="163" text-anchor="end" class="mono" font-size="11.5" font-weight="600" fill="#b91c1c">1,163 MiB/s</text>
+  <line x1="38" y1="175" x2="282" y2="175" stroke="#0f172a" stroke-opacity="0.07"/>
+  <text x="38" y="195" class="sans" font-size="12.5" font-weight="650" fill="#0f172a">256 MiB Upload</text>
+  <text x="282" y="195" text-anchor="end" class="mono" font-size="12" font-weight="700" fill="#047857">1.94×</text>
+  <rect x="38" y="205" width="148" height="10" rx="5" fill="#f1f5f9"/>
+  <rect x="38" y="205" width="148.0" height="10" rx="5" fill="#059669"/>
+  <text x="282" y="214" text-anchor="end" class="mono" font-size="11.5" font-weight="700" fill="#047857">1,025 MiB/s</text>
+  <rect x="38" y="223" width="148" height="10" rx="5" fill="#f1f5f9"/>
+  <rect x="38" y="223" width="76.2" height="10" rx="5" fill="#dc2626" fill-opacity="0.80"/>
+  <text x="282" y="232" text-anchor="end" class="mono" font-size="11.5" font-weight="600" fill="#b91c1c">528 MiB/s</text>
+  <line x1="38" y1="244" x2="282" y2="244" stroke="#0f172a" stroke-opacity="0.07"/>
+  <text x="38" y="264" class="sans" font-size="12.5" font-weight="650" fill="#0f172a">64 MiB Chunked</text>
+  <text x="282" y="264" text-anchor="end" class="mono" font-size="12" font-weight="700" fill="#047857">4.25×</text>
+  <rect x="38" y="274" width="148" height="10" rx="5" fill="#f1f5f9"/>
+  <rect x="38" y="274" width="148.0" height="10" rx="5" fill="#059669"/>
+  <text x="282" y="283" text-anchor="end" class="mono" font-size="11.5" font-weight="700" fill="#047857">513 MiB/s</text>
+  <rect x="38" y="292" width="148" height="10" rx="5" fill="#f1f5f9"/>
+  <rect x="38" y="292" width="34.9" height="10" rx="5" fill="#dc2626" fill-opacity="0.80"/>
+  <text x="282" y="301" text-anchor="end" class="mono" font-size="11.5" font-weight="600" fill="#b91c1c">121 MiB/s</text>
+  <line x1="38" y1="313" x2="282" y2="313" stroke="#0f172a" stroke-opacity="0.07"/>
+  <text x="38" y="333" class="sans" font-size="12.5" font-weight="650" fill="#0f172a">256 MiB Peak RAM</text>
+  <text x="282" y="333" text-anchor="end" class="mono" font-size="12" font-weight="700" fill="#047857">-97%</text>
+  <rect x="38" y="343" width="148" height="10" rx="5" fill="#f1f5f9"/>
+  <rect x="38" y="343" width="7.0" height="10" rx="5" fill="#059669"/>
+  <text x="282" y="352" text-anchor="end" class="mono" font-size="11.5" font-weight="700" fill="#047857">8.3 MiB</text>
+  <rect x="38" y="361" width="148" height="10" rx="5" fill="#f1f5f9"/>
+  <rect x="38" y="361" width="148.0" height="10" rx="5" fill="#dc2626" fill-opacity="0.80"/>
+  <text x="282" y="370" text-anchor="end" class="mono" font-size="11.5" font-weight="600" fill="#b91c1c">267.8 MiB</text>
+  <line x1="38" y1="382" x2="282" y2="382" stroke="#0f172a" stroke-opacity="0.07"/>
+  <text x="38" y="402" class="sans" font-size="12.5" font-weight="650" fill="#0f172a">Stripped Binary</text>
+  <text x="282" y="402" text-anchor="end" class="mono" font-size="12" font-weight="700" fill="#047857">-35%</text>
+  <rect x="38" y="412" width="148" height="10" rx="5" fill="#f1f5f9"/>
+  <rect x="38" y="412" width="95.4" height="10" rx="5" fill="#059669"/>
+  <text x="282" y="421" text-anchor="end" class="mono" font-size="11.5" font-weight="700" fill="#047857">1.47 MiB</text>
+  <rect x="38" y="430" width="148" height="10" rx="5" fill="#f1f5f9"/>
+  <rect x="38" y="430" width="148.0" height="10" rx="5" fill="#dc2626" fill-opacity="0.80"/>
+  <text x="282" y="439" text-anchor="end" class="mono" font-size="11.5" font-weight="600" fill="#b91c1c">2.28 MiB</text>
+  <rect x="312" y="56" width="276" height="412" rx="12" fill="#ffffff" stroke="#0f172a" stroke-opacity="0.08"/>
+  <text x="328" y="80" class="sans" font-size="14" font-weight="650" fill="#0f172a">Windows</text>
+  <text x="572" y="80" text-anchor="end" class="mono" font-size="11" font-weight="500" fill="#64748b">i9-14900K</text>
+  <text x="328" y="96" class="mono" font-size="11" font-weight="550" fill="#b91c1c">vs. cpp-httplib 0.20.1</text>
+  <line x1="328" y1="106" x2="572" y2="106" stroke="#0f172a" stroke-opacity="0.07"/>
+  <text x="328" y="126" class="sans" font-size="12.5" font-weight="650" fill="#0f172a">256 MiB Download</text>
+  <text x="572" y="126" text-anchor="end" class="mono" font-size="12" font-weight="700" fill="#047857">1.84×</text>
+  <rect x="328" y="136" width="148" height="10" rx="5" fill="#f1f5f9"/>
+  <rect x="328" y="136" width="148.0" height="10" rx="5" fill="#059669"/>
+  <text x="572" y="145" text-anchor="end" class="mono" font-size="11.5" font-weight="700" fill="#047857">715 MiB/s</text>
+  <rect x="328" y="154" width="148" height="10" rx="5" fill="#f1f5f9"/>
+  <rect x="328" y="154" width="80.2" height="10" rx="5" fill="#dc2626" fill-opacity="0.80"/>
+  <text x="572" y="163" text-anchor="end" class="mono" font-size="11.5" font-weight="600" fill="#b91c1c">388 MiB/s</text>
+  <line x1="328" y1="175" x2="572" y2="175" stroke="#0f172a" stroke-opacity="0.07"/>
+  <text x="328" y="195" class="sans" font-size="12.5" font-weight="650" fill="#0f172a">256 MiB Upload</text>
+  <text x="572" y="195" text-anchor="end" class="mono" font-size="12" font-weight="700" fill="#047857">1.23×</text>
+  <rect x="328" y="205" width="148" height="10" rx="5" fill="#f1f5f9"/>
+  <rect x="328" y="205" width="148.0" height="10" rx="5" fill="#059669"/>
+  <text x="572" y="214" text-anchor="end" class="mono" font-size="11.5" font-weight="700" fill="#047857">697 MiB/s</text>
+  <rect x="328" y="223" width="148" height="10" rx="5" fill="#f1f5f9"/>
+  <rect x="328" y="223" width="120.7" height="10" rx="5" fill="#dc2626" fill-opacity="0.80"/>
+  <text x="572" y="232" text-anchor="end" class="mono" font-size="11.5" font-weight="600" fill="#b91c1c">568 MiB/s</text>
+  <line x1="328" y1="244" x2="572" y2="244" stroke="#0f172a" stroke-opacity="0.07"/>
+  <text x="328" y="264" class="sans" font-size="12.5" font-weight="650" fill="#0f172a">API + 256 MiB</text>
+  <text x="572" y="264" text-anchor="end" class="mono" font-size="12" font-weight="700" fill="#047857">6.46×</text>
+  <rect x="328" y="274" width="148" height="10" rx="5" fill="#f1f5f9"/>
+  <rect x="328" y="274" width="148.0" height="10" rx="5" fill="#059669"/>
+  <text x="572" y="283" text-anchor="end" class="mono" font-size="11.5" font-weight="700" fill="#047857">10.2k req/s</text>
+  <rect x="328" y="292" width="148" height="10" rx="5" fill="#f1f5f9"/>
+  <rect x="328" y="292" width="22.8" height="10" rx="5" fill="#dc2626" fill-opacity="0.80"/>
+  <text x="572" y="301" text-anchor="end" class="mono" font-size="11.5" font-weight="600" fill="#b91c1c">1.57k req/s</text>
+  <line x1="328" y1="313" x2="572" y2="313" stroke="#0f172a" stroke-opacity="0.07"/>
+  <text x="328" y="333" class="sans" font-size="12.5" font-weight="650" fill="#0f172a">256 MiB Peak RAM</text>
+  <text x="572" y="333" text-anchor="end" class="mono" font-size="12" font-weight="700" fill="#047857">-89%</text>
+  <rect x="328" y="343" width="148" height="10" rx="5" fill="#f1f5f9"/>
+  <rect x="328" y="343" width="16.1" height="10" rx="5" fill="#059669"/>
+  <text x="572" y="352" text-anchor="end" class="mono" font-size="11.5" font-weight="700" fill="#047857">30.8 MiB</text>
+  <rect x="328" y="361" width="148" height="10" rx="5" fill="#f1f5f9"/>
+  <rect x="328" y="361" width="148.0" height="10" rx="5" fill="#dc2626" fill-opacity="0.80"/>
+  <text x="572" y="370" text-anchor="end" class="mono" font-size="11.5" font-weight="600" fill="#b91c1c">283.4 MiB</text>
+  <line x1="328" y1="382" x2="572" y2="382" stroke="#0f172a" stroke-opacity="0.07"/>
+  <text x="328" y="402" class="sans" font-size="12.5" font-weight="650" fill="#0f172a">32-Client Keep-Alive</text>
+  <text x="572" y="402" text-anchor="end" class="mono" font-size="12" font-weight="700" fill="#047857">+15%</text>
+  <rect x="328" y="412" width="148" height="10" rx="5" fill="#f1f5f9"/>
+  <rect x="328" y="412" width="148.0" height="10" rx="5" fill="#059669"/>
+  <text x="572" y="421" text-anchor="end" class="mono" font-size="11.5" font-weight="700" fill="#047857">16.8k req/s</text>
+  <rect x="328" y="430" width="148" height="10" rx="5" fill="#f1f5f9"/>
+  <rect x="328" y="430" width="129.5" height="10" rx="5" fill="#dc2626" fill-opacity="0.80"/>
+  <text x="572" y="439" text-anchor="end" class="mono" font-size="11.5" font-weight="600" fill="#b91c1c">14.7k req/s</text>
+  <rect x="602" y="56" width="276" height="412" rx="12" fill="#ffffff" stroke="#0f172a" stroke-opacity="0.08"/>
+  <text x="618" y="80" class="sans" font-size="14" font-weight="650" fill="#0f172a">Linux</text>
+  <text x="862" y="80" text-anchor="end" class="mono" font-size="11" font-weight="500" fill="#64748b">Ryzen 5 4600H</text>
+  <text x="618" y="96" class="mono" font-size="11" font-weight="550" fill="#b91c1c">vs. libmicrohttpd 1.0.11</text>
+  <line x1="618" y1="106" x2="862" y2="106" stroke="#0f172a" stroke-opacity="0.07"/>
+  <text x="618" y="126" class="sans" font-size="12.5" font-weight="650" fill="#0f172a">256 MiB Download</text>
+  <text x="862" y="126" text-anchor="end" class="mono" font-size="12" font-weight="700" fill="#047857">+14%</text>
+  <rect x="618" y="136" width="148" height="10" rx="5" fill="#f1f5f9"/>
+  <rect x="618" y="136" width="148.0" height="10" rx="5" fill="#059669"/>
+  <text x="862" y="145" text-anchor="end" class="mono" font-size="11.5" font-weight="700" fill="#047857">3,750 MiB/s</text>
+  <rect x="618" y="154" width="148" height="10" rx="5" fill="#f1f5f9"/>
+  <rect x="618" y="154" width="129.5" height="10" rx="5" fill="#dc2626" fill-opacity="0.80"/>
+  <text x="862" y="163" text-anchor="end" class="mono" font-size="11.5" font-weight="600" fill="#b91c1c">3,281 MiB/s</text>
+  <line x1="618" y1="175" x2="862" y2="175" stroke="#0f172a" stroke-opacity="0.07"/>
+  <text x="618" y="195" class="sans" font-size="12.5" font-weight="650" fill="#0f172a">256 MiB Upload</text>
+  <text x="862" y="195" text-anchor="end" class="mono" font-size="12" font-weight="700" fill="#047857">+14%</text>
+  <rect x="618" y="205" width="148" height="10" rx="5" fill="#f1f5f9"/>
+  <rect x="618" y="205" width="148.0" height="10" rx="5" fill="#059669"/>
+  <text x="862" y="214" text-anchor="end" class="mono" font-size="11.5" font-weight="700" fill="#047857">2,929 MiB/s</text>
+  <rect x="618" y="223" width="148" height="10" rx="5" fill="#f1f5f9"/>
+  <rect x="618" y="223" width="129.4" height="10" rx="5" fill="#dc2626" fill-opacity="0.80"/>
+  <text x="862" y="232" text-anchor="end" class="mono" font-size="11.5" font-weight="600" fill="#b91c1c">2,561 MiB/s</text>
+  <line x1="618" y1="244" x2="862" y2="244" stroke="#0f172a" stroke-opacity="0.07"/>
+  <text x="618" y="264" class="sans" font-size="12.5" font-weight="650" fill="#0f172a">32-Client Keep-Alive</text>
+  <text x="862" y="264" text-anchor="end" class="mono" font-size="12" font-weight="700" fill="#047857">+17%</text>
+  <rect x="618" y="274" width="148" height="10" rx="5" fill="#f1f5f9"/>
+  <rect x="618" y="274" width="148.0" height="10" rx="5" fill="#059669"/>
+  <text x="862" y="283" text-anchor="end" class="mono" font-size="11.5" font-weight="700" fill="#047857">325.6k req/s</text>
+  <rect x="618" y="292" width="148" height="10" rx="5" fill="#f1f5f9"/>
+  <rect x="618" y="292" width="126.2" height="10" rx="5" fill="#dc2626" fill-opacity="0.80"/>
+  <text x="862" y="301" text-anchor="end" class="mono" font-size="11.5" font-weight="600" fill="#b91c1c">277.7k req/s</text>
+  <line x1="618" y1="313" x2="862" y2="313" stroke="#0f172a" stroke-opacity="0.07"/>
+  <text x="618" y="333" class="sans" font-size="12.5" font-weight="650" fill="#0f172a">256 MiB Peak RAM</text>
+  <text x="862" y="333" text-anchor="end" class="mono" font-size="12" font-weight="700" fill="#047857">-57%</text>
+  <rect x="618" y="343" width="148" height="10" rx="5" fill="#f1f5f9"/>
+  <rect x="618" y="343" width="63.2" height="10" rx="5" fill="#059669"/>
+  <text x="862" y="352" text-anchor="end" class="mono" font-size="11.5" font-weight="700" fill="#047857">2.62 MiB</text>
+  <rect x="618" y="361" width="148" height="10" rx="5" fill="#f1f5f9"/>
+  <rect x="618" y="361" width="148.0" height="10" rx="5" fill="#dc2626" fill-opacity="0.80"/>
+  <text x="862" y="370" text-anchor="end" class="mono" font-size="11.5" font-weight="600" fill="#b91c1c">6.14 MiB</text>
+  <line x1="618" y1="382" x2="862" y2="382" stroke="#0f172a" stroke-opacity="0.07"/>
+  <text x="618" y="402" class="sans" font-size="12.5" font-weight="650" fill="#0f172a">Stripped Binary</text>
+  <text x="862" y="402" text-anchor="end" class="mono" font-size="12" font-weight="700" fill="#047857">-90%</text>
+  <rect x="618" y="412" width="148" height="10" rx="5" fill="#f1f5f9"/>
+  <rect x="618" y="412" width="15.0" height="10" rx="5" fill="#059669"/>
+  <text x="862" y="421" text-anchor="end" class="mono" font-size="11.5" font-weight="700" fill="#047857">26.4 KiB</text>
+  <rect x="618" y="430" width="148" height="10" rx="5" fill="#f1f5f9"/>
+  <rect x="618" y="430" width="148.0" height="10" rx="5" fill="#dc2626" fill-opacity="0.80"/>
+  <text x="862" y="439" text-anchor="end" class="mono" font-size="11.5" font-weight="600" fill="#b91c1c">260.2 KiB</text>
+  <text x="24" y="489" class="mono" font-size="10.4" fill="#64748b">macOS: API + 256 MiB 34.8k vs 30.9k req/s (-96% RAM) · Windows: 64 MiB chunked 226 vs 203 MiB/s (+12%)</text>
+  <text x="24" y="505" class="mono" font-size="10.4" fill="#64748b">Linux: 64 MiB chunked 2,189 vs 1,791 MiB/s (+22%) · API + 256 MiB 216.9k vs 181.7k req/s (+19%) · Keep-Alive p99 0.35 vs 0.43 ms</text>
+</svg>

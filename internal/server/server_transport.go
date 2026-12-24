@@ -197,6 +197,7 @@ func closeClientResources(s *Server, client *ClientConn) {
 	}
 	s.closeDesktopForClient(client.ID)
 	s.closeGPUDesktopTunnelForClient(client.ID)
+	s.closeNativeDesktopTunnelForClient(client.ID)
 	s.closeAirhandTunnelsForClient(client.ID)
 }
 
@@ -490,6 +491,7 @@ func (s *Server) registerStreamClient(transport DeviceTransport, msg *protocol.M
 		ConnectedAt:       time.Now(),
 		Password:          msg.Password,
 		Desktop:           cloneDesktopCapabilities(msg.DesktopCapabilities),
+		NativeDesktop:     cloneNativeDesktopCapabilities(msg.NativeDesktop),
 		FileOperations:    append([]string(nil), msg.FileOperations...),
 		FileRTC:           msg.FileRTC,
 		TerminalRTC:       msg.TerminalRTC,

@@ -1,0 +1,107 @@
+name: Native Client Release
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-linux:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y cmake ninja-build pkg-config libssl-dev \
+            libwayland-dev wayland-protocols libpipewire-0.3-dev libsystemd-dev \
+            libei-dev libxkbcommon-dev
+      - name: Build
+        run: |
+          cmake -S clients/rdev-native/linux -B build-native -G Ninja -DCMAKE_BUILD_TYPE=Release
+          cmake --build build-native --target tailremote -j 4
+          install -Dm755 build-native/rdev-client-nx rdev-native-linux-amd64
+      - uses: actions/upload-artifact@v7
+        with:
+          name: native-linux
+          path: rdev-native-linux-amd64
+          if-no-files-found: error
+
+  build-windows:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install cross compiler
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y cmake ninja-build g++-mingw-w64-x86-64
+      - name: Build
+        run: |
+          cmake -S clients/rdev-native/windows/rdev_nx -B build-native-win -G Ninja \
+            -DCMAKE_SYSTEM_NAME=Windows \
+            -DCMAKE_C_COMPILER=x86_64-w64-mingw32-gcc \
+            -DCMAKE_CXX_COMPILER=x86_64-w64-mingw32-g++ \
+            -DCMAKE_BUILD_TYPE=Release
+          cmake --build build-native-win -j 4
+          cp build-native-win/rdev-client-nx.exe rdev-native-windows-amd64.exe
+      - uses: actions/upload-artifact@v7
+        with:
+          name: native-windows
+          path: rdev-native-windows-amd64.exe
+          if-no-files-found: error
+
+  build-macos:
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v7
+      - name: Build
+        run: |
+          swiftc -O -swift-version 5 clients/rdev-native/macos/rdev_nx/RdevNx.swift \
+            -o rdev-native-darwin-arm64
+      - uses: actions/upload-artifact@v7
+        with:
+          name: native-macos
+          path: rdev-native-darwin-arm64
+          if-no-files-found: error
+
+  sign:
+    needs: [build-linux, build-windows, build-macos]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version: '1.27'
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: native-*
+          merge-multiple: true
+          path: artifacts
+      - name: Sign native release assets
+        env:
+          RDEV_UPDATE_SIGNING_KEY: ${{ secrets.RDEV_UPDATE_SIGNING_KEY }}
+        run: |
+          if [ -z "$RDEV_UPDATE_SIGNING_KEY" ]; then
+            echo "::error::RDEV_UPDATE_SIGNING_KEY is required for native release publication"
+            exit 1
+          fi
+          go run ./scripts/sign -key "$RDEV_UPDATE_SIGNING_KEY" artifacts/*
+          ls -l artifacts
+      - uses: actions/upload-artifact@v7
+        with:
+          name: native-signed
+          path: artifacts
+          if-no-files-found: error
+      - name: Upload signed assets to existing release
+        if: github.ref_type == 'tag'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            gh release upload "$GITHUB_REF_NAME" artifacts/* --clobber
+          else
+            echo "release $GITHUB_REF_NAME does not exist yet; signed artifacts remain in native-signed"
+          fi

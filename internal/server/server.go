@@ -93,6 +93,7 @@ type ClientConn struct {
 	FileRTC           bool
 	TerminalRTC       bool
 	Desktop           *protocol.DesktopCapabilities
+	NativeDesktop     *protocol.NativeDesktopCapabilities
 	ConfinedDownloads bool
 	CanSelfUpdate     bool
 	Telemetry         *deviceTelemetry
@@ -169,6 +170,8 @@ type Server struct {
 	vncStreams              map[string]*vncDesktopStream
 	gpuDesktopMu            sync.RWMutex
 	gpuDesktopTunnels       map[string]*gpuDesktopTunnel
+	nativeDesktopMu         sync.RWMutex
+	nativeDesktopTunnels    map[string]*gpuDesktopTunnel
 	airhandMu               sync.RWMutex
 	airhandQUIC             map[string]*airhandQUICPeer
 	airhandWS               map[string]*airhandWSPeer
@@ -245,33 +248,34 @@ type Server struct {
 // NewServer creates a new Server
 func NewServer() *Server {
 	s := &Server{
-		health:             serverHealth{startedAt: time.Now()},
-		clients:            make(map[string]*ClientConn),
-		identity:           &identityRegistry{records: make(map[string]identityRecord)},
-		sessions:           make(map[string]*ProxySession),
-		forwards:           make(map[string]*ProxyForward),
-		revForwards:        make(map[string]*ReverseForward),
-		fileResults:        make(map[string]chan *protocol.Message),
-		fileRequests:       make(map[string]*fileRequestRoute),
-		fileTasks:          make(map[string]*fileTaskRoute),
-		agentFileReqs:      make(map[string]chan *protocol.Message),
-		agentFileTasks:     make(map[string]*agentFileTask),
-		desktops:           make(map[string]*desktopRoute),
-		vncSettings:        make(map[string]protocol.Message),
-		vncStreams:         make(map[string]*vncDesktopStream),
-		gpuDesktopTunnels:  make(map[string]*gpuDesktopTunnel),
-		airhandQUIC:        make(map[string]*airhandQUICPeer),
-		airhandWS:          make(map[string]*airhandWSPeer),
-		proxyTunnels:       make(map[string]*proxyTunnelPending),
-		MaxSessions:        256,
-		WebRTCICEServers:   []protocol.IceServer{{URLs: []string{"stun:stun.l.google.com:19302"}}},
-		MaxForwards:        1024,
-		BatchConcurrency:   runtime.GOMAXPROCS(0) * 8,
-		authLimiter:        newAuthRateLimiter(),
-		adminLimiter:       newAuthRateLimiter(),
-		enrollLimiter:      newEnrollRateLimiter(),
-		pendingStreamSlots: make(chan struct{}, 128),
-		uploadSlots:        make(chan struct{}, 8),
+		health:               serverHealth{startedAt: time.Now()},
+		clients:              make(map[string]*ClientConn),
+		identity:             &identityRegistry{records: make(map[string]identityRecord)},
+		sessions:             make(map[string]*ProxySession),
+		forwards:             make(map[string]*ProxyForward),
+		revForwards:          make(map[string]*ReverseForward),
+		fileResults:          make(map[string]chan *protocol.Message),
+		fileRequests:         make(map[string]*fileRequestRoute),
+		fileTasks:            make(map[string]*fileTaskRoute),
+		agentFileReqs:        make(map[string]chan *protocol.Message),
+		agentFileTasks:       make(map[string]*agentFileTask),
+		desktops:             make(map[string]*desktopRoute),
+		vncSettings:          make(map[string]protocol.Message),
+		vncStreams:           make(map[string]*vncDesktopStream),
+		gpuDesktopTunnels:    make(map[string]*gpuDesktopTunnel),
+		nativeDesktopTunnels: make(map[string]*gpuDesktopTunnel),
+		airhandQUIC:          make(map[string]*airhandQUICPeer),
+		airhandWS:            make(map[string]*airhandWSPeer),
+		proxyTunnels:         make(map[string]*proxyTunnelPending),
+		MaxSessions:          256,
+		WebRTCICEServers:     []protocol.IceServer{{URLs: []string{"stun:stun.l.google.com:19302"}}},
+		MaxForwards:          1024,
+		BatchConcurrency:     runtime.GOMAXPROCS(0) * 8,
+		authLimiter:          newAuthRateLimiter(),
+		adminLimiter:         newAuthRateLimiter(),
+		enrollLimiter:        newEnrollRateLimiter(),
+		pendingStreamSlots:   make(chan struct{}, 128),
+		uploadSlots:          make(chan struct{}, 8),
 	}
 	s.upgrader = gws.NewUpgrader(&wsHandler{srv: s}, &gws.ServerOption{
 		ReadMaxPayloadSize: 16 * 1024 * 1024,
@@ -334,6 +338,7 @@ func (h *wsHandler) handleRegister(socket *gws.Conn, msg *protocol.Message) {
 		ConnectedAt:       time.Now(),
 		Password:          msg.Password,
 		Desktop:           cloneDesktopCapabilities(msg.DesktopCapabilities),
+		NativeDesktop:     cloneNativeDesktopCapabilities(msg.NativeDesktop),
 		FileOperations:    append([]string(nil), msg.FileOperations...),
 		FileRTC:           msg.FileRTC,
 		TerminalRTC:       msg.TerminalRTC,
@@ -470,6 +475,14 @@ func cloneDesktopCapabilities(caps *protocol.DesktopCapabilities) *protocol.Desk
 	if caps.Sources != nil {
 		clone.Sources = append([]protocol.DesktopSource(nil), caps.Sources...)
 	}
+	return &clone
+}
+
+func cloneNativeDesktopCapabilities(caps *protocol.NativeDesktopCapabilities) *protocol.NativeDesktopCapabilities {
+	if caps == nil {
+		return nil
+	}
+	clone := *caps
 	return &clone
 }
 
@@ -971,6 +984,11 @@ func extractAuthToken(r *http.Request) string {
 		auth := r.Header.Get("Authorization")
 		if strings.HasPrefix(auth, "Bearer ") {
 			token = strings.TrimPrefix(auth, "Bearer ")
+		}
+	}
+	if token == "" {
+		if cookie, err := r.Cookie(nativeDesktopAuthCookie); err == nil {
+			token = cookie.Value
 		}
 	}
 	return token

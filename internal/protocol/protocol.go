@@ -210,9 +210,10 @@ type Message struct {
 	Sessions    []SessionInfo `json:"sessions,omitempty"`
 
 	// Remote desktop
-	DesktopCapabilities *DesktopCapabilities `json:"desktop,omitempty"`
-	RTCType             string               `json:"rtcType,omitempty"` // offer, answer, candidate, ready, or close
-	RTCData             json.RawMessage      `json:"rtcData,omitempty"`
+	DesktopCapabilities *DesktopCapabilities       `json:"desktop,omitempty"`
+	NativeDesktop       *NativeDesktopCapabilities `json:"nativeDesktop,omitempty"`
+	RTCType             string                     `json:"rtcType,omitempty"` // offer, answer, candidate, ready, or close
+	RTCData             json.RawMessage            `json:"rtcData,omitempty"`
 	// IceServers is present only on authorized RTC offers. A non-nil empty slice
 	// explicitly disables STUN/TURN; absence preserves older clients' defaults.
 	IceServers          *[]IceServer `json:"iceServers,omitempty"`
@@ -300,6 +301,19 @@ type DesktopCapabilities struct {
 	NativeCua       bool                  `json:"nativeCua,omitempty"`
 	Reason          string                `json:"reason,omitempty"`
 	Sources         []DesktopSource       `json:"sources,omitempty"`
+}
+
+// NativeDesktopCapabilities describes a device-hosted remote desktop that uses
+// its own transport protocol (for example TailRemote/TailRTC). RDev keeps the
+// device session, authentication and reverse tunnel, while the viewer and
+// media protocol stay native.
+type NativeDesktopCapabilities struct {
+	Supported     bool   `json:"supported"`
+	Backend       string `json:"backend,omitempty"`
+	Version       string `json:"version,omitempty"`
+	Platform      string `json:"platform,omitempty"`
+	DisplayServer string `json:"displayServer,omitempty"`
+	Reason        string `json:"reason,omitempty"`
 }
 
 // DesktopInputBackend describes one selectable desktop input backend.

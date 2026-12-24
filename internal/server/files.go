@@ -88,6 +88,7 @@ type frameWriter struct {
 	fail   func(string)
 	done   chan struct{}
 	mu     sync.Mutex
+	cond   *sync.Cond
 	bytes  int
 	closed bool
 	once   sync.Once
@@ -101,8 +102,29 @@ func newFrameWriter(limit int, send func(gws.Opcode, []byte) error, fail func(st
 		fail:  fail,
 		done:  make(chan struct{}),
 	}
+	w.cond = sync.NewCond(&w.mu)
 	go w.loop()
 	return w
+}
+
+// pushWait applies backpressure for bulk binary frames. Control frames keep
+// using push() so a stalled browser cannot block unrelated control work.
+func (w *frameWriter) pushWait(opcode gws.Opcode, data []byte) {
+	w.mu.Lock()
+	for !w.closed && w.bytes+len(data) > w.limit {
+		w.cond.Wait()
+	}
+	if w.closed {
+		w.mu.Unlock()
+		return
+	}
+	w.bytes += len(data)
+	w.mu.Unlock()
+	select {
+	case w.queue <- fileSocketFrame{opcode: opcode, data: data}:
+	case <-w.done:
+		w.release(len(data))
+	}
 }
 
 func (w *frameWriter) push(opcode gws.Opcode, data []byte) {
@@ -146,6 +168,9 @@ func (w *frameWriter) loop() {
 func (w *frameWriter) release(n int) {
 	w.mu.Lock()
 	w.bytes -= n
+	if w.cond != nil {
+		w.cond.Broadcast()
+	}
 	w.mu.Unlock()
 }
 
@@ -155,6 +180,9 @@ func (w *frameWriter) abort(reason string) {
 	w.once.Do(func() {
 		w.mu.Lock()
 		w.closed = true
+		if w.cond != nil {
+			w.cond.Broadcast()
+		}
 		w.mu.Unlock()
 		close(w.done)
 		log.Printf("files ws writer stopped: %s", reason)
@@ -167,6 +195,9 @@ func (w *frameWriter) stop() {
 	w.once.Do(func() {
 		w.mu.Lock()
 		w.closed = true
+		if w.cond != nil {
+			w.cond.Broadcast()
+		}
 		w.mu.Unlock()
 		close(w.done)
 	})
@@ -216,7 +247,7 @@ func (s *fileSocket) writeBinary(raw []byte) {
 		log.Printf("files ws not ready: dropping binary frame")
 		return
 	}
-	s.out.push(gws.OpcodeBinary, data)
+	s.out.pushWait(gws.OpcodeBinary, data)
 }
 
 func (h *filesWSHandler) OnOpen(socket *gws.Conn) {

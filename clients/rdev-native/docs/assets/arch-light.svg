@@ -1,0 +1,89 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 228" width="900" height="228" role="img" aria-label="TailRemote Zero-Relay P2P Architecture (Light)">
+  <title>TailRemote Zero-Relay P2P Architecture</title>
+  <desc>Diagram showing any browser connecting directly to a macOS, Windows, or Omarchy TailRemote host via WebRTC DTLS/SRTP over Tailscale WireGuard or LAN with no cloud relay server.</desc>
+  <defs>
+    <style>
+      .sans { font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Segoe UI", Inter, sans-serif; }
+      .mono { font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; }
+      .flow-fwd { stroke-dasharray: 6 6; animation: flowFwd 1.4s linear infinite; }
+      .flow-bi  { stroke-dasharray: 7 5; animation: flowFwd 1.1s linear infinite; }
+      @keyframes flowFwd { from { stroke-dashoffset: 24; } to { stroke-dashoffset: 0; } }
+      @media (prefers-reduced-motion: reduce) { .flow-fwd, .flow-bi { animation: none; } }
+    </style>
+    <linearGradient id="bgAL" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#f8fafc"/>
+      <stop offset="100%" stop-color="#eef2ff"/>
+    </linearGradient>
+    <linearGradient id="udpLineL" gradientUnits="userSpaceOnUse" x1="268" y1="0" x2="632" y2="0">
+      <stop offset="0%" stop-color="#16a34a"/>
+      <stop offset="50%" stop-color="#0284c7"/>
+      <stop offset="100%" stop-color="#2563eb"/>
+    </linearGradient>
+    <linearGradient id="httpsLineL" gradientUnits="userSpaceOnUse" x1="268" y1="0" x2="632" y2="0">
+      <stop offset="0%" stop-color="#2563eb"/>
+      <stop offset="100%" stop-color="#6366f1"/>
+    </linearGradient>
+  </defs>
+
+  <rect x="0" y="0" width="900" height="228" rx="16" fill="url(#bgAL)"/>
+  <rect x="0.5" y="0.5" width="899" height="227" rx="15.5" fill="none" stroke="#0f172a" stroke-opacity="0.09"/>
+
+  <!-- Left Node: TailRemote Host -->
+  <rect x="20" y="26" width="240" height="176" rx="13" fill="#ffffff" stroke="#0f172a" stroke-opacity="0.10"/>
+  <svg x="36" y="42" width="32" height="32" viewBox="17 19 222 222">
+    <defs>
+      <linearGradient id="icBL" x2=".85" y2="1"><stop stop-color="#375da2"/><stop offset="1" stop-color="#0e1e45"/></linearGradient>
+      <linearGradient id="icGL" x2=".8" y2="1"><stop stop-color="#29466b"/><stop offset=".55" stop-color="#1a3557"/><stop offset="1" stop-color="#112747"/></linearGradient>
+      <path id="icRL" d="M188.7 95Q188.7 82 175 82H82Q68 82 68 96v59q0 13 14 13h55q1 0 1.4 1.6l2 7q.7 3-3 3H82q-26 0-26-25V96q0-25 25-25h94q26 0 26 26v45q0 8-6 8t-6.3-4Z"/>
+      <path id="icCL" d="M145 150q-1.7-7 5-5l52 18q6 2 1 8l-15 4 12 14q6 7-1 12-5 5-10-1l-16-16L167.2 193C164.2 197.7 160.2 198.5 158.7 193.4Z"/>
+    </defs>
+    <rect x="17" y="19" width="222" height="222" rx="54" fill="url(#icBL)"/>
+    <path fill="url(#icGL)" d="M66 79H191V171H66Z"/>
+    <use href="#icRL" y="6" fill="#91a7c1"/><path fill="#91a7c1" d="M135 177H140.6V182.6Q141.1 185.6 137.4 185.6H135Z"/><use href="#icRL" fill="#f4f8ff"/>
+    <path d="M90.5 122.5v2.3m71-2.3v2.3" stroke="#c7e6f8" stroke-width="8" stroke-linecap="round"/>
+    <path d="M113 131q13 14 26 0" fill="none" stroke="#c7e6f8" stroke-width="5" stroke-linecap="round"/>
+    <use href="#icCL" fill="#f4f8ff"/>
+  </svg>
+  <text x="78" y="56" class="sans" font-size="15" font-weight="650" fill="#0f172a">TailRemote Host</text>
+  <text x="78" y="74" class="sans" font-size="11.5" font-weight="500" fill="#15803d">macOS · Windows · Omarchy</text>
+
+  <rect x="36" y="96" width="208" height="38" rx="8" fill="#f1f5f9"/>
+  <text x="140" y="119.5" text-anchor="middle" class="sans" font-size="12.5" font-weight="500" fill="#1e293b">HW HEVC · H.264</text>
+  <rect x="36" y="144" width="208" height="38" rx="8" fill="#f1f5f9"/>
+  <text x="140" y="167.5" text-anchor="middle" class="sans" font-size="12.5" font-weight="500" fill="#1e293b">Virtual Display · Unlock</text>
+
+  <!-- Center Tunnel Wrapper -->
+  <rect x="284" y="16" width="332" height="196" rx="14" fill="#ffffff" fill-opacity="0.65" stroke="#2563eb" stroke-opacity="0.24" stroke-dasharray="4 4"/>
+  <text x="450" y="42" text-anchor="middle" class="sans" font-size="13.5" font-weight="650" fill="#1d4ed8">Private WireGuard · Zero Relay</text>
+
+  <!-- Path 1: HTTPS Signaling & Web UI -->
+  <line x1="304" y1="86" x2="268" y2="86" stroke="url(#httpsLineL)" stroke-width="2" class="flow-fwd"/>
+  <line x1="596" y1="86" x2="632" y2="86" stroke="url(#httpsLineL)" stroke-width="2" class="flow-fwd"/>
+  <polygon points="631,81.5 639,86 631,90.5" fill="#6366f1"/>
+  <polygon points="269,81.5 261,86 269,90.5" fill="#2563eb"/>
+  <rect x="304" y="60" width="292" height="52" rx="10" fill="#ffffff" stroke="#6366f1" stroke-opacity="0.38"/>
+  <text x="450" y="81" text-anchor="middle" class="sans" font-size="13" font-weight="650" fill="#0f172a">HTTPS Signaling &amp; Web UI</text>
+  <text x="450" y="100" text-anchor="middle" class="mono" font-size="11.5" fill="#4f46e5">:7443 · SDP</text>
+
+  <!-- Path 2: Direct P2P WebRTC UDP -->
+  <line x1="304" y1="158" x2="268" y2="158" stroke="url(#udpLineL)" stroke-width="2.4" class="flow-bi"/>
+  <line x1="596" y1="158" x2="632" y2="158" stroke="url(#udpLineL)" stroke-width="2.4" class="flow-bi"/>
+  <polygon points="631,153.5 639,158 631,162.5" fill="#2563eb"/>
+  <polygon points="269,153.5 261,158 269,162.5" fill="#16a34a"/>
+  <rect x="304" y="130" width="292" height="56" rx="10" fill="#ffffff" stroke="#0284c7" stroke-opacity="0.45"/>
+  <text x="450" y="153" text-anchor="middle" class="sans" font-size="13" font-weight="650" fill="#0f172a">Direct P2P WebRTC UDP</text>
+  <text x="450" y="173" text-anchor="middle" class="mono" font-size="11.5" fill="#0369a1">120fps Video · Audio · Input</text>
+
+  <!-- Right Node: Any Browser -->
+  <rect x="640" y="26" width="240" height="176" rx="13" fill="#ffffff" stroke="#0f172a" stroke-opacity="0.10"/>
+  <rect x="656" y="42" width="32" height="32" rx="8" fill="#3b82f6" fill-opacity="0.12"/>
+  <rect x="663" y="50" width="18" height="16" rx="2.5" fill="none" stroke="#2563eb" stroke-width="1.5"/>
+  <line x1="663" y1="55.5" x2="681" y2="55.5" stroke="#2563eb" stroke-width="1.3"/>
+  <text x="698" y="56" class="sans" font-size="15" font-weight="650" fill="#0f172a">Any Browser</text>
+  <text x="698" y="74" class="sans" font-size="12" font-weight="500" fill="#64748b">Zero viewer install</text>
+
+  <rect x="656" y="96" width="208" height="38" rx="8" fill="#f1f5f9"/>
+  <text x="760" y="119.5" text-anchor="middle" class="sans" font-size="12.5" font-weight="500" fill="#1e293b">Chrome · Safari · Edge</text>
+  <rect x="656" y="144" width="208" height="38" rx="8" fill="#f1f5f9"/>
+  <text x="760" y="167.5" text-anchor="middle" class="sans" font-size="12.5" font-weight="500" fill="#1e293b">macOS · Win · iOS · Android</text>
+</svg>

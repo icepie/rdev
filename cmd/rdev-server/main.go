@@ -457,6 +457,8 @@ Examples:
 	mux.HandleFunc("/api/desktop/rtc", srv.HandleDesktopRTCAPI)
 	mux.HandleFunc("/gpu-desktop-tunnel", srv.HandleGPUDesktopTunnel)
 	mux.HandleFunc("/gpu-desktop/", srv.HandleGPUDesktopProxy)
+	mux.HandleFunc("/native-desktop-tunnel", srv.HandleNativeDesktopTunnel)
+	mux.HandleFunc("/native-desktop/", srv.HandleNativeDesktopProxy)
 	mux.HandleFunc("/airhand-tunnel", srv.HandleAirhandTunnel)
 	mux.HandleFunc("/airhand-desktop/", srv.HandleAirhandDesktopWS)
 	mux.HandleFunc("/session", srv.HandleSessionAttachWS)

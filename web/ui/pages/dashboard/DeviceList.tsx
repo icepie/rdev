@@ -2,7 +2,7 @@ import { memo, useCallback, useLayoutEffect, useRef, useState } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { Link } from "react-router-dom";
 import { useI18n } from "../../lib/i18n";
-import type { DeviceInfo } from "../../lib/api";
+import { authURL, type DeviceInfo } from "../../lib/api";
 import { cn } from "../../lib/utils";
 import { Button } from "../../components/button";
 import { Badge } from "../../components/badge";
@@ -61,9 +61,10 @@ function DesktopBadge({
   t: (k: string) => string;
 }) {
   const desktop = d.desktop as DesktopCaps | undefined | null;
+  const nativeDesktop = d.nativeDesktop;
   let text: string;
   let ready = false;
-  if (d.gpuDesktop) {
+  if (d.gpuDesktop || nativeDesktop?.supported) {
     text = t("index.desktopReady");
     ready = true;
   } else if (!desktop) {
@@ -134,6 +135,7 @@ function DeviceActions({
 }: DeviceProps & { grid?: boolean }) {
   const { t } = useI18n();
   const encodedId = encodeURIComponent(d.id);
+  const nativeDesktopURL = authURL(`/native-desktop/${encodedId}/`);
   const hasUpdate = isUpdateAvailable(d.version, latestReleaseTag);
   const links = (
     <>
@@ -150,9 +152,15 @@ function DeviceActions({
       <Tooltip>
         <TooltipTrigger asChild>
           <Button variant="ghost" size="icon" className="size-7 text-muted-foreground hover:text-foreground max-md:pointer-coarse:size-9" asChild>
-            <Link to={`/remote-desktop?device=${encodedId}`} aria-label={t("index.navDesktop")}>
-              <Icon name="Monitor" className="size-3.5" />
-            </Link>
+            {d.nativeDesktop?.supported ? (
+              <a href={nativeDesktopURL} aria-label={t("index.navDesktop")}>
+                <Icon name="Monitor" className="size-3.5" />
+              </a>
+            ) : (
+              <Link to={`/remote-desktop?device=${encodedId}`} aria-label={t("index.navDesktop")}>
+                <Icon name="Monitor" className="size-3.5" />
+              </Link>
+            )}
           </Button>
         </TooltipTrigger>
         <TooltipContent>{t("index.navDesktop")}</TooltipContent>

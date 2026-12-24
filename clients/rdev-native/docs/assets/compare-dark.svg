@@ -1,0 +1,117 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 548" width="800" height="548" role="img" aria-label="TailRemote Feature Comparison Matrix (Dark)">
+  <title>How TailRemote Compares: TeamViewer, RustDesk, Parsec, and Moonlight + Sunshine</title>
+  <defs>
+    <style>
+      .sans { font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Segoe UI", Inter, sans-serif; }
+      .mono { font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; }
+    </style>
+    <linearGradient id="bgCmp_dark" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#0b0d13"/>
+      <stop offset="100%" stop-color="#111622"/>
+    </linearGradient>
+  </defs>
+  <rect x="0" y="0" width="800" height="548" rx="18" fill="url(#bgCmp_dark)"/>
+  <rect x="0.5" y="0.5" width="799" height="547" rx="17.5" fill="none" stroke="#ffffff" stroke-opacity="0.10"/>
+  <text x="22" y="47" class="sans" font-size="20" font-weight="700" fill="#f4f4f5">Feature Matrix</text>
+  <text x="255.0" y="36" text-anchor="middle" class="sans" font-size="15.5" font-weight="800" fill="#34d399">TailRemote</text>
+  <text x="255.0" y="53" text-anchor="middle" class="mono" font-size="10.5" font-weight="600" fill="#6ee7b7">0.5 MB · P2P</text>
+  <text x="376.0" y="36" text-anchor="middle" class="sans" font-size="14" font-weight="700" fill="#cbd5e1">TeamViewer</text>
+  <text x="376.0" y="53" text-anchor="middle" class="sans" font-size="11" font-weight="500" fill="#64748b">Commercial</text>
+  <text x="496.0" y="36" text-anchor="middle" class="sans" font-size="14" font-weight="700" fill="#cbd5e1">RustDesk</text>
+  <text x="496.0" y="53" text-anchor="middle" class="sans" font-size="11" font-weight="500" fill="#64748b">OSS / Pro</text>
+  <text x="616.0" y="36" text-anchor="middle" class="sans" font-size="14" font-weight="700" fill="#cbd5e1">Parsec</text>
+  <text x="616.0" y="53" text-anchor="middle" class="sans" font-size="11" font-weight="500" fill="#64748b">Cloud / Warp</text>
+  <text x="736.0" y="35" text-anchor="middle" class="sans" font-size="13.5" font-weight="700" fill="#cbd5e1">Moonlight</text>
+  <text x="736.0" y="52" text-anchor="middle" class="sans" font-size="13.5" font-weight="700" fill="#cbd5e1">+ Sunshine</text>
+  <line x1="20" y1="68" x2="780" y2="68" stroke="rgba(255,255,255,0.06)" stroke-width="1"/>
+  <text x="22" y="96.5" class="sans" font-size="13" font-weight="600" fill="#e2e8f0">Browser viewer</text>
+  <text x="255.0" y="96.5" text-anchor="middle" class="sans" font-size="13" font-weight="700" fill="#34d399">Any browser</text>
+  <text x="376.0" y="96.5" text-anchor="middle" class="sans" font-size="12.5" font-weight="600" fill="#fbbf24">Paid / account</text>
+  <text x="496.0" y="96.5" text-anchor="middle" class="sans" font-size="12.5" font-weight="600" fill="#fbbf24">Pro / preview</text>
+  <text x="616.0" y="96.5" text-anchor="middle" class="sans" font-size="12.5" font-weight="600" fill="#fbbf24">Chromium · Win</text>
+  <text x="736.0" y="96.5" text-anchor="middle" class="sans" font-size="12.5" font-weight="600" fill="#f87171">No</text>
+  <rect x="16" y="110" width="768" height="36" rx="6" fill="rgba(255,255,255,0.024)"/>
+  <text x="22" y="132.5" class="sans" font-size="13" font-weight="600" fill="#e2e8f0">Host size</text>
+  <text x="255.0" y="124.5" text-anchor="middle" class="mono" font-size="12" font-weight="700" fill="#34d399">~0.5 MB</text>
+  <rect x="206.0" y="131" width="98.0" height="6" rx="3" fill="#1e2536"/>
+  <rect x="206.0" y="131" width="4.0" height="6" rx="3" fill="#22c55e"/>
+  <text x="376.0" y="124.5" text-anchor="middle" class="mono" font-size="12" font-weight="700" fill="#cbd5e1">65–200 MB</text>
+  <rect x="328.0" y="131" width="96.0" height="6" rx="3" fill="#1e2536"/>
+  <rect x="328.0" y="131" width="96.0" height="6" rx="3" fill="#64748b"/>
+  <text x="496.0" y="124.5" text-anchor="middle" class="mono" font-size="12" font-weight="700" fill="#cbd5e1">26–89 MB</text>
+  <rect x="448.0" y="131" width="96.0" height="6" rx="3" fill="#1e2536"/>
+  <rect x="448.0" y="131" width="46.1" height="6" rx="3" fill="#64748b"/>
+  <text x="616.0" y="124.5" text-anchor="middle" class="mono" font-size="12" font-weight="700" fill="#cbd5e1">50–120 MB</text>
+  <rect x="568.0" y="131" width="96.0" height="6" rx="3" fill="#1e2536"/>
+  <rect x="568.0" y="131" width="55.7" height="6" rx="3" fill="#64748b"/>
+  <text x="736.0" y="124.5" text-anchor="middle" class="mono" font-size="12" font-weight="700" fill="#cbd5e1">10–43 MB</text>
+  <rect x="688.0" y="131" width="96.0" height="6" rx="3" fill="#1e2536"/>
+  <rect x="688.0" y="131" width="26.9" height="6" rx="3" fill="#64748b"/>
+  <text x="22" y="168.5" class="sans" font-size="13" font-weight="600" fill="#e2e8f0">No account / paywall</text>
+  <text x="255.0" y="168.5" text-anchor="middle" class="sans" font-size="13" font-weight="700" fill="#34d399">Yes</text>
+  <text x="376.0" y="168.5" text-anchor="middle" class="sans" font-size="12.5" font-weight="600" fill="#f87171">Paid / popups</text>
+  <text x="496.0" y="168.5" text-anchor="middle" class="sans" font-size="13" font-weight="600" fill="#6ee7b7">Yes (self-host)</text>
+  <text x="616.0" y="168.5" text-anchor="middle" class="sans" font-size="12.5" font-weight="600" fill="#fbbf24">Account / Warp</text>
+  <text x="736.0" y="168.5" text-anchor="middle" class="sans" font-size="13" font-weight="600" fill="#6ee7b7">Yes</text>
+  <rect x="16" y="182" width="768" height="36" rx="6" fill="rgba(255,255,255,0.024)"/>
+  <text x="22" y="204.5" class="sans" font-size="13" font-weight="600" fill="#e2e8f0">120fps hardware HEVC</text>
+  <text x="255.0" y="204.5" text-anchor="middle" class="sans" font-size="13" font-weight="700" fill="#34d399">Yes</text>
+  <text x="376.0" y="204.5" text-anchor="middle" class="sans" font-size="12.5" font-weight="600" fill="#f87171">No (60fps max)</text>
+  <text x="496.0" y="204.5" text-anchor="middle" class="sans" font-size="13" font-weight="600" fill="#6ee7b7">Yes</text>
+  <text x="616.0" y="204.5" text-anchor="middle" class="sans" font-size="13" font-weight="600" fill="#6ee7b7">Yes</text>
+  <text x="736.0" y="204.5" text-anchor="middle" class="sans" font-size="13" font-weight="600" fill="#6ee7b7">Yes</text>
+  <text x="22" y="240.5" class="sans" font-size="13" font-weight="600" fill="#e2e8f0">Virtual display + Match</text>
+  <text x="255.0" y="240.5" text-anchor="middle" class="sans" font-size="13" font-weight="700" fill="#34d399">Yes</text>
+  <text x="376.0" y="240.5" text-anchor="middle" class="sans" font-size="12.5" font-weight="600" fill="#fbbf24">Paid / limited</text>
+  <text x="496.0" y="240.5" text-anchor="middle" class="sans" font-size="12.5" font-weight="600" fill="#fbbf24">Windows only</text>
+  <text x="616.0" y="240.5" text-anchor="middle" class="sans" font-size="12.5" font-weight="600" fill="#fbbf24">Win (extras paid)</text>
+  <text x="736.0" y="240.5" text-anchor="middle" class="sans" font-size="12.5" font-weight="600" fill="#fbbf24">External VDD</text>
+  <rect x="16" y="254" width="768" height="36" rx="6" fill="rgba(255,255,255,0.024)"/>
+  <text x="22" y="276.5" class="sans" font-size="13" font-weight="600" fill="#e2e8f0">Remote unlock</text>
+  <text x="255.0" y="276.5" text-anchor="middle" class="sans" font-size="13" font-weight="700" fill="#34d399">Yes</text>
+  <text x="376.0" y="276.5" text-anchor="middle" class="sans" font-size="13" font-weight="600" fill="#6ee7b7">Yes</text>
+  <text x="496.0" y="276.5" text-anchor="middle" class="sans" font-size="13" font-weight="600" fill="#6ee7b7">Yes</text>
+  <text x="616.0" y="276.5" text-anchor="middle" class="sans" font-size="13" font-weight="600" fill="#6ee7b7">Yes</text>
+  <text x="736.0" y="276.5" text-anchor="middle" class="sans" font-size="13" font-weight="600" fill="#6ee7b7">Yes</text>
+  <text x="22" y="312.5" class="sans" font-size="13" font-weight="600" fill="#e2e8f0">Agent-friendly</text>
+  <text x="255.0" y="312.5" text-anchor="middle" class="sans" font-size="13" font-weight="700" fill="#34d399">Yes</text>
+  <text x="376.0" y="312.5" text-anchor="middle" class="sans" font-size="12.5" font-weight="600" fill="#f87171">No</text>
+  <text x="496.0" y="312.5" text-anchor="middle" class="sans" font-size="12.5" font-weight="600" fill="#f87171">No</text>
+  <text x="616.0" y="312.5" text-anchor="middle" class="sans" font-size="12.5" font-weight="600" fill="#f87171">No</text>
+  <text x="736.0" y="312.5" text-anchor="middle" class="sans" font-size="12.5" font-weight="600" fill="#f87171">No</text>
+  <rect x="16" y="326" width="768" height="36" rx="6" fill="rgba(255,255,255,0.024)"/>
+  <text x="22" y="348.5" class="sans" font-size="13" font-weight="600" fill="#e2e8f0">Linux host</text>
+  <text x="255.0" y="348.5" text-anchor="middle" class="sans" font-size="13" font-weight="700" fill="#34d399">Yes</text>
+  <text x="376.0" y="348.5" text-anchor="middle" class="sans" font-size="13" font-weight="600" fill="#6ee7b7">Yes</text>
+  <text x="496.0" y="348.5" text-anchor="middle" class="sans" font-size="13" font-weight="600" fill="#6ee7b7">Yes</text>
+  <text x="616.0" y="348.5" text-anchor="middle" class="sans" font-size="12.5" font-weight="600" fill="#f87171">Client only</text>
+  <text x="736.0" y="348.5" text-anchor="middle" class="sans" font-size="13" font-weight="600" fill="#6ee7b7">Yes</text>
+  <text x="22" y="384.5" class="sans" font-size="13" font-weight="600" fill="#e2e8f0">HDR10 streaming</text>
+  <text x="255.0" y="384.5" text-anchor="middle" class="sans" font-size="13" font-weight="700" fill="#34d399">Windows</text>
+  <text x="376.0" y="384.5" text-anchor="middle" class="sans" font-size="12.5" font-weight="600" fill="#f87171">No</text>
+  <text x="496.0" y="384.5" text-anchor="middle" class="sans" font-size="12.5" font-weight="600" fill="#f87171">No</text>
+  <text x="616.0" y="384.5" text-anchor="middle" class="sans" font-size="12.5" font-weight="600" fill="#f87171">No</text>
+  <text x="736.0" y="384.5" text-anchor="middle" class="sans" font-size="13" font-weight="600" fill="#6ee7b7">Yes</text>
+  <line x1="18" y1="408" x2="782" y2="408" stroke="rgba(148,163,184,0.28)" stroke-dasharray="4 4" stroke-width="1"/>
+  <text x="22" y="421" class="mono" font-size="9.5" font-weight="600" letter-spacing="0.06em" fill="#64748b">HONEST TRADE-OFFS</text>
+  <rect x="16" y="426" width="768" height="36" rx="6" fill="rgba(255,255,255,0.024)"/>
+  <text x="22" y="448.5" class="sans" font-size="13" font-weight="600" fill="#e2e8f0">Ad-hoc support</text>
+  <text x="255.0" y="448.5" text-anchor="middle" class="sans" font-size="12.5" font-weight="600" fill="#f87171">No</text>
+  <text x="376.0" y="448.5" text-anchor="middle" class="sans" font-size="13" font-weight="600" fill="#6ee7b7">Yes</text>
+  <text x="496.0" y="448.5" text-anchor="middle" class="sans" font-size="13" font-weight="600" fill="#6ee7b7">Yes</text>
+  <text x="616.0" y="448.5" text-anchor="middle" class="sans" font-size="12.5" font-weight="600" fill="#fbbf24">Account</text>
+  <text x="736.0" y="448.5" text-anchor="middle" class="sans" font-size="12.5" font-weight="600" fill="#f87171">No</text>
+  <text x="22" y="484.5" class="sans" font-size="13" font-weight="600" fill="#e2e8f0">4:4:4 chroma</text>
+  <text x="255.0" y="484.5" text-anchor="middle" class="sans" font-size="12.5" font-weight="600" fill="#f87171">No (4:2:0)</text>
+  <text x="376.0" y="484.5" text-anchor="middle" class="sans" font-size="12.5" font-weight="600" fill="#f87171">No</text>
+  <text x="496.0" y="484.5" text-anchor="middle" class="sans" font-size="13" font-weight="600" fill="#6ee7b7">Yes</text>
+  <text x="616.0" y="484.5" text-anchor="middle" class="sans" font-size="12.5" font-weight="600" fill="#fbbf24">Paid</text>
+  <text x="736.0" y="484.5" text-anchor="middle" class="sans" font-size="13" font-weight="600" fill="#6ee7b7">Yes</text>
+  <rect x="16" y="498" width="768" height="36" rx="6" fill="rgba(255,255,255,0.024)"/>
+  <text x="22" y="520.5" class="sans" font-size="13" font-weight="600" fill="#e2e8f0">Gamepad</text>
+  <text x="255.0" y="520.5" text-anchor="middle" class="sans" font-size="12.5" font-weight="600" fill="#f87171">No</text>
+  <text x="376.0" y="520.5" text-anchor="middle" class="sans" font-size="12.5" font-weight="600" fill="#f87171">No</text>
+  <text x="496.0" y="520.5" text-anchor="middle" class="sans" font-size="12.5" font-weight="600" fill="#f87171">No</text>
+  <text x="616.0" y="520.5" text-anchor="middle" class="sans" font-size="13" font-weight="600" fill="#6ee7b7">Yes</text>
+  <text x="736.0" y="520.5" text-anchor="middle" class="sans" font-size="13" font-weight="600" fill="#6ee7b7">Yes</text>
+</svg>

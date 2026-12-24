@@ -1,0 +1,138 @@
+name: Build Windows (Unsigned)
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - 'windows/**'
+      - 'tailrtc/**'
+      - 'shared/**'
+      - 'web/**'
+      - 'scripts/minify-web.py'
+      - 'scripts/minify_web_assets.py'
+      - 'tests/windows/**'
+      - '.github/workflows/build-windows.yml'
+  pull_request:
+    branches:
+      - main
+    paths:
+      - 'windows/**'
+      - 'tailrtc/**'
+      - 'shared/**'
+      - 'web/**'
+      - 'scripts/minify-web.py'
+      - 'scripts/minify_web_assets.py'
+      - 'tests/windows/**'
+      - '.github/workflows/build-windows.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  ESBUILD_VERSION: '0.28.2'
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-windows:
+    name: Build Windows x64
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - name: Cache Mbed TLS (Windows x64)
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: tailrtc/.deps/mbedtls-min
+          key: mbedtls-win-x64-${{ hashFiles('tailrtc/scripts/build_mbedtls_min.ps1', 'tailrtc/third_party/mbedtls_tailrtc_config.h', 'tailrtc/third_party/cng_alt/**') }}
+
+      - name: Install esbuild for AST web minification
+        shell: pwsh
+        run: |
+          npm install -g --ignore-scripts "esbuild@$env:ESBUILD_VERSION"
+          $npmRoot = (npm root -g).Trim()
+          $resolved = $null
+          foreach ($cand in @(
+            (Join-Path $npmRoot 'esbuild\node_modules\@esbuild\win32-x64\esbuild.exe'),
+            (Join-Path $npmRoot '@esbuild\win32-x64\esbuild.exe')
+          )) {
+            if (Test-Path -LiteralPath $cand) {
+              $resolved = $cand
+              break
+            }
+          }
+          if (-not $resolved) { throw "Pinned esbuild binary not found under $npmRoot" }
+          $actual = (& $resolved --version).Trim()
+          if ($actual -ne $env:ESBUILD_VERSION) { throw "Expected esbuild $env:ESBUILD_VERSION, got $actual" }
+          "ESBUILD_PATH=$resolved" >> $env:GITHUB_ENV
+
+      - name: Resolve build version
+        id: meta
+        shell: pwsh
+        run: |
+          if ($env:GITHUB_REF_TYPE -eq 'tag' -and $env:GITHUB_REF_NAME -match '^[vV]?(\d+\.\d+\.\d+)') {
+            $version = $Matches[1]
+          } else {
+            $cmake = Get-Content -LiteralPath 'windows/CMakeLists.txt' -Raw
+            if ($cmake -match 'set\(TAILREMOTE_VERSION\s+"([^"]+)"') {
+              $version = $Matches[1] -replace '^[vV]', ''
+            } else {
+              $version = '1.1.0'
+            }
+          }
+          "version=$version" >> $env:GITHUB_OUTPUT
+          "cache=$env:RUNNER_TEMP\TailRemoteBuild" >> $env:GITHUB_OUTPUT
+
+      - name: Build unsigned Windows x64 binaries and tests
+        id: build
+        shell: pwsh
+        run: |
+          $out = (& ./windows/build.ps1 -Architecture x64 -Version "${{ steps.meta.outputs.version }}" -Cache "${{ steps.meta.outputs.cache }}" -UnitTests -HttpTests | Select-Object -Last 1)
+          if (-not (Test-Path -LiteralPath (Join-Path $out 'TailRemote.exe'))) {
+            throw "TailRemote.exe not found in $out"
+          }
+          "out_dir=$out" >> $env:GITHUB_OUTPUT
+          "build_dir=$(Split-Path -Parent $out)" >> $env:GITHUB_OUTPUT
+
+      - name: Run Windows unit and HTTP contract tests
+        shell: pwsh
+        run: |
+          ctest --test-dir "${{ steps.build.outputs.build_dir }}" -C Release --output-on-failure
+          if ($LASTEXITCODE -ne 0) { throw 'Windows unit tests failed' }
+          $httpHost = Join-Path "${{ steps.build.outputs.out_dir }}" 'tailremote-http-test.exe'
+          if (-not (Test-Path -LiteralPath $httpHost)) {
+            throw "tailremote-http-test.exe not found at $httpHost"
+          }
+          python tests/windows/test_http_contract.py --host "$httpHost"
+          if ($LASTEXITCODE -ne 0) { throw 'Windows HTTP contract tests failed' }
+
+      - name: Package unsigned Windows x64 release artifacts
+        shell: pwsh
+        run: |
+          ./windows/release.ps1 -Architecture x64 -Version "${{ steps.meta.outputs.version }}" -Cache "${{ steps.meta.outputs.cache }}" -SkipBuild
+
+      - name: Upload unsigned Windows x64 binaries
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: windows-x64-unsigned-binaries
+          path: |
+            ${{ steps.build.outputs.out_dir }}/TailRemote.exe
+            ${{ steps.build.outputs.out_dir }}/tailremote.com
+            ${{ steps.build.outputs.out_dir }}/TailRemote.Setup.exe
+            ${{ steps.build.outputs.out_dir }}/LICENSE
+            ${{ steps.build.outputs.out_dir }}/THIRD_PARTY_LICENSES.md
+          if-no-files-found: error
+
+      - name: Upload unsigned Windows x64 packages
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: windows-x64-unsigned-packages
+          path: |
+            dist/TailRemote-${{ steps.meta.outputs.version }}-windows-x64.zip
+            dist/TailRemote-${{ steps.meta.outputs.version }}-windows-x64-setup.exe
+          if-no-files-found: error

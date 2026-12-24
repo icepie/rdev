@@ -1,0 +1,123 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 492" width="900" height="492" role="img" aria-label="TailRTC vs Google libwebrtc Benchmark (Dark)">
+  <title>TailRTC vs. Google libwebrtc Benchmark</title>
+  <desc>Head-to-head Apple M3 Pro Release benchmark comparing pure C11 TailRTC against Google libwebrtc across 4K60, 1440p120 HEVC, and impaired 1440p60 workloads.</desc>
+  <defs>
+    <style>
+      .sans { font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Segoe UI", Inter, sans-serif; }
+      .mono { font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; }
+    </style>
+    <linearGradient id="bgRTC_dark" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#0b0d13"/>
+      <stop offset="100%" stop-color="#111622"/>
+    </linearGradient>
+  </defs>
+  <rect x="0" y="0" width="900" height="492" rx="16" fill="url(#bgRTC_dark)"/>
+  <rect x="0.5" y="0.5" width="899" height="491" rx="15.5" fill="none" stroke="#ffffff" stroke-opacity="0.09"/>
+
+  <text x="28" y="38" class="sans" font-size="18" font-weight="650" fill="#f4f4f5">TailRTC vs. Google libwebrtc <tspan font-size="13" font-weight="450" fill="#94a3b8">· Pure C11 Host Engine</tspan></text>
+  <rect x="676" y="25" width="10" height="10" rx="3" fill="#10b981"/>
+  <text x="692" y="34.5" class="sans" font-size="12.5" font-weight="600" fill="#34d399">TailRTC</text>
+  <rect x="764" y="25" width="10" height="10" rx="3" fill="#ef4444" fill-opacity="0.82"/>
+  <text x="780" y="34.5" class="sans" font-size="12.5" font-weight="600" fill="#f87171">libwebrtc</text>
+
+  <rect x="24" y="58" width="420" height="390" rx="12" fill="#141925" stroke="#ffffff" stroke-opacity="0.08"/>
+  <text x="44" y="82" class="mono" font-size="11" font-weight="650" letter-spacing="0.6" fill="#71717a">LATENCY · LOWER IS BETTER</text>
+
+  <text x="44" y="108" class="sans" font-size="13.5" font-weight="650" fill="#f4f4f5">1440p120 HEVC · Steady p99</text>
+  <text x="44" y="123" class="mono" font-size="10.5" fill="#71717a">120.3 fps · 0 drops vs 20 drops</text>
+  <text x="424" y="108" text-anchor="end" class="mono" font-size="13" font-weight="700" fill="#34d399">-87%</text>
+  <text x="44" y="144.5" class="sans" font-size="12" font-weight="600" fill="#34d399">TailRTC</text>
+  <rect x="136" y="134" width="192" height="12" rx="6" fill="#1e2536"/>
+  <rect x="136" y="134" width="25.7" height="12" rx="6" fill="#10b981"/>
+  <text x="424" y="144.5" text-anchor="end" class="mono" font-size="12" font-weight="700" fill="#34d399">11.7 ms</text>
+  <text x="44" y="166.5" class="sans" font-size="12" font-weight="600" fill="#f87171">libwebrtc</text>
+  <rect x="136" y="156" width="192" height="12" rx="6" fill="#1e2536"/>
+  <rect x="136" y="156" width="192.0" height="12" rx="6" fill="#ef4444" fill-opacity="0.82"/>
+  <text x="424" y="166.5" text-anchor="end" class="mono" font-size="12" font-weight="600" fill="#f87171">87.3 ms</text>
+  <line x1="44" y1="181" x2="424" y2="181" stroke="#ffffff" stroke-opacity="0.07"/>
+
+  <text x="44" y="201" class="sans" font-size="13.5" font-weight="650" fill="#f4f4f5">4K60 HEVC · Full p99</text>
+  <text x="44" y="216" class="mono" font-size="10.5" fill="#71717a">60.0 fps · 0 drops vs 11 drops</text>
+  <text x="424" y="201" text-anchor="end" class="mono" font-size="13" font-weight="700" fill="#34d399">-84%</text>
+  <text x="44" y="236.5" class="sans" font-size="12" font-weight="600" fill="#34d399">TailRTC</text>
+  <rect x="136" y="226" width="192" height="12" rx="6" fill="#1e2536"/>
+  <rect x="136" y="226" width="30.3" height="12" rx="6" fill="#10b981"/>
+  <text x="424" y="236.5" text-anchor="end" class="mono" font-size="12" font-weight="700" fill="#34d399">23.9 ms</text>
+  <text x="44" y="258.5" class="sans" font-size="12" font-weight="600" fill="#f87171">libwebrtc</text>
+  <rect x="136" y="248" width="192" height="12" rx="6" fill="#1e2536"/>
+  <rect x="136" y="248" width="192.0" height="12" rx="6" fill="#ef4444" fill-opacity="0.82"/>
+  <text x="424" y="258.5" text-anchor="end" class="mono" font-size="12" font-weight="600" fill="#f87171">151.2 ms</text>
+  <line x1="44" y1="273" x2="424" y2="273" stroke="#ffffff" stroke-opacity="0.07"/>
+
+  <text x="44" y="293" class="sans" font-size="13.5" font-weight="650" fill="#f4f4f5">1440p120 HEVC · Full p99</text>
+  <text x="44" y="308" class="mono" font-size="10.5" fill="#71717a">351/351 vs 341/361 frames decoded</text>
+  <text x="424" y="293" text-anchor="end" class="mono" font-size="13" font-weight="700" fill="#34d399">-79%</text>
+  <text x="44" y="328.5" class="sans" font-size="12" font-weight="600" fill="#34d399">TailRTC</text>
+  <rect x="136" y="318" width="192" height="12" rx="6" fill="#1e2536"/>
+  <rect x="136" y="318" width="40.1" height="12" rx="6" fill="#10b981"/>
+  <text x="424" y="328.5" text-anchor="end" class="mono" font-size="12" font-weight="700" fill="#34d399">33.4 ms</text>
+  <text x="44" y="350.5" class="sans" font-size="12" font-weight="600" fill="#f87171">libwebrtc</text>
+  <rect x="136" y="340" width="192" height="12" rx="6" fill="#1e2536"/>
+  <rect x="136" y="340" width="192.0" height="12" rx="6" fill="#ef4444" fill-opacity="0.82"/>
+  <text x="424" y="350.5" text-anchor="end" class="mono" font-size="12" font-weight="600" fill="#f87171">159.8 ms</text>
+  <line x1="44" y1="365" x2="424" y2="365" stroke="#ffffff" stroke-opacity="0.07"/>
+
+  <text x="44" y="385" class="sans" font-size="13.5" font-weight="650" fill="#f4f4f5">1440p60 Step (20→4→15 Mbps) · p95</text>
+  <text x="44" y="400" class="mono" font-size="10.5" fill="#71717a">Queue drops: 139 vs 2,930 (-95%)</text>
+  <text x="424" y="385" text-anchor="end" class="mono" font-size="13" font-weight="700" fill="#34d399">-92%</text>
+  <text x="44" y="418.5" class="sans" font-size="12" font-weight="600" fill="#34d399">TailRTC</text>
+  <rect x="136" y="408" width="192" height="12" rx="6" fill="#1e2536"/>
+  <rect x="136" y="408" width="14.0" height="12" rx="6" fill="#10b981"/>
+  <text x="424" y="418.5" text-anchor="end" class="mono" font-size="12" font-weight="700" fill="#34d399">126 ms</text>
+  <text x="44" y="438.5" class="sans" font-size="12" font-weight="600" fill="#f87171">libwebrtc</text>
+  <rect x="136" y="428" width="192" height="12" rx="6" fill="#1e2536"/>
+  <rect x="136" y="428" width="192.0" height="12" rx="6" fill="#ef4444" fill-opacity="0.82"/>
+  <text x="424" y="438.5" text-anchor="end" class="mono" font-size="12" font-weight="600" fill="#f87171">1,723 ms</text>
+
+  <rect x="456" y="58" width="420" height="390" rx="12" fill="#141925" stroke="#ffffff" stroke-opacity="0.08"/>
+  <text x="476" y="82" class="mono" font-size="11" font-weight="650" letter-spacing="0.6" fill="#71717a">STABILITY &amp; FOOTPRINT</text>
+
+  <text x="476" y="108" class="sans" font-size="13.5" font-weight="650" fill="#f4f4f5">1440p60 H.264 Clean LAN</text>
+  <text x="476" y="123" class="mono" font-size="10.5" fill="#71717a">TailRTC: 35.0% CPU · 17.4/19.8 ms p50/p99</text>
+  <text x="856" y="108" text-anchor="end" class="mono" font-size="13" font-weight="700" fill="#34d399">0 drops</text>
+  <text x="476" y="144.5" class="sans" font-size="12" font-weight="600" fill="#34d399">TailRTC</text>
+  <rect x="568" y="134" width="192" height="12" rx="6" fill="#1e2536"/>
+  <rect x="568" y="134" width="192.0" height="12" rx="6" fill="#10b981"/>
+  <text x="856" y="144.5" text-anchor="end" class="mono" font-size="12" font-weight="700" fill="#34d399">60.0 fps</text>
+  <text x="476" y="166.5" class="sans" font-size="12" font-weight="600" fill="#f87171">libwebrtc</text>
+  <rect x="568" y="156" width="192" height="12" rx="6" fill="#1e2536"/>
+  <rect x="568" y="156" width="6.0" height="12" rx="6" fill="#ef4444" fill-opacity="0.82"/>
+  <text x="856" y="166.5" text-anchor="end" class="mono" font-size="12" font-weight="600" fill="#f87171">0.5 fps</text>
+  <line x1="476" y1="186" x2="856" y2="186" stroke="#ffffff" stroke-opacity="0.07"/>
+
+  <text x="476" y="210" class="sans" font-size="13.5" font-weight="650" fill="#f4f4f5">1440p60 · 3% Loss + 80 ms RTT</text>
+  <text x="476" y="225" class="mono" font-size="10.5" fill="#71717a">TailRTC: 12.5 Mbps · 0 queue drops</text>
+  <text x="856" y="210" text-anchor="end" class="mono" font-size="13" font-weight="700" fill="#34d399">8.2x FPS</text>
+  <text x="476" y="246.5" class="sans" font-size="12" font-weight="600" fill="#34d399">TailRTC</text>
+  <rect x="568" y="236" width="192" height="12" rx="6" fill="#1e2536"/>
+  <rect x="568" y="236" width="192.0" height="12" rx="6" fill="#10b981"/>
+  <text x="856" y="246.5" text-anchor="end" class="mono" font-size="12" font-weight="700" fill="#34d399">39.6 fps</text>
+  <text x="476" y="268.5" class="sans" font-size="12" font-weight="600" fill="#f87171">libwebrtc</text>
+  <rect x="568" y="258" width="192" height="12" rx="6" fill="#1e2536"/>
+  <rect x="568" y="258" width="23.3" height="12" rx="6" fill="#ef4444" fill-opacity="0.82"/>
+  <text x="856" y="268.5" text-anchor="end" class="mono" font-size="12" font-weight="600" fill="#f87171">4.8 fps</text>
+  <line x1="476" y1="288" x2="856" y2="288" stroke="#ffffff" stroke-opacity="0.07"/>
+
+  <text x="476" y="312" class="sans" font-size="13.5" font-weight="650" fill="#f4f4f5">Binary Footprint (Signed .dmg vs FW)</text>
+  <text x="476" y="327" class="mono" font-size="10.5" fill="#71717a">Full signed TailRemote app vs WebRTC.framework arm64</text>
+  <text x="856" y="312" text-anchor="end" class="mono" font-size="13" font-weight="700" fill="#34d399">-96%</text>
+  <text x="476" y="348.5" class="sans" font-size="12" font-weight="600" fill="#34d399">TailRemote</text>
+  <rect x="568" y="338" width="192" height="12" rx="6" fill="#1e2536"/>
+  <rect x="568" y="338" width="8.0" height="12" rx="6" fill="#10b981"/>
+  <text x="856" y="348.5" text-anchor="end" class="mono" font-size="12" font-weight="700" fill="#34d399">0.49 MB</text>
+  <text x="476" y="370.5" class="sans" font-size="12" font-weight="600" fill="#f87171">libwebrtc</text>
+  <rect x="568" y="360" width="192" height="12" rx="6" fill="#1e2536"/>
+  <rect x="568" y="360" width="192.0" height="12" rx="6" fill="#ef4444" fill-opacity="0.82"/>
+  <text x="856" y="370.5" text-anchor="end" class="mono" font-size="12" font-weight="600" fill="#f87171">12.1 MiB</text>
+  <line x1="476" y1="390" x2="856" y2="390" stroke="#ffffff" stroke-opacity="0.07"/>
+
+  <text x="476" y="414" class="sans" font-size="12.5" font-weight="600" fill="#f4f4f5">79.8 KiB DataChannel Ordered Delivery</text>
+  <text x="476" y="432" class="mono" font-size="11.5" fill="#34d399" font-weight="650">26.9 ms <tspan fill="#71717a" font-weight="400">(pure C11 SCTP)  vs  </tspan><tspan fill="#f87171" font-weight="600">30.3 ms</tspan><tspan fill="#71717a" font-weight="400"> (dcSCTP)</tspan></text>
+
+  <text x="28" y="473" class="mono" font-size="11" fill="#71717a">Apple M3 Pro (macOS 27.2, release, 55cca6c) · Same black-box libwebrtc receiver &amp; seeded UDP proxy</text>
+</svg>

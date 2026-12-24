@@ -364,6 +364,12 @@ export interface DeviceInfo {
   canSelfUpdate?: boolean;
   region?: DeviceRegion | null;
   metrics?: MetricsSummary | null;
+  nativeDesktop?: {
+    supported?: boolean;
+    backend?: string;
+    version?: string;
+    displayServer?: string;
+  };
   [k: string]: unknown;
 }
 

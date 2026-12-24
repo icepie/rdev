@@ -40,6 +40,11 @@ export interface DesktopDevice {
   os?: string;
   desktop?: DesktopCaps;
   gpuDesktop?: boolean;
+  nativeDesktop?: {
+    supported?: boolean;
+    backend?: string;
+    version?: string;
+  };
   airhandDesktop?: boolean;
   airhandTransport?: string;
 }

@@ -1,0 +1,161 @@
+package server
+
+import (
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"strings"
+	"testing"
+	"time"
+
+	"rdev/internal/protocol"
+)
+
+func TestNativeDesktopDeviceFromPath(t *testing.T) {
+	device, ok := nativeDesktopDeviceFromPath("/native-desktop/dev-1/display/main")
+	if !ok || device != "dev-1" {
+		t.Fatalf("device=%q ok=%v", device, ok)
+	}
+	if _, ok := nativeDesktopDeviceFromPath("/native-desktop/"); ok {
+		t.Fatal("empty device path accepted")
+	}
+}
+
+func TestInjectNativeDesktopBase(t *testing.T) {
+	body := []byte(`<html><head><meta charset="utf-8"></head><body></body></html>`)
+	got := string(injectNativeDesktopBase(body, "/native-desktop/dev-1/"))
+	for _, want := range []string{
+		`<base href="/native-desktop/dev-1/">`,
+		`window.__trBasePath="/native-desktop/dev-1/";`,
+		`<meta charset="utf-8">`,
+	} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("missing %q in %s", want, got)
+		}
+	}
+}
+
+func TestNativeDesktopAuthCookieIsAccepted(t *testing.T) {
+	r := httptest.NewRequest("GET", "/native-desktop/dev-1/", nil)
+	r.AddCookie(&http.Cookie{Name: nativeDesktopAuthCookie, Value: "secret"})
+	if got := extractAuthToken(r); got != "secret" {
+		t.Fatalf("token=%q", got)
+	}
+}
+
+func TestStripNativeDesktopAuthCookie(t *testing.T) {
+	got := stripNativeDesktopAuthCookie("theme=dark; rdev_native_auth=secret; lang=zh")
+	if got != "theme=dark; lang=zh" {
+		t.Fatalf("cookie=%q", got)
+	}
+}
+
+func TestNativeDesktopAgentLeaseExcludesViewer(t *testing.T) {
+	s := NewServer()
+	if s.nativeDesktopAgentControlled("dev") {
+		t.Fatal("device without lease treated as agent-controlled")
+	}
+	s.desktopOwners = map[string]desktopAutomationLease{
+		"dev": {owner: &agentAutomation{}, until: time.Now().Add(time.Minute)},
+	}
+	if !s.nativeDesktopAgentControlled("dev") {
+		t.Fatal("active agent lease did not exclude native viewer")
+	}
+	s.desktopOwners["dev"] = desktopAutomationLease{
+		owner: &agentAutomation{}, manual: 1, until: time.Now().Add(time.Minute),
+	}
+	if s.nativeDesktopAgentControlled("dev") {
+		t.Fatal("manual takeover should allow native viewer")
+	}
+	s.desktopOwners["dev"] = desktopAutomationLease{
+		owner: &agentAutomation{}, until: time.Now().Add(-time.Second),
+	}
+	if s.nativeDesktopAgentControlled("dev") {
+		t.Fatal("expired agent lease should allow native viewer")
+	}
+}
+
+func TestNativeDesktopTunnelHTTPRejectsAgentLease(t *testing.T) {
+	s := NewServer()
+	identity, proof := strings.Repeat("a", 64), strings.Repeat("b", 64)
+	id, _, _, err := s.authenticateRegistration(identity, "device", proof)
+	if err != nil {
+		t.Fatal(err)
+	}
+	client := &ClientConn{
+		ID:             id,
+		DeviceIdentity: identity,
+		ReconnectProof: proof,
+		NativeDesktop:  &protocol.NativeDesktopCapabilities{Supported: true},
+	}
+	if _, assigned, _ := s.registerClient(client); assigned != id {
+		t.Fatal("registration failed")
+	}
+	s.desktopOwners = map[string]desktopAutomationLease{
+		id: {owner: &agentAutomation{}, until: time.Now().Add(time.Minute)},
+	}
+	path := "/native-desktop-tunnel?" + url.Values{
+		"device":         []string{id},
+		"deviceIdentity": []string{identity},
+		"reconnectProof": []string{proof},
+	}.Encode()
+	rec := httptest.NewRecorder()
+	s.HandleNativeDesktopTunnel(rec, httptest.NewRequest(http.MethodGet, path, nil))
+	if rec.Code != http.StatusLocked {
+		t.Fatalf("agent lease response = %d %s", rec.Code, rec.Body.String())
+	}
+
+	delete(s.desktopOwners, id)
+	rec = httptest.NewRecorder()
+	s.HandleNativeDesktopTunnel(rec, httptest.NewRequest(http.MethodGet, path, nil))
+	if rec.Code == http.StatusLocked || rec.Code == http.StatusUnauthorized {
+		t.Fatalf("released lease still rejected: %d %s", rec.Code, rec.Body.String())
+	}
+}
+
+func TestAgentClaimClosesNativeDesktopTunnel(t *testing.T) {
+	s := NewServer()
+	identity, proof := strings.Repeat("a", 64), strings.Repeat("b", 64)
+	id, _, _, err := s.authenticateRegistration(identity, "device", proof)
+	if err != nil {
+		t.Fatal(err)
+	}
+	client := &ClientConn{
+		ID:             id,
+		DeviceIdentity: identity,
+		ReconnectProof: proof,
+		NativeDesktop:  &protocol.NativeDesktopCapabilities{Supported: true},
+	}
+	if _, assigned, _ := s.registerClient(client); assigned != id {
+		t.Fatal("registration failed")
+	}
+	first := newGPUDesktopTunnel(id, nil)
+	if !s.registerNativeDesktopTunnel(first, client, proof) {
+		t.Fatal("native tunnel registration failed")
+	}
+	tool := testAutomation(t, s, id, "thread")
+	if err := tool.claim(id); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-first.closed:
+	default:
+		t.Fatal("agent claim did not close native viewer tunnel")
+	}
+	if s.nativeDesktopTunnel(id) != nil {
+		t.Fatal("closed native tunnel remained registered")
+	}
+	blocked := newGPUDesktopTunnel(id, nil)
+	t.Cleanup(blocked.close)
+	if s.registerNativeDesktopTunnel(blocked, client, proof) {
+		t.Fatal("agent lease did not block native tunnel registration")
+	}
+	finishTakeover := s.beginDesktopManualInput(id)
+	finishTakeover()
+	after := newGPUDesktopTunnel(id, nil)
+	if !s.registerNativeDesktopTunnel(after, client, proof) {
+		t.Fatal("native tunnel not restored after lease expiry")
+	}
+	s.unregisterNativeDesktopTunnel(after)
+	after.close()
+}

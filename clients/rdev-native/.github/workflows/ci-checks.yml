@@ -1,0 +1,281 @@
+name: CI Checks
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - 'web/**'
+      - 'scripts/minify-web.py'
+      - 'scripts/minify_web_assets.py'
+      - 'tests/*.test.mjs'
+      - 'tests/web_smoke.py'
+      - 'tests/e2e/smoke/*'
+      - 'tests/linux/test_tailhttp_contract.py'
+      - 'tests/macos/test_release_contract.py'
+      - 'tailrtc/**'
+      - 'linux/**'
+      - 'macos/**'
+      - 'shared/**'
+      - '.github/workflows/ci-checks.yml'
+      - '.github/workflows/release.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-checks-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  changes:
+    name: Detect Changed Paths
+    runs-on: ubuntu-latest
+    outputs:
+      web: ${{ steps.filter.outputs.web }}
+      tailrtc: ${{ steps.filter.outputs.tailrtc }}
+      linux: ${{ steps.filter.outputs.linux }}
+      macos: ${{ steps.filter.outputs.macos }}
+    steps:
+      - name: Checkout repository
+        if: github.event_name != 'workflow_dispatch'
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0
+
+      - name: Compute changed components
+        id: filter
+        shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          EVENT_BEFORE: ${{ github.event.before }}
+          EVENT_FORCED: ${{ github.event.forced }}
+        run: |
+          set -euo pipefail
+
+          set_all_true() {
+            {
+              echo "web=true"
+              echo "tailrtc=true"
+              echo "linux=true"
+              echo "macos=true"
+            } >> "$GITHUB_OUTPUT"
+            exit 0
+          }
+
+          if [[ "$EVENT_NAME" != "push" ]] || [[ "$EVENT_FORCED" == "true" ]]; then
+            set_all_true
+          fi
+
+          if [[ -z "$EVENT_BEFORE" ]] || [[ "$EVENT_BEFORE" == "0000000000000000000000000000000000000000" ]]; then
+            set_all_true
+          fi
+
+          if ! git cat-file -e "${EVENT_BEFORE}^{commit}" 2>/dev/null; then
+            set_all_true
+          fi
+
+          if ! diff_output="$(git -c core.quotepath=false diff --name-only "$EVENT_BEFORE" HEAD)"; then
+            set_all_true
+          fi
+
+          web=false
+          tailrtc=false
+          linux=false
+          macos=false
+
+          while IFS= read -r f; do
+            [[ -z "$f" ]] && continue
+            case "$f" in
+              .github/workflows/ci-checks.yml)
+                set_all_true
+                ;;
+              web/*|scripts/minify-web*|scripts/minify_web_assets.py)
+                web=true
+                linux=true
+                macos=true
+                ;;
+              tests/*.test.mjs|tests/web_smoke.py|tests/e2e/smoke/*)
+                web=true
+                ;;
+              tailrtc/*)
+                tailrtc=true
+                linux=true
+                macos=true
+                ;;
+              shared/*)
+                linux=true
+                macos=true
+                ;;
+              linux/*|tests/linux/test_tailhttp_contract.py)
+                linux=true
+                ;;
+              macos/*|tests/macos/*|.github/workflows/release.yml)
+                macos=true
+                ;;
+            esac
+          done <<< "$diff_output"
+
+          {
+            echo "web=$web"
+            echo "tailrtc=$tailrtc"
+            echo "linux=$linux"
+            echo "macos=$macos"
+          } >> "$GITHUB_OUTPUT"
+
+  web-checks:
+    name: Web Minifier & JS Tests
+    needs: changes
+    if: needs.changes.outputs.web == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - name: Check web minifier
+        run: python3 scripts/minify-web.py --check
+
+      - name: Run JS unit tests
+        run: node --test tests/*.test.mjs
+
+      - name: Run headless Chromium web smoke test
+        run: python3 tests/web_smoke.py
+
+  tailrtc-tests:
+    name: TailRTC C Unit Tests (ASan/UBSan)
+    needs: changes
+    if: needs.changes.outputs.tailrtc == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - name: Cache Mbed TLS (Linux)
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: tailrtc/.deps/mbedtls-min
+          key: mbedtls-linux-${{ runner.arch }}-${{ hashFiles('tailrtc/scripts/build_mbedtls_min.sh', 'tailrtc/third_party/mbedtls_tailrtc_config.h') }}
+
+      - name: Build minimal Mbed TLS 3.6.x
+        run: ./tailrtc/scripts/build_mbedtls_min.sh
+
+      - name: Build and run TailRTC C tests (Mbed TLS)
+        run: |
+          cmake -S tailrtc -B build-tailrtc -DTAILRTC_BUILD_TESTS=ON -DTAILRTC_ENABLE_SANITIZERS=ON
+          cmake --build build-tailrtc --parallel
+          ctest --test-dir build-tailrtc --output-on-failure
+
+      - name: Build and run TailRTC C tests (OpenSSL 3)
+        run: |
+          cmake -S tailrtc -B build-tailrtc-openssl -DTAILRTC_CRYPTO_BACKEND=openssl -DTAILRTC_BUILD_TESTS=ON -DTAILRTC_ENABLE_SANITIZERS=ON
+          cmake --build build-tailrtc-openssl --parallel
+          ctest --test-dir build-tailrtc-openssl --output-on-failure
+
+  build-linux:
+    name: Linux Host Build & Tests (Arch)
+    needs: changes
+    if: needs.changes.outputs.linux == 'true'
+    runs-on: ubuntu-latest
+    container: archlinux:base-devel
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - name: Install Arch build dependencies
+        run: |
+          pacman -Syu --noconfirm --needed \
+            cmake ninja pkgconf wayland wayland-protocols libpipewire libei \
+            curl openssl bzip2 tar python x264 openh264
+
+      - name: Build and test Linux host
+        run: |
+          cmake -S linux -B build-linux -G Ninja -DCMAKE_BUILD_TYPE=Release
+          cmake --build build-linux --parallel
+          ctest --test-dir build-linux --output-on-failure
+
+      - name: Build and test Linux C tests (Debug + ASan/UBSan)
+        env:
+          ASAN_OPTIONS: detect_leaks=0
+          UBSAN_OPTIONS: print_stacktrace=1:halt_on_error=1
+        run: |
+          cmake -S linux -B build-linux-asan -G Ninja \
+            -DCMAKE_BUILD_TYPE=Debug \
+            -DCMAKE_C_FLAGS="-fsanitize=address,undefined -fno-omit-frame-pointer" \
+            -DCMAKE_EXE_LINKER_FLAGS="-fsanitize=address,undefined"
+          cmake --build build-linux-asan --parallel --target \
+            tailremote test_proc test_tailhttp_guards test_wol test_input_xkb test_update_check test_local_auth test_serve_error_log test_tailscale test_tailscale_proxy_peer test_transfer_sanitize test_vaapi_hevc_geom test_encoder_sw test_portal_pipewire test_sway_displays test_peers_auth test_mdns
+          ctest --test-dir build-linux-asan --output-on-failure \
+            -R "^(test_proc|test_tailhttp_guards|test_wol|test_input_xkb|test_update_check|test_local_auth|test_serve_error_log|test_tailscale|test_tailscale_proxy_peer|test_transfer_sanitize|test_vaapi_hevc_geom|test_encoder_sw|test_portal_pipewire|test_sway_displays|test_peers_auth|test_mdns)$"
+
+  build-linux-deb:
+    name: Linux Host Build, Tests & .deb (${{ matrix.arch }})
+    needs: changes
+    if: needs.changes.outputs.linux == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - name: Install Debian/Ubuntu build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            cmake ninja-build pkg-config \
+            libwayland-dev wayland-protocols libpipewire-0.3-dev \
+            libssl-dev libsystemd-dev libei-dev libx264-dev libopenh264-7 \
+            libxkbcommon0 python3 dpkg-dev binutils
+
+      - name: Build and test Linux host
+        run: |
+          cmake -S linux -B build-linux -G Ninja -DCMAKE_BUILD_TYPE=Release
+          cmake --build build-linux --parallel
+          ctest --test-dir build-linux --output-on-failure
+
+      - name: Package and verify .deb
+        run: |
+          ldd build-linux/tailremote
+          ./linux/packaging/deb/build-deb.sh \
+            --binary build-linux/tailremote \
+            --version 0.0.0-ci \
+            --arch "${{ matrix.arch }}" \
+            --out-dir dist
+          DEB="dist/tailremote_0.0.0-ci_${{ matrix.arch }}.deb"
+          dpkg-deb --info "$DEB"
+          dpkg-deb --contents "$DEB"
+
+  macos-tests:
+    name: macOS HostHTTPServerTests
+    needs: changes
+    if: >-
+      needs.changes.outputs.macos == 'true' &&
+      (github.repository != 'LewisOrton/tailremote-dev' || github.event_name == 'workflow_dispatch')
+    runs-on: macos-15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - name: Cache Mbed TLS (macOS)
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: tailrtc/.deps/mbedtls-min
+          key: mbedtls-macos-${{ runner.arch }}-${{ hashFiles('tailrtc/scripts/build_mbedtls_min.sh', 'tailrtc/third_party/mbedtls_tailrtc_config.h', 'tailrtc/third_party/apple_alt/**') }}
+
+      - name: Build minimal Mbed TLS 3.6.x
+        run: ./tailrtc/scripts/build_mbedtls_min.sh
+
+      - name: Run macOS HostHTTPServerTests
+        env:
+          TAILREMOTE_SKIP_WEBRTC: '1'
+        run: swift test --package-path macos --disable-automatic-resolution --filter HostHTTPServerTests
+
+      - name: Run macOS release contract tests
+        run: python3 -m unittest -v tests/macos/test_release_contract.py

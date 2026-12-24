@@ -1,0 +1,58 @@
+pkgname=tailremote
+pkgver=2.0.0
+pkgrel=1
+pkgdesc="Pure-C11 remote desktop host for Hyprland, Omarchy & Wayland over Tailscale"
+arch=('x86_64' 'aarch64')
+url="https://github.com/LewisOrton/tailremote"
+license=('AGPL-3.0-only')
+depends=('wayland' 'libpipewire' 'libei' 'wl-clipboard' 'curl' 'openssl')
+makedepends=('cmake' 'ninja' 'gcc' 'pkgconf' 'wayland-protocols' 'python' 'nodejs')
+checkdepends=('x264')
+optdepends=(
+    'hyprland: Wayland desktop capture and input integration'
+    'libnotify: desktop notifications via notify-send'
+    'waybar: Omarchy status bar module'
+    'tailscale: Tailnet HTTPS access'
+    'x264: software H.264 encoder fallback'
+)
+install=tailremote.install
+options=('!debug')
+
+build() {
+    local root="${TAILREMOTE_SRC_DIR:-${startdir}/../../..}"
+    CFLAGS="${CFLAGS//-fexceptions/}"
+    CFLAGS="${CFLAGS//-fno-omit-frame-pointer/}"
+    CXXFLAGS="${CXXFLAGS//-fexceptions/}"
+    CXXFLAGS="${CXXFLAGS//-fno-omit-frame-pointer/}"
+    export CFLAGS CXXFLAGS
+    cmake -S "${root}/linux" -B "${srcdir}/build" -G Ninja \
+        -DCMAKE_BUILD_TYPE=Release \
+        -DTAILREMOTE_VERSION="${pkgver}"
+    cmake --build "${srcdir}/build"
+}
+
+check() {
+    ctest --test-dir "${srcdir}/build" --output-on-failure
+}
+
+package() {
+    local root="${TAILREMOTE_SRC_DIR:-${startdir}/../../..}"
+    install -Dm755 "${srcdir}/build/tailremote" "${pkgdir}/usr/bin/tailremote"
+    strip --strip-all -R .comment -R .note.gnu.gold-version -R .note.ABI-tag \
+        "${pkgdir}/usr/bin/tailremote"
+    install -Dm644 "${root}/linux/packaging/tailremote-host.service" \
+        "${pkgdir}/usr/lib/systemd/user/tailremote-host.service"
+    install -Dm755 "${root}/linux/packaging/waybar-tailremote.sh" \
+        "${pkgdir}/usr/share/tailremote/waybar-tailremote.sh"
+    install -Dm644 "${root}/linux/packaging/tailremote.desktop" \
+        "${pkgdir}/usr/share/applications/tailremote.desktop"
+    install -dm755 "${pkgdir}/usr/share/tailremote/web"
+    cp -a "${root}/web/." "${pkgdir}/usr/share/tailremote/web/"
+    python3 "${root}/scripts/minify-web.py" "${pkgdir}/usr/share/tailremote/web"
+    install -dm755 "${pkgdir}/usr/share/icons/hicolor/scalable/apps"
+    ln -s /usr/share/tailremote/web/icon.svg \
+        "${pkgdir}/usr/share/icons/hicolor/scalable/apps/tailremote.svg"
+    install -dm755 "${pkgdir}/usr/share/licenses/${pkgname}"
+    ln -sf /usr/share/licenses/spdx/AGPL-3.0-only.txt \
+        "${pkgdir}/usr/share/licenses/${pkgname}/LICENSE"
+}

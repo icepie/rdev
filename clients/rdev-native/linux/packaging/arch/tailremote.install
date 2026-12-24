@@ -1,0 +1,9 @@
+post_install() {
+    printf '==> Enable the user service with: systemctl --user enable --now tailremote-host.service\n'
+    printf '==> If a host firewall is active, allow TailRemote traffic: tcp:7443 + ephemeral WebRTC UDP on tailscale0 (or Direct-mode TCP + WebRTC UDP).\n'
+}
+
+post_upgrade() {
+    printf '==> Reload and restart the user service with: systemctl --user daemon-reload && systemctl --user restart tailremote-host.service\n'
+    printf '==> If auto-start was enabled on an earlier version, refresh symlinks with: systemctl --user reenable tailremote-host.service\n'
+}

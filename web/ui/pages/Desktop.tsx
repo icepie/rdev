@@ -66,6 +66,7 @@ import { useI18n } from "../lib/i18n";
 import {
   apiFetch,
   apiJSON,
+  authURL,
   wsURL,
   getDevicePassword,
   rememberDevicePassword,
@@ -1058,6 +1059,11 @@ function DesktopSession({
   }
 
   async function connect(resetFormat = true, retry = false) {
+    const nativeDevice = selectedDevice();
+    if (nativeDevice?.nativeDesktop?.supported) {
+      window.location.assign(authURL(`/native-desktop/${encodeURIComponent(nativeDevice.id)}/`));
+      return;
+    }
     const retryDelay = desktopReconnectDelayRef.current;
     disconnect();
     if (retry) desktopReconnectDelayRef.current = retryDelay;

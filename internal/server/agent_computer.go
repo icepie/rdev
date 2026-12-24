@@ -92,6 +92,7 @@ func (t *automationTool) claim(device string) error {
 	lease.timer = time.AfterFunc(time.Until(until), func() { s.expireAutomationDesktop(device, t.state, until) })
 	s.desktopOwners[device] = lease
 	s.automationMu.Unlock()
+	s.closeNativeDesktopTunnel(device)
 	return nil
 }
 
