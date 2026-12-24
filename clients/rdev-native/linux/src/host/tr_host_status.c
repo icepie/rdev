@@ -192,7 +192,7 @@ static char *build_status_json(tr_host_t *host, const tailhttp_req_t *req, bool 
     }
     tr_jb_arr_end(&jb);
 
-    if (!is_direct_req && lan_n > 0) {
+    if (!host->cfg.rdev_mode && !is_direct_req && lan_n > 0) {
         tr_wol_cached_peer_t cached[TR_WOL_MAX_CACHED_PEERS];
         size_t cached_n = tr_wol_cache_load(cached, TR_WOL_MAX_CACHED_PEERS);
         typedef struct {

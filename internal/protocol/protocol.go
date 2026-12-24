@@ -124,15 +124,16 @@ type IceServer struct {
 
 // Message is the WebSocket protocol message (for text/JSON frames)
 type Message struct {
-	FileOperations []string    `json:"fileOperations,omitempty"`
-	FileRTC        bool        `json:"fileRTC,omitempty"`
-	TerminalRTC    bool        `json:"terminalRTC,omitempty"`
-	Type           MessageType `json:"type"`
-	ClientID       string      `json:"clientId,omitempty"`
-	DisplayName    string      `json:"displayName,omitempty"` // presentation only; never a routing or identity key
-	SessionID      string      `json:"sessionId,omitempty"`
-	ClientVersion  string      `json:"clientVersion,omitempty"`
-	ClientOS       string      `json:"clientOS,omitempty"` // GOOS, sent at registration
+	FileOperations        []string    `json:"fileOperations,omitempty"`
+	FileRTC               bool        `json:"fileRTC,omitempty"`
+	TerminalRTC           bool        `json:"terminalRTC,omitempty"`
+	Type                  MessageType `json:"type"`
+	ClientID              string      `json:"clientId,omitempty"`
+	DisplayName           string      `json:"displayName,omitempty"` // presentation only; never a routing or identity key
+	SessionID             string      `json:"sessionId,omitempty"`
+	NativeQUICFingerprint string      `json:"nativeQuicFingerprint,omitempty"`
+	ClientVersion         string      `json:"clientVersion,omitempty"`
+	ClientOS              string      `json:"clientOS,omitempty"` // GOOS, sent at registration
 
 	// InstanceID identifies this process for diagnostics. DeviceIdentity and
 	// ReconnectProof authenticate the persistent device across process restarts.

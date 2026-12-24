@@ -167,6 +167,7 @@ function DesktopSession({
   });
   const desktopProtocolRef = useRef(desktopProtocol);
   desktopProtocolRef.current = desktopProtocol;
+  const [nxUrl, setNxUrl] = useState("");
   const [airhandWsUrl, setAirhandWsUrl] = useState<string | null>(null);
   const [airhandSessionKey, setAirhandSessionKey] = useState(0);
   const [airhandStats, setAirhandStats] = useState<AirhandStats | null>(null);
@@ -843,6 +844,7 @@ function DesktopSession({
     setClipboardCapabilities(null);
     setControlDisabled(false);
     setConnMode("");
+    setNxUrl("");
     setAirhandWsUrl(null);
     setAirhandStats(null);
     airhandApiRef.current = null;
@@ -1065,11 +1067,6 @@ function DesktopSession({
   }
 
   async function connect(resetFormat = true, retry = false) {
-    const nativeDevice = selectedDevice();
-    if (nativeDevice?.nativeDesktop?.supported) {
-      window.location.assign(authURL(`/native-desktop/${encodeURIComponent(nativeDevice.id)}/`));
-      return;
-    }
     const retryDelay = desktopReconnectDelayRef.current;
     disconnect();
     if (retry) desktopReconnectDelayRef.current = retryDelay;
@@ -1081,6 +1078,17 @@ function DesktopSession({
       return;
     }
     const sel = devicesRef.current.find((d) => d.id === dev);
+    if (sel?.nativeDesktop?.supported) {
+      const params = new URLSearchParams();
+      const pass = passwordRef.current || getDevicePassword(dev);
+      if (!devicePasswordInputsHidden && pass) params.set("password", pass);
+      const path = `/native-desktop/${encodeURIComponent(dev)}/`;
+      setConnMode("nx");
+      setSettingsOpen(false);
+      setStatus(sel.nativeTransport ? `NX · ${sel.nativeTransport.toUpperCase()}` : "NX");
+      setNxUrl(authURL(params.size ? `${path}?${params}` : path));
+      return;
+    }
     const proto = desktopProtocolRef.current;
     const preferAirhand =
       !!sel?.airhandDesktop &&
@@ -1657,10 +1665,10 @@ function DesktopSession({
         <Button size="sm" variant="outline" disabled={!connMode} onClick={() => disconnect()}>
           {t("desktop.disconnect")}
         </Button>
-        <Button size="sm" variant="ghost" aria-expanded={settingsOpen} onClick={() => setSettingsOpen((open) => !open)}>
+        {connMode !== "nx" && <Button size="sm" variant="ghost" aria-expanded={settingsOpen} onClick={() => setSettingsOpen((open) => !open)}>
           <Icon name="Settings" />{t("desktop.settings")}
-        </Button>
-        {isAirhandDevice && (
+        </Button>}
+        {connMode !== "nx" && isAirhandDevice && (
           <Select
             value={desktopProtocol}
             onValueChange={(v) => {
@@ -2315,7 +2323,7 @@ function DesktopSession({
         className={cn(
           "relative flex min-h-0 min-w-0 flex-1 overscroll-contain",
           isFullscreen ? "bg-black p-0" : "bg-surface-recessed p-2 sm:p-3",
-          connMode === "gpu" || connMode === "airhand"
+          connMode === "nx" || connMode === "gpu" || connMode === "airhand"
             ? "flex-col items-stretch justify-start gap-2 overflow-hidden"
             : cn(
                 "overflow-auto",
@@ -2356,7 +2364,18 @@ function DesktopSession({
             }
           }}
         />
-        {connMode !== "gpu" && connMode !== "airhand" && (
+        {connMode === "nx" && nxUrl && (
+          <iframe
+            key={nxUrl}
+            title={`NX · ${device}`}
+            src={nxUrl}
+            allow="fullscreen; autoplay; clipboard-read; clipboard-write"
+            allowFullScreen
+            referrerPolicy="no-referrer"
+            className="h-full w-full min-h-0 flex-1 rounded-lg border-0"
+          />
+        )}
+        {connMode !== "nx" && connMode !== "gpu" && connMode !== "airhand" && (
           <canvas
             ref={canvasRef}
             tabIndex={0}
@@ -2407,7 +2426,8 @@ function DesktopSession({
                 const dev = deviceRef.current;
                 const sel = devicesRef.current.find((d) => d.id === dev);
                 if (sel?.gpuDesktop && dev) {
-                  setAirhandWsUrl(null);
+                  setNxUrl("");
+    setAirhandWsUrl(null);
                   setStatus(`${reason} — falling back to GPU Desktop`, "warn");
                   connectGPUDesktop(dev);
                 } else {
@@ -2465,19 +2485,19 @@ function DesktopSession({
             )}
           </div>
         )}
-        {connMode !== "gpu" && !canvasShown && (
+        {connMode !== "nx" && connMode !== "gpu" && !canvasShown && (
           <div className="text-center leading-loose text-muted-foreground">
             {!connMode && status.text && status.text !== t("desktop.idle") ? status.text : t("desktop.empty")}
           </div>
         )}
       </div>
-      <DesktopSessionBar
+      {connMode !== "nx" && <DesktopSessionBar
         controlling={controlActive && sessionReady && !controlDisabled}
         onReleaseControl={() => onControlChange(false)}
         info={sessionInfo}
         frame={frameInfo}
         t={t}
-      />
+      />}
     </div>
   );
 }

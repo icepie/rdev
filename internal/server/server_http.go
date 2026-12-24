@@ -42,12 +42,20 @@ type deviceInfo struct {
 	FileOperations   []string                            `json:"fileOperations,omitempty"`
 	Desktop          *protocol.DesktopCapabilities       `json:"desktop,omitempty"`
 	NativeDesktop    *protocol.NativeDesktopCapabilities `json:"nativeDesktop,omitempty"`
+	NativeTransport  string                              `json:"nativeTransport,omitempty"`
 	GPUDesktop       bool                                `json:"gpuDesktop,omitempty"`
 	AirhandDesktop   bool                                `json:"airhandDesktop,omitempty"`
 	AirhandTransport string                              `json:"airhandTransport,omitempty"`
 	CanSelfUpdate    bool                                `json:"canSelfUpdate,omitempty"`
 	Region           *DeviceRegion                       `json:"region,omitempty"`
 	Metrics          *protocol.MetricsSummary            `json:"metrics,omitempty"`
+}
+
+func nativeClientVersion(c *ClientConn) string {
+	if c.NativeDesktop != nil && strings.HasPrefix(c.Version, "tailremote/") {
+		return "nx/" + strings.TrimPrefix(c.Version, "tailremote/")
+	}
+	return c.Version
 }
 
 func (s *Server) describeDevice(c *ClientConn) deviceInfo {
@@ -57,13 +65,14 @@ func (s *Server) describeDevice(c *ClientConn) deviceInfo {
 		DisplayName:      clientDisplayName(c),
 		RequestedID:      c.RequestedID,
 		ConnectedAt:      c.ConnectedAt.Format(time.RFC3339),
-		Version:          c.Version,
+		Version:          nativeClientVersion(c),
 		OS:               clientOS(c),
 		OSName:           osName,
 		OSID:             osID,
 		HasPassword:      c.Password != "",
 		Desktop:          cloneDesktopCapabilities(c.Desktop),
 		NativeDesktop:    cloneNativeDesktopCapabilities(c.NativeDesktop),
+		NativeTransport:  s.nativeDesktopTunnel(c.ID).nativeTransport(),
 		FileOperations:   c.FileOperations,
 		GPUDesktop:       s.clientGPUDesktopAvailable(c),
 		AirhandDesktop:   s.clientAirhandAvailable(c),

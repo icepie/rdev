@@ -32,9 +32,10 @@
     <link rel="modulepreload" href="transfer-queue.js" />
     <link rel="modulepreload" href="zoom.js" />
     <script>
-      if (location.search.includes('token=')) {
+      if (location.search.includes('token=') || location.search.includes('password=')) {
         const u = new URL(location.href);
         u.searchParams.delete('token');
+        u.searchParams.delete('password');
         history.replaceState(null, '', u.pathname + u.search + u.hash);
       }
       if (!window.__trInitialStatus) {

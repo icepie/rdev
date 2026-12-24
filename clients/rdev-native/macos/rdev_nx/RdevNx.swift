@@ -2,7 +2,9 @@ import Foundation
 import Darwin
 import CryptoKit
 
-let VERSION = "2.0.0"
+#if !RDEV_RELEASE
+let VERSION = "dev"
+#endif
 var gInsecureTLS = ProcessInfo.processInfo.environment["RDEV_NX_INSECURE"] == "1"
 var gDebug = ProcessInfo.processInfo.environment["RDEV_NX_DEBUG"] == "1"
 
@@ -179,6 +181,7 @@ func boolValue(_ obj: [String: Any], _ key: String, _ fallback: Bool = false) ->
 
 final class WS: NSObject, URLSessionWebSocketDelegate {
     let url: URL
+    let quic: UInt64
     lazy var session: URLSession = {
         let cfg = URLSessionConfiguration.ephemeral
         cfg.timeoutIntervalForRequest = 60
@@ -186,12 +189,19 @@ final class WS: NSObject, URLSessionWebSocketDelegate {
     }()
     lazy var task: URLSessionWebSocketTask = session.webSocketTask(with: url)
     private let sendQueue = DispatchQueue(label: "rdev.nx.ws.send")
-    init(_ url: URL) {
+    init(_ url: URL, quic: UInt64 = 0) {
         self.url = url
+        self.quic = quic
         super.init()
-        task.resume()
+        if quic == 0 { task.resume() }
     }
     func send(_ data: Data, binary: Bool) {
+        if quic != 0 {
+            data.withUnsafeBytes { bytes in
+                _ = nx_quic_write(quic, bytes.baseAddress, bytes.count)
+            }
+            return
+        }
         let text = binary ? nil : String(data: data, encoding: .utf8)
         sendQueue.async {
             let msg: URLSessionWebSocketTask.Message
@@ -205,8 +215,21 @@ final class WS: NSObject, URLSessionWebSocketDelegate {
         }
     }
     func sendText(_ s: String) { send(Data(s.utf8), binary: false) }
-    func receive() async throws -> URLSessionWebSocketTask.Message { try await task.receive() }
+    func receive() async throws -> URLSessionWebSocketTask.Message {
+        if quic == 0 { return try await task.receive() }
+        while !Task.isCancelled {
+            var bytes: UnsafeMutableRawPointer?
+            let count = nx_quic_read(quic, &bytes)
+            if count < 0 { throw URLError(.networkConnectionLost) }
+            if let bytes, count > 0 {
+                return .data(Data(bytesNoCopy: bytes, count: Int(count), deallocator: .free))
+            }
+            await Task.yield()
+        }
+        throw CancellationError()
+    }
     func close() {
+        if quic != 0 { nx_quic_close(quic); return }
         task.cancel(with: .normalClosure, reason: nil)
         session.invalidateAndCancel()
     }
@@ -1425,11 +1448,12 @@ final class Client {
         sendTunnelFrame(s.ws, 3, s.id, Data())
     }
 
-    func runTunnel(deviceID: String) async {
+    func runTunnel(deviceID: String, fingerprint: String) async {
         let query = "device=\(deviceID)&deviceIdentity=\(identity)&reconnectProof=\(proof)"
         while !stopped && !Task.isCancelled {
             guard let url = wsURL("/native-desktop-tunnel", query) else { return }
-            let ws = WS(url)
+            let quic = fingerprint.isEmpty ? 0 : nx_quic_open(server, fingerprint, deviceID, identity, proof)
+            let ws = WS(url, quic: quic)
             var streams: [UInt64: TunnelStream] = [:]
             do {
                 while !stopped && !Task.isCancelled {
@@ -1464,11 +1488,12 @@ final class Client {
             guard let ctrlURL = wsURL("/ws") else { sleep(1); continue }
             let ws = WS(ctrlURL)
             logLine("connecting \(ctrlURL.absoluteString)")
-            let register = "{\"type\":\"register\",\"clientId\":\"\(jsonEscape(clientID))\",\"displayName\":\"\(jsonEscape(displayName))\",\"instanceId\":\"\(instanceID)\",\"deviceIdentity\":\"\(identity)\",\"reconnectProof\":\"\(proof)\",\"clientVersion\":\"tailremote/\(VERSION)\",\"clientOS\":\"darwin\",\"password\":\"\(jsonEscape(password))\",\"nativeDesktop\":{\"supported\":true,\"backend\":\"tailremote\",\"version\":\"\(VERSION)\",\"platform\":\"darwin\",\"displayServer\":\"macos\"},\"fileOperations\":[\"create\",\"mkdir\",\"delete\",\"rename\",\"rename_directory\"],\"canSelfUpdate\":true}"
+            let register = "{\"type\":\"register\",\"clientId\":\"\(jsonEscape(clientID))\",\"displayName\":\"\(jsonEscape(displayName))\",\"instanceId\":\"\(instanceID)\",\"deviceIdentity\":\"\(identity)\",\"reconnectProof\":\"\(proof)\",\"clientVersion\":\"nx/\(VERSION)\",\"clientOS\":\"darwin\",\"password\":\"\(jsonEscape(password))\",\"nativeDesktop\":{\"supported\":true,\"backend\":\"tailremote\",\"version\":\"\(VERSION)\",\"platform\":\"darwin\",\"displayServer\":\"macos\"},\"fileOperations\":[\"create\",\"mkdir\",\"delete\",\"rename\",\"rename_directory\"],\"canSelfUpdate\":true}"
             ws.sendText(register)
             logLine("register sent")
             var registered = false
             var assignedID = clientID
+            var fingerprint = ""
             for _ in 0..<20 {
                 do {
                     let msg = try await ws.receive()
@@ -1477,6 +1502,7 @@ final class Client {
                     let root = parseJSON(text)
                     if (root["type"] as? String) == "register" {
                         if let cid = root["clientId"] as? String, !cid.isEmpty { assignedID = cid }
+                        fingerprint = root["nativeQuicFingerprint"] as? String ?? ""
                         registered = true; break
                     }
                 } catch {
@@ -1496,7 +1522,7 @@ final class Client {
             lock.unlock()
             sendJSON(ws, ["type": "host_profile", "hostProfile": systemProfile()])
             let telemetryTask = Task { await self.runTelemetry(ws) }
-            let tunnelTask = Task { await self.runTunnel(deviceID: assignedID) }
+            let tunnelTask = Task { await self.runTunnel(deviceID: assignedID, fingerprint: fingerprint) }
             while !stopped {
                 do {
                     let msg = try await ws.receive()

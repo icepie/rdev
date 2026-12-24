@@ -29,9 +29,10 @@
 #include <unordered_map>
 #include <vector>
 #include "Json.h"
+#include "nx.h"
 
 #ifndef TAILREMOTE_VERSION
-#define TAILREMOTE_VERSION "2.0.0"
+#define TAILREMOTE_VERSION "dev"
 #endif
 
 static void log_line(const std::string& line) {
@@ -1210,6 +1211,7 @@ struct TunnelStream {
 struct Tunnel {
     Runtime* rt = nullptr;
     Ws ws;
+    uint64_t quic = 0;
     std::string device_id;
     std::atomic<bool> stop{false};
     std::mutex mu;
@@ -1222,7 +1224,8 @@ struct Tunnel {
         frame[0] = (char)type;
         for (int i = 0; i < 8; ++i) frame[1 + i] = (char)(id >> (56 - i * 8));
         if (len) std::memcpy(frame.data() + 9, data, len);
-        (void)ws.send(frame.data(), frame.size(), true);
+        if (quic) nx_quic_write(quic, frame.data(), frame.size());
+        else (void)ws.send(frame.data(), frame.size(), true);
     }
     std::shared_ptr<TunnelStream> find_stream(uint64_t id) {
         for (auto& s : streams) if (s->id == id) return s;
@@ -1277,7 +1280,8 @@ struct Tunnel {
         }
         std::unique_lock<std::mutex> lock(mu);
         done_cv.wait(lock, [this]{ return active == 0; });
-        ws.close();
+        if (quic) nx_quic_close(quic);
+        else ws.close();
     }
     static void tunnel_stream_thread(std::shared_ptr<TunnelStream> s) {
         Tunnel* t = s->tunnel;
@@ -2199,7 +2203,8 @@ static void handle_control_text(Runtime& rt, Ws* ws, const std::string& text) {
     }
 }
 
-static void tunnel_thread(Runtime& rt, std::atomic<bool>* stop, const std::string& device_id) {
+static void tunnel_thread(Runtime& rt, std::atomic<bool>* stop, const std::string& device_id,
+                          const std::string& fingerprint) {
     std::string query = "device=" + device_id + "&deviceIdentity=" + rt.identity +
                         "&reconnectProof=" + rt.proof;
     std::string url = ws_url(rt.server, "/native-desktop-tunnel", query);
@@ -2209,7 +2214,11 @@ static void tunnel_thread(Runtime& rt, std::atomic<bool>* stop, const std::strin
         tunnel.rt = &rt;
         tunnel.device_id = device_id;
         std::string err;
-        if (!tunnel.ws.open(url, err)) {
+        if (!fingerprint.empty()) {
+            tunnel.quic = nx_quic_open(rt.server.c_str(), fingerprint.c_str(), device_id.c_str(),
+                                       rt.identity.c_str(), rt.proof.c_str());
+        }
+        if (!tunnel.quic && !tunnel.ws.open(url, err)) {
             for (int i = 0; i < backoff && !stop->load(); i += 100) Sleep(100);
             backoff = std::min(backoff * 2, rt.reconnect_max_ms);
             continue;
@@ -2217,7 +2226,15 @@ static void tunnel_thread(Runtime& rt, std::atomic<bool>* stop, const std::strin
         backoff = rt.reconnect_min_ms;
         while (!stop->load() && !rt.stop.load()) {
             std::string msg;
-            int rc = tunnel.ws.recv(msg);
+            int rc;
+            if (tunnel.quic) {
+                void* data = nullptr;
+                rc = nx_quic_read(tunnel.quic, &data);
+                if (rc > 0) msg.assign(static_cast<const char*>(data), rc);
+                std::free(data);
+            } else {
+                rc = tunnel.ws.recv(msg);
+            }
             if (rc == 0) continue;
             if (rc < 0) break;
             if (msg.size() < 9) continue;
@@ -2311,7 +2328,7 @@ static std::string register_json(const Runtime& rt) {
            "\",\"displayName\":\"" + json_escape(rt.display_name) +
            "\",\"instanceId\":\"" + rt.instance_id +
            "\",\"deviceIdentity\":\"" + rt.identity + "\",\"reconnectProof\":\"" + rt.proof +
-           "\",\"clientVersion\":\"tailremote/" TAILREMOTE_VERSION "\",\"clientOS\":\"windows\","
+           "\",\"clientVersion\":\"nx/" TAILREMOTE_VERSION "\",\"clientOS\":\"windows\","
            "\"password\":\"" + json_escape(rt.password) +
            "\",\"nativeDesktop\":{\"supported\":true,\"backend\":\"tailremote\","
            "\"version\":\"" TAILREMOTE_VERSION "\",\"platform\":\"windows\","
@@ -2405,6 +2422,7 @@ int main(int argc, char** argv) {
         if (!ws.send(reg.data(), reg.size(), false)) { ws.close(); Sleep(1000); continue; }
         bool registered = false;
         std::string assigned = rt.client_id;
+        std::string fingerprint;
         for (int tries = 0; tries < 50 && !g_stop.load(); ++tries) {
             std::string msg;
             int rc = ws.recv(msg);
@@ -2414,6 +2432,7 @@ int main(int argc, char** argv) {
             if (doc && doc.root().str("type") == "register") {
                 std::string cid = doc.root().str("clientId");
                 if (!cid.empty()) assigned = cid;
+                fingerprint = doc.root().str("nativeQuicFingerprint");
                 registered = true;
                 break;
             }
@@ -2440,7 +2459,9 @@ int main(int argc, char** argv) {
             }
         });
         std::atomic<bool> tunnel_stop{false};
-        std::thread tt([&rt, &tunnel_stop, assigned]() { tunnel_thread(rt, &tunnel_stop, assigned); });
+        std::thread tt([&rt, &tunnel_stop, assigned, fingerprint]() {
+            tunnel_thread(rt, &tunnel_stop, assigned, fingerprint);
+        });
         while (!g_stop.load()) {
             std::string msg;
             int rc = ws.recv(msg);

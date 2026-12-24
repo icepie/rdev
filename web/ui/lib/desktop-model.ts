@@ -40,6 +40,7 @@ export interface DesktopDevice {
   os?: string;
   desktop?: DesktopCaps;
   gpuDesktop?: boolean;
+  nativeTransport?: "quic" | "ws";
   nativeDesktop?: {
     supported?: boolean;
     backend?: string;
@@ -97,7 +98,7 @@ export interface DesktopSettingsBase {
   gpuMinPressure: string;
 }
 
-export type ConnMode = "" | "desktop" | "gpu" | "airhand";
+export type ConnMode = "" | "desktop" | "gpu" | "airhand" | "nx";
 export type StatusCls = "" | "ok" | "warn" | "err";
 
 type DesktopStoredSettings = Omit<DesktopSettingsBase, "fps" | "quality">;

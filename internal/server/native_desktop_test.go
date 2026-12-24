@@ -1,6 +1,8 @@
 package server
 
 import (
+	"context"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -9,6 +11,7 @@ import (
 	"time"
 
 	"rdev/internal/protocol"
+	"rdev/internal/transport"
 )
 
 func TestNativeDesktopDeviceFromPath(t *testing.T) {
@@ -180,4 +183,107 @@ func TestAgentClaimClosesNativeDesktopTunnel(t *testing.T) {
 	}
 	s.unregisterNativeDesktopTunnel(after)
 	after.close()
+}
+
+func TestNativeDesktopViewerFromServer(t *testing.T) {
+	s := NewServer()
+	client := &ClientConn{ID: "nx-test", Password: "password", NativeDesktop: &protocol.NativeDesktopCapabilities{Supported: true}}
+	s.clients[client.ID] = client
+	prefix := nativeDesktopPathPrefix(client.ID)
+	rec := httptest.NewRecorder()
+	s.HandleNativeDesktopProxy(rec, httptest.NewRequest(http.MethodGet, prefix+"?password=password", nil))
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `window.__trBasePath="/native-desktop/nx-test/";`) {
+		t.Fatalf("viewer response: %d", rec.Code)
+	}
+	cookies := rec.Result().Cookies()
+	if len(cookies) != 1 || !cookies[0].HttpOnly || cookies[0].Path != prefix {
+		t.Fatal("missing scoped viewer grant")
+	}
+	for _, path := range []string{"app.js", "i18n/zh-Hans.json", "display/main"} {
+		req := httptest.NewRequest(http.MethodGet, prefix+path, nil)
+		req.AddCookie(cookies[0])
+		rec = httptest.NewRecorder()
+		s.HandleNativeDesktopProxy(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("%s: %d", path, rec.Code)
+		}
+	}
+	req := httptest.NewRequest(http.MethodPost, prefix+"api/wake", nil)
+	req.AddCookie(cookies[0])
+	rec = httptest.NewRecorder()
+	s.HandleNativeDesktopProxy(rec, req)
+	if rec.Code != http.StatusNotFound {
+		t.Fatal("LAN wake is available through NX")
+	}
+	client.Password = "changed"
+	rec = httptest.NewRecorder()
+	s.HandleNativeDesktopProxy(rec, req)
+	if rec.Code != http.StatusUnauthorized {
+		t.Fatal("stale viewer grant accepted")
+	}
+}
+
+func TestNativeDesktopQUIC(t *testing.T) {
+	s := NewServer()
+	identity, proof := strings.Repeat("a", 64), strings.Repeat("b", 64)
+	id, _, _, err := s.authenticateRegistration(identity, "nx-test", proof)
+	if err != nil {
+		t.Fatal(err)
+	}
+	client := &ClientConn{ID: id, DeviceIdentity: identity, ReconnectProof: proof, NativeDesktop: &protocol.NativeDesktopCapabilities{Supported: true}}
+	s.clients[id] = client
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	dir := t.TempDir()
+	go func() { _ = s.ServeAirhandQUIC(ctx, "127.0.0.1:0", dir) }()
+	waitFor(t, "QUIC listener", func() bool { return s.AirhandQUICStatus().Running })
+	_, port, err := net.SplitHostPort(s.AirhandQUICStatus().Address)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("RDEV_NX_QUIC_PORT", port)
+	fingerprint := s.nativeQUICFingerprint(client)
+	auth := transport.NativeQUICAuth{DeviceID: id, Identity: identity, Proof: proof}
+	const server = "ws://127.0.0.1:8080"
+	if q, err := transport.DialNativeQUIC(server, strings.Repeat("0", 64), auth); err == nil {
+		q.Close()
+		t.Fatal("accepted incorrect server certificate")
+	}
+	wrong := auth
+	wrong.Proof = strings.Repeat("c", 64)
+	if q, err := transport.DialNativeQUIC(server, fingerprint, wrong); err == nil {
+		q.Close()
+		t.Fatal("accepted incorrect reconnect proof")
+	}
+	q, err := transport.DialNativeQUIC(server, fingerprint, auth)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer q.Close()
+	tunnel := s.nativeDesktopTunnel(id)
+	if tunnel.nativeTransport() != "quic" {
+		t.Fatal("QUIC tunnel not registered")
+	}
+	stream, err := tunnel.openStream()
+	if err != nil {
+		t.Fatal(err)
+	}
+	frame, err := q.Read()
+	if err != nil || len(frame) < 9 || frame[0] != gpuDesktopTunnelFrameOpen {
+		t.Fatalf("open frame: %v %v", frame, err)
+	}
+	frame[0] = gpuDesktopTunnelFrameData
+	if err := q.Write(append(frame[:9], "response"...)); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case data := <-stream.data:
+		if string(data) != "response" {
+			t.Fatalf("received %q", data)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("no stream data")
+	}
+	q.Close()
+	waitFor(t, "QUIC disconnect", func() bool { return s.nativeDesktopTunnel(id) == nil })
 }

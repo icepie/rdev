@@ -11,6 +11,9 @@ add_executable(rdev-client-nx
   ../third_party/ed25519/fe.c
   ../third_party/ed25519/sha512.c
 )
+include(../../quic/nx.cmake)
+nx_link_quic(rdev-client-nx)
+target_compile_definitions(rdev-client-nx PRIVATE TAILREMOTE_VERSION="${RDEV_VERSION}")
 target_include_directories(rdev-client-nx PRIVATE ../host/json ../third_party/ed25519)
 target_compile_definitions(rdev-client-nx PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN UNICODE _UNICODE _WIN32_WINNT=0x0A00)
 target_link_libraries(rdev-client-nx PRIVATE winhttp ws2_32 bcrypt iphlpapi psapi advapi32)

@@ -29,6 +29,7 @@ import (
 
 	"github.com/lxzan/gws"
 	"github.com/quic-go/quic-go"
+	"rdev/internal/transport"
 )
 
 const (
@@ -744,7 +745,11 @@ func (s *Server) ServeAirhandQUIC(ctx context.Context, addr, certDir string) err
 			log.Printf("airhand quic accept error: %v", err)
 			continue
 		}
-		go s.handleAirhandQUICConn(ctx, conn)
+		if conn.ConnectionState().TLS.NegotiatedProtocol == transport.NativeQUICALPN {
+			go s.handleNativeQUICConn(ctx, conn)
+		} else {
+			go s.handleAirhandQUICConn(ctx, conn)
+		}
 	}
 }
 
@@ -1180,7 +1185,7 @@ func loadOrCreateAirhandQUICTLSConfig(certDir string) (*tls.Config, string, erro
 	}
 	return &tls.Config{
 		Certificates: []tls.Certificate{tlsCert},
-		NextProtos:   []string{AirhandALPN},
+		NextProtos:   []string{AirhandALPN, transport.NativeQUICALPN},
 		MinVersion:   tls.VersionTLS13,
 	}, fp, nil
 }

@@ -29,7 +29,7 @@
 #include <unistd.h>
 
 #ifndef TAILREMOTE_VERSION
-#define TAILREMOTE_VERSION "2.0.0"
+#define TAILREMOTE_VERSION "dev"
 #endif
 
 static volatile sig_atomic_t g_stop = 0;
@@ -129,7 +129,7 @@ static void print_rdev_help(void) {
         "  RDEV_SERVER, RDEV_ID, RDEV_DISPLAY_NAME, RDEV_PASSWORD, RDEV_SHELL\n"
         "  RDEV_AUTO_UPDATE, RDEV_NO_AUTO_UPDATE, RDEV_UPDATE_INTERVAL\n"
         "  RDEV_RECONNECT_MIN, RDEV_RECONNECT_MAX, RDEV_RECONNECT_DELAY\n"
-        "  RDEV_IDENTITY_DIR\n\n"
+        "  RDEV_IDENTITY_DIR, RDEV_NX_QUIC_PORT (default 4433, 0 disables QUIC)\n\n"
         "Examples:\n"
         "  rdev-client-nx -s wss://rdev.example.com -i my-device -p secret\n"
         "  rdev-client-nx --server wss://rdev.example.com --reconnect-min 2s\n");

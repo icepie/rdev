@@ -370,16 +370,17 @@ func (h *wsHandler) handleRegister(socket *gws.Conn, msg *protocol.Message) {
 	reqBase, _ := reqBaseVal.(string)
 	updateURL, serverOnly := h.srv.serverUpdateTarget(reqBase)
 	client.Send(&protocol.Message{
-		Type:             protocol.MsgRegister,
-		ClientID:         assignedID,
-		InstanceID:       instanceID,
-		DeviceIdentity:   identity,
-		ReconnectProof:   proof,
-		SSHPort:          h.srv.SSHPort,
-		HTTPHost:         h.srv.HTTPHost,
-		TunnelBase:       h.srv.TunnelBase,
-		UpdateServerURL:  updateURL,
-		ServerUpdateOnly: serverOnly,
+		NativeQUICFingerprint: h.srv.nativeQUICFingerprint(client),
+		Type:                  protocol.MsgRegister,
+		ClientID:              assignedID,
+		InstanceID:            instanceID,
+		DeviceIdentity:        identity,
+		ReconnectProof:        proof,
+		SSHPort:               h.srv.SSHPort,
+		HTTPHost:              h.srv.HTTPHost,
+		TunnelBase:            h.srv.TunnelBase,
+		UpdateServerURL:       updateURL,
+		ServerUpdateOnly:      serverOnly,
 	})
 	go h.srv.clientPingLoop(client)
 }

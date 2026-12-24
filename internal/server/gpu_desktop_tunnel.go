@@ -513,6 +513,11 @@ func (s *Server) handleGPUDesktopStreamTunnel(conn net.Conn, msg *protocol.Messa
 		s.unregisterGPUDesktopTunnel(tunnel)
 		tunnel.close()
 	}()
+	tunnel.serveStream()
+}
+
+func (tunnel *gpuDesktopTunnel) serveStream() {
+	conn := tunnel.stream
 	go tunnel.writeLoop()
 	_ = conn.SetReadDeadline(time.Now().Add(gpuDesktopTunnelReadWait))
 	for {

@@ -1754,68 +1754,6 @@ dialog select:hover {
   border-color: var(--accent);
   color: var(--accent-ink);
 }
-.wolSection {
-  margin-top: 10px;
-  padding-top: 10px;
-  border-top: 1px solid var(--line);
-}
-.wolTitle {
-  font-size: 11px;
-  font-weight: 600;
-  color: var(--faint);
-  margin: 0 0 6px;
-}
-.wolList {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-.wolRow {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  padding: 6px 8px;
-  border-radius: 8px;
-  border: 1px solid var(--line);
-  background: var(--surface-2, rgba(128, 128, 128, 0.08));
-}
-.wolInfo {
-  display: flex;
-  flex-direction: column;
-  min-width: 0;
-}
-.wolName {
-  font-size: 12.5px;
-  font-weight: 600;
-  color: var(--ink);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.wolMeta {
-  font-size: 11px;
-  color: var(--faint);
-}
-.wolBtn {
-  flex: none;
-  padding: 4px 10px;
-  border-radius: 7px;
-  border: 1px solid var(--line);
-  background: var(--surface-2, rgba(128, 128, 128, 0.14));
-  color: var(--ink);
-  font-size: 12px;
-  font-weight: 500;
-  cursor: pointer;
-}
-.wolBtn:hover:not(:disabled) {
-  border-color: var(--accent);
-  color: var(--accent-ink);
-}
-.wolBtn:disabled {
-  opacity: 0.55;
-  cursor: default;
-}
 [aria-pressed='true'] {
   background: var(--accent-soft);
   color: var(--accent-ink);

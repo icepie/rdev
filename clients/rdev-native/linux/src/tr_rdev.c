@@ -1,4 +1,5 @@
 #include "tr_rdev.h"
+#include "nx.h"
 #ifdef TAILREMOTE_HAS_X11
 #include "x11/tr_x11.h"
 #endif
@@ -44,7 +45,7 @@
 #include <unistd.h>
 
 #ifndef TAILREMOTE_VERSION
-#define TAILREMOTE_VERSION "2.0.0"
+#define TAILREMOTE_VERSION "dev"
 #endif
 
 #define RD_FRAME_OPEN  ((uint8_t)1)
@@ -195,6 +196,7 @@ static bool rd_http_get(const char *url, rd_http_buf_t *out, long *status) {
 
 typedef struct {
     void *easy;
+    uint64_t quic;
     int fd;
     pthread_mutex_t write_mu;
     pthread_mutex_t io_mu;
@@ -310,6 +312,7 @@ static rd_ws_t *rd_ws_connect(const char *url) {
 static void rd_ws_close(rd_ws_t *ws) {
     if (!ws) return;
     const rd_curl_t *curl = rd_curl();
+    if (ws->quic) nx_quic_close(ws->quic);
     if (curl && ws->easy) curl->easy_cleanup(ws->easy);
     pthread_mutex_destroy(&ws->write_mu);
     pthread_mutex_destroy(&ws->io_mu);
@@ -318,6 +321,7 @@ static void rd_ws_close(rd_ws_t *ws) {
 
 static bool rd_ws_write(rd_ws_t *ws, const void *data, size_t len, unsigned int flags) {
     const rd_curl_t *curl = rd_curl();
+    if (ws && ws->quic) return nx_quic_write(ws->quic, data, len) == 0;
     if (!curl || !ws) return false;
     const unsigned char *p = (const unsigned char *)data;
     size_t offset = 0;
@@ -365,6 +369,14 @@ static int rd_ws_read(rd_ws_t *ws, int timeout_ms, unsigned char **out, size_t *
     const rd_curl_t *curl = rd_curl();
     *out = NULL;
     *out_len = 0;
+    if (ws && ws->quic) {
+        void *data = NULL;
+        int size = nx_quic_read(ws->quic, &data);
+        if (size <= 0) return size;
+        *out = data;
+        *out_len = (size_t)size;
+        return 1;
+    }
     if (!curl || !ws) return -1;
     rd_buf_t message;
     memset(&message, 0, sizeof(message));
@@ -1208,6 +1220,7 @@ typedef struct {
     char client_id[128];
     char identity[65];
     char proof[65];
+    char fingerprint[65];
     char local_key[65];
     uint16_t local_port;
     int reconnect_min_ms;
@@ -1230,7 +1243,22 @@ static void *rd_tunnel_thread(void *arg) {
     int backoff = args->reconnect_min_ms > 0 ? args->reconnect_min_ms : 1000;
     int max_backoff = args->reconnect_max_ms >= backoff ? args->reconnect_max_ms : 30000;
     while (!atomic_load(args->stop)) {
-        rd_ws_t *ws = rd_ws_connect(url);
+        rd_ws_t *ws = NULL;
+        if (args->fingerprint[0]) {
+            uint64_t quic = nx_quic_open(args->server, args->fingerprint, args->client_id,
+                                         args->identity, args->proof);
+            if (quic) {
+                ws = calloc(1, sizeof(*ws));
+                if (ws) {
+                    ws->quic = quic;
+                    pthread_mutex_init(&ws->write_mu, NULL);
+                    pthread_mutex_init(&ws->io_mu, NULL);
+                } else {
+                    nx_quic_close(quic);
+                }
+            }
+        }
+        if (!ws) ws = rd_ws_connect(url);
         if (!ws) {
             rd_sleep_interrupt(args->stop, backoff);
             backoff = backoff < max_backoff ? backoff * 2 : max_backoff;
@@ -3672,7 +3700,7 @@ static char *rd_register_json(const tr_rdev_t *rdev) {
     int n = asprintf(&json,
                      "{\"type\":\"register\",\"clientId\":\"%s\",\"displayName\":\"%s\","
                      "\"instanceId\":\"%s\",\"deviceIdentity\":\"%s\",\"reconnectProof\":\"%s\","
-                     "\"clientVersion\":\"tailremote/%s\",\"clientOS\":\"linux\",\"password\":\"%s\","
+                     "\"clientVersion\":\"nx/%s\",\"clientOS\":\"linux\",\"password\":\"%s\","
                      "\"nativeDesktop\":{\"supported\":true,\"backend\":\"tailremote\","
                      "\"version\":\"%s\",\"platform\":\"linux\",\"displayServer\":\"%s\"},"
                      "\"fileOperations\":[\"create\",\"mkdir\",\"delete\",\"rename\",\"rename_directory\"],"
@@ -3716,6 +3744,7 @@ static void *rd_control_thread(void *arg) {
 
         char client_id[128];
         snprintf(client_id, sizeof(client_id), "%s", rdev->client_id);
+        char fingerprint[65] = {0};
         bool registered = false;
         int64_t deadline = rd_now_ms() + 10000;
         while (!registered && !atomic_load(&rdev->stop) && rd_now_ms() < deadline) {
@@ -3731,6 +3760,7 @@ static void *rd_control_thread(void *arg) {
                 if (rd_json_string((const char *)msg, "clientId", assigned, sizeof(assigned))) {
                     snprintf(client_id, sizeof(client_id), "%s", assigned);
                 }
+                rd_json_string((const char *)msg, "nativeQuicFingerprint", fingerprint, sizeof(fingerprint));
                 registered = true;
             }
             free(msg);
@@ -3757,6 +3787,7 @@ static void *rd_control_thread(void *arg) {
             snprintf(targs->client_id, sizeof(targs->client_id), "%s", client_id);
             snprintf(targs->identity, sizeof(targs->identity), "%s", rdev->identity);
             snprintf(targs->proof, sizeof(targs->proof), "%s", rdev->proof);
+            snprintf(targs->fingerprint, sizeof(targs->fingerprint), "%s", fingerprint);
             snprintf(targs->local_key, sizeof(targs->local_key), "%s", rdev->local_key);
             targs->local_port = rdev->local_port;
             targs->reconnect_min_ms = min_backoff;

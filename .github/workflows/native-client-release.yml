@@ -18,6 +18,11 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
       - name: Install build dependencies
         run: |
           sudo apt-get update
@@ -40,6 +45,11 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
       - name: Install cross compiler
         run: |
           sudo apt-get update
@@ -64,9 +74,19 @@ jobs:
     runs-on: macos-15
     steps:
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
       - name: Build
         run: |
-          swiftc -O -swift-version 5 clients/rdev-native/macos/rdev_nx/RdevNx.swift \
+          VERSION=$(git describe --tags --match 'v[0-9]*' --abbrev=0)
+          printf 'let VERSION = "%s"\n' "${VERSION#v}" > "$RUNNER_TEMP/Version.swift"
+          cp clients/rdev-native/macos/rdev_nx/RdevNx.swift "$RUNNER_TEMP/main.swift"
+          go build -trimpath -buildmode=c-archive -o "$RUNNER_TEMP/nxquic.a" ./clients/rdev-native/quic
+          swiftc -O -swift-version 5 -D RDEV_RELEASE -import-objc-header clients/rdev-native/quic/nx.h \
+            "$RUNNER_TEMP/main.swift" "$RUNNER_TEMP/Version.swift" "$RUNNER_TEMP/nxquic.a" \
             -o rdev-native-darwin-arm64
       - uses: actions/upload-artifact@v7
         with:

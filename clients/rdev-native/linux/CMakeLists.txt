@@ -214,8 +214,10 @@ target_include_directories(tailremote PRIVATE
   "${TR_SHARED_DIR}"
   "${CMAKE_CURRENT_BINARY_DIR}"
 )
+include(../quic/nx.cmake)
+nx_link_quic(tailremote)
 if(NOT DEFINED TAILREMOTE_VERSION)
-  set(TAILREMOTE_VERSION "2.0.1")
+  set(TAILREMOTE_VERSION "${RDEV_VERSION}")
 endif()
 target_compile_definitions(tailremote PRIVATE
   TAILREMOTE_VERSION="${TAILREMOTE_VERSION}"

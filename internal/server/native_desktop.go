@@ -3,7 +3,11 @@ package server
 import (
 	"bufio"
 	"bytes"
+	"crypto/hmac"
+	"crypto/rand"
+	"crypto/sha256"
 	"encoding/binary"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -12,11 +16,11 @@ import (
 	"log"
 	"net/http"
 	"regexp"
-	"strconv"
 	"strings"
 	"time"
 
 	"github.com/lxzan/gws"
+	nxweb "rdev/clients/rdev-native/web"
 )
 
 const (
@@ -172,8 +176,18 @@ func (s *Server) registerNativeDesktopTunnel(tunnel *gpuDesktopTunnel, client *C
 	if old != nil {
 		old.close()
 	}
-	log.Printf("native desktop tunnel registered: device=%s", tunnel.deviceID)
+	log.Printf("native desktop tunnel registered: device=%s transport=%s", tunnel.deviceID, tunnel.nativeTransport())
 	return true
+}
+
+func (t *gpuDesktopTunnel) nativeTransport() string {
+	if t == nil {
+		return ""
+	}
+	if t.stream != nil {
+		return "quic"
+	}
+	return "ws"
 }
 
 func (s *Server) unregisterNativeDesktopTunnel(tunnel *gpuDesktopTunnel) {
@@ -219,9 +233,49 @@ func nativeDesktopPathPrefix(deviceID string) string {
 	return nativeDesktopProxyPrefix + "/" + deviceID + "/"
 }
 
-// HandleNativeDesktopProxy serves a native host's own viewer and API through
-// the authenticated RDev origin. TailRemote keeps its WebRTC/UI protocol; RDev
-// only supplies device authentication, the viewer URL and the reverse tunnel.
+// The scoped cookie authorizes subsequent requests without sending the
+// device password to viewer scripts, the native host or other devices.
+var nativePasswordKey = func() [32]byte {
+	var key [32]byte
+	rand.Read(key[:])
+	return key
+}()
+
+const nativePasswordCookie = "rdev_nx_device"
+
+func nativePasswordGrant(client *ClientConn) string {
+	mac := hmac.New(sha256.New, nativePasswordKey[:])
+	mac.Write([]byte(client.ID))
+	mac.Write([]byte{0})
+	mac.Write([]byte(client.Password))
+	return hex.EncodeToString(mac.Sum(nil))
+}
+
+func serveNativeViewer(w http.ResponseWriter, r *http.Request, deviceID string) {
+	prefix := nativeDesktopPathPrefix(deviceID)
+	name := strings.TrimPrefix(r.URL.Path, prefix)
+	if r.URL.Path == strings.TrimSuffix(prefix, "/") || name == "" || strings.HasPrefix(name, "display/") {
+		name = "index.html"
+	}
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	data, err := nxweb.Assets.ReadFile(name)
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	w.Header().Set("Cache-Control", "private, no-cache")
+	w.Header().Set("Referrer-Policy", "no-referrer")
+	if name == "index.html" {
+		data = injectNativeDesktopBase(data, prefix)
+	}
+	http.ServeContent(w, r, name, time.Time{}, bytes.NewReader(data))
+}
+
+// HandleNativeDesktopProxy serves the viewer locally and forwards the NX API
+// through the authenticated device tunnel.
 func (s *Server) HandleNativeDesktopProxy(w http.ResponseWriter, r *http.Request) {
 	if !s.requireAuth(w, r) {
 		return
@@ -243,7 +297,9 @@ func (s *Server) HandleNativeDesktopProxy(w http.ResponseWriter, r *http.Request
 		http.Error(w, "native desktop is unavailable on this device", http.StatusConflict)
 		return
 	}
-	if client.Password != "" && !s.deviceAuthBypassed(r) {
+	passwordCookie, _ := r.Cookie(nativePasswordCookie)
+	if client.Password != "" && !s.deviceAuthBypassed(r) &&
+		(passwordCookie == nil || !constantTimeEqual(passwordCookie.Value, nativePasswordGrant(client))) {
 		limitKey := deviceAuthLimitKey(requestClientIP(r), deviceID)
 		if s.authLimiter.wait(limitKey) > 0 {
 			http.Error(w, "too many authentication attempts", http.StatusTooManyRequests)
@@ -255,9 +311,14 @@ func (s *Server) HandleNativeDesktopProxy(w http.ResponseWriter, r *http.Request
 			return
 		}
 		s.authLimiter.success(limitKey)
+		http.SetCookie(w, &http.Cookie{
+			Name: nativePasswordCookie, Value: nativePasswordGrant(client),
+			Path: nativeDesktopPathPrefix(deviceID), HttpOnly: true, SameSite: http.SameSiteStrictMode,
+			Secure: r.TLS != nil || strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https"),
+		})
 	}
 
-	// A top-level navigation carries ?token= once. Keep it in a path-scoped
+	// A viewer navigation carries ?token= once. Keep it in a path-scoped
 	// HttpOnly cookie so the native viewer's relative API calls stay authorized.
 	if token := r.URL.Query().Get("token"); token != "" && s.authOK(r) {
 		http.SetCookie(w, &http.Cookie{
@@ -269,12 +330,20 @@ func (s *Server) HandleNativeDesktopProxy(w http.ResponseWriter, r *http.Request
 			Secure:   r.TLS != nil || strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https"),
 		})
 	}
-	// The RDev admin token is an RDev credential, not a TailRemote credential.
-	// Drop it before forwarding the initial navigation to the native host.
-	if token := r.URL.Query().Get("token"); token != "" && s.AdminToken != "" && constantTimeEqual(token, s.AdminToken) {
+	path := strings.TrimPrefix(r.URL.Path, nativeDesktopPathPrefix(deviceID))
+	if path == "api/wake" || strings.HasPrefix(path, "api/wake/") {
+		http.NotFound(w, r)
+		return
+	}
+	if !strings.HasPrefix(path, "api/") && !strings.EqualFold(r.Header.Get("Upgrade"), "websocket") {
+		serveNativeViewer(w, r, deviceID)
+		return
+	}
+	if r.URL.Query().Has("token") || r.URL.Query().Has("password") {
 		upstream := r.Clone(r.Context())
 		query := upstream.URL.Query()
 		query.Del("token")
+		query.Del("password")
 		upstream.URL.RawQuery = query.Encode()
 		r = upstream
 	}
@@ -365,7 +434,7 @@ func stripNativeDesktopAuthCookie(header string) string {
 	kept := parts[:0]
 	for _, part := range parts {
 		name, _, _ := strings.Cut(strings.TrimSpace(part), "=")
-		if name == nativeDesktopAuthCookie {
+		if name == nativeDesktopAuthCookie || name == nativePasswordCookie {
 			continue
 		}
 		if strings.TrimSpace(part) != "" {
@@ -419,23 +488,6 @@ func proxyNativeDesktopHTTP(w http.ResponseWriter, r *http.Request, tunnel *gpuD
 			w.Header().Add(key, value)
 		}
 	}
-	if strings.Contains(resp.Header.Get("Content-Type"), "text/html") {
-		body, err := io.ReadAll(io.LimitReader(resp.Body, gpuDesktopRewriteBodyLimit+1))
-		if err != nil {
-			writeGPUDesktopProxyError(w, err, "response body")
-			return
-		}
-		if len(body) > gpuDesktopRewriteBodyLimit {
-			http.Error(w, "native desktop response too large to rewrite", http.StatusBadGateway)
-			return
-		}
-		body = injectNativeDesktopBase(body, nativeDesktopPathPrefix(deviceID))
-		w.Header().Set("Content-Length", strconv.Itoa(len(body)))
-		w.WriteHeader(resp.StatusCode)
-		_, _ = w.Write(body)
-		return
-	}
-
 	w.WriteHeader(resp.StatusCode)
 	if _, err := io.Copy(w, resp.Body); err != nil {
 		if r.Context().Err() == nil {

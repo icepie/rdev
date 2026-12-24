@@ -505,7 +505,6 @@ export function installPanels({
       subscribeRtcStats,
       getLatestRtcStats,
       closePanel,
-      showToast,
     });
     syncDataSaverUi = streamPanel.syncDataSaverUi;
     disposeStream = streamPanel.dispose;

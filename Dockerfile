@@ -20,6 +20,7 @@ COPY internal/sshlib/go.mod ./internal/sshlib/go.mod
 RUN go mod download
 COPY cmd/rdev-server ./cmd/rdev-server
 COPY internal ./internal
+COPY clients/rdev-native/web ./clients/rdev-native/web
 COPY --from=web-build /src/internal/server/static ./internal/server/static
 RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH \
     go build -trimpath -buildvcs=false -gcflags="all=-l" -ldflags "-s -w -buildid= -X main.version=${VERSION}" \
