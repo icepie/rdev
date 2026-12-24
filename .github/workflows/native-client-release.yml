@@ -4,6 +4,11 @@ on:
   push:
     tags: ['v*']
   workflow_dispatch:
+    inputs:
+      skip_macos:
+        description: 'Skip macOS build and sign only Linux/Windows artifacts'
+        type: boolean
+        default: false
 
 permissions:
   contents: write
@@ -54,6 +59,7 @@ jobs:
           if-no-files-found: error
 
   build-macos:
+    if: ${{ !inputs.skip_macos }}
     runs-on: macos-15
     steps:
       - uses: actions/checkout@v7
@@ -69,6 +75,7 @@ jobs:
 
   sign:
     needs: [build-linux, build-windows, build-macos]
+    if: ${{ !cancelled() && needs.build-linux.result == 'success' && needs.build-windows.result == 'success' && (inputs.skip_macos || needs.build-macos.result == 'success') }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
