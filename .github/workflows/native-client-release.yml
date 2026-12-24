@@ -95,13 +95,9 @@ jobs:
           name: native-signed
           path: artifacts
           if-no-files-found: error
-      - name: Upload signed assets to existing release
+      - name: Publish signed native assets to GitHub Release
         if: github.ref_type == 'tag'
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
-            gh release upload "$GITHUB_REF_NAME" artifacts/* --clobber
-          else
-            echo "release $GITHUB_REF_NAME does not exist yet; signed artifacts remain in native-signed"
-          fi
+        uses: softprops/action-gh-release@v2
+        with:
+          files: artifacts/*
+          generate_release_notes: false

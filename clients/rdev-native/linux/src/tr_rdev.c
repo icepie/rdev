@@ -2629,13 +2629,23 @@ static void rd_file_upload_start(tr_rdev_t *rdev, rd_ws_t *ws, const char *json)
         free(part_path);
         return;
     }
-    if (restart) (void)ftruncate(fd, 0);
+    if (restart && ftruncate(fd, 0) < 0) {
+        rd_send_transfer_error(ws, task_id, path, strerror(errno));
+        close(fd);
+        free(part_path);
+        return;
+    }
     struct stat st;
     int64_t offset = 0;
     if (fstat(fd, &st) == 0) {
         offset = (int64_t)st.st_size;
         if (offset > size) {
-            (void)ftruncate(fd, 0);
+            if (ftruncate(fd, 0) < 0) {
+                rd_send_transfer_error(ws, task_id, path, strerror(errno));
+                close(fd);
+                free(part_path);
+                return;
+            }
             offset = 0;
         }
     }
