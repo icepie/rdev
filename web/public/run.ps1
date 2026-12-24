@@ -361,7 +361,7 @@ function global:RDev {
     Client version to download (default: latest)
 
     .PARAMETER Client
-    Client flavor: go compatible client or rs performance client (default: go)
+    Client flavor: go compatible client, rs performance client, or nx native CLI (default: go)
 
     .PARAMETER Mirror
     Download mirror: auto|none|host (default: auto)
@@ -380,7 +380,7 @@ function global:RDev {
         [string]$Shell = '',
         [string]$SshPort = '',
         [string]$Version = '',
-        [ValidateSet('go','rs')]
+        [ValidateSet('go','rs','nx')]
         [string]$Client = 'go',
         [string]$Mirror = 'auto',
         [switch]$ServerOnly,
@@ -436,7 +436,14 @@ function global:RDev {
     }
 
     $Base = "https://github.com/$script:Repo/releases"
-    if ($Client -eq 'rs') {
+    if ($Client -eq 'nx') {
+        if ($Arch -ne 'amd64') {
+            Write-Error 'The NX native client is only published for Windows amd64.'
+            return
+        }
+        $Asset = 'rdev-native-windows-amd64.exe'
+        $PackageKind = 'exe'
+    } elseif ($Client -eq 'rs') {
         if ($Arch -eq '386') {
             Write-Error 'The performance client is unavailable on 32-bit Windows; use the compatible client (omit -Client rs).'
             return
@@ -491,7 +498,10 @@ function global:RDev {
     $OutPath = Join-Path $WorkDir $Asset
     $OK = $false
 
-    if ($Client -eq 'rs') {
+    if ($Client -eq 'nx') {
+        $ClientName = 'rdev-native'
+        $CacheKey = "nx-$SafeTag-windows-$Arch-$(Convert-RDevSafeName $Asset)"
+    } elseif ($Client -eq 'rs') {
         $ClientName = 'rdev-client-rs'
         $CacheKey = "rs-$SafeTag-windows-$Arch-$(Convert-RDevSafeName $Asset)"
     } else {
@@ -567,14 +577,21 @@ function global:RDev {
         $RunPath = $OutPath
     }
 
-    $WinPTYDir = Install-WinPTYIfRequired $Arch $Mirror
+    $WinPTYDir = $null
+    if ($Client -ne 'nx') { $WinPTYDir = Install-WinPTYIfRequired $Arch $Mirror }
 
     # ── Run ──────────────────────────────────────────────────
-    $A = @("-s", $Server)
-    if ($Id)       { $A += @("-i", $Id) }
-    if ($Password)  { $A += @("-p", $Password) }
-    if ($Shell)     { if ($Client -eq 'rs') { $A += @("--shell", $Shell) } else { $A += @("-S", $Shell) } }
-    if ($SshPort -and $Client -ne 'rs')   { $A += @("--ssh-port", $SshPort) }
+    if ($Client -eq 'nx') {
+        $A = @("--server", $Server)
+        if ($Id)      { $A += @("--id", $Id) }
+        if ($Password) { $A += @("--password", $Password) }
+    } else {
+        $A = @("-s", $Server)
+        if ($Id)       { $A += @("-i", $Id) }
+        if ($Password)  { $A += @("-p", $Password) }
+        if ($Shell)     { if ($Client -eq 'rs') { $A += @("--shell", $Shell) } else { $A += @("-S", $Shell) } }
+        if ($SshPort -and $Client -ne 'rs')   { $A += @("--ssh-port", $SshPort) }
+    }
     if (-not $Gui -and $env:RDEV_GUI -ne '1') { $A += "--no-gui" }
 
     if ($WinPTYDir) { $env:RDEV_WINPTY_DIR = $WinPTYDir }

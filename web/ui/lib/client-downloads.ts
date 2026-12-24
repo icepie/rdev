@@ -1,6 +1,6 @@
 export type ClientPlatformOS = "windows" | "macos" | "linux" | "android";
 export type ClientPlatformArch = "amd64" | "arm64" | "win7" | "universal";
-export type ClientDownloadFlavor = "go" | "rs" | "android";
+export type ClientDownloadFlavor = "go" | "rs" | "nx" | "android";
 
 export interface ClientDownloadItem {
   id: string;
@@ -102,6 +102,9 @@ export function fallbackDownloadItems(): ClientDownloadItem[] {
     mk("linux-arm64-rs", "linux", "arm64", "rs", "Linux (ARM64 · Rust CPUI)", "rdev-client-rs-linux-arm64.tar.gz", true),
     mk("linux-amd64-go", "linux", "amd64", "go", "Linux (x64 · Go mygo)", "rdev-client-linux-amd64", true),
     mk("linux-arm64-go", "linux", "arm64", "go", "Linux (ARM64 · Go mygo)", "rdev-client-linux-arm64", true),
+    mk("linux-amd64-nx", "linux", "amd64", "nx", "Linux (x64 · NX native CLI)", "rdev-native-linux-amd64", false),
+    mk("win-amd64-nx", "windows", "amd64", "nx", "Windows (x64 · NX native CLI)", "rdev-native-windows-amd64.exe", false),
+    mk("mac-arm64-nx", "macos", "arm64", "nx", "macOS (Apple Silicon · NX native CLI)", "rdev-native-darwin-arm64", false),
     mk("android-apk", "android", "universal", "android", "Android APK", "rdev-android-apk-debug.apk", true),
   ];
 }
@@ -109,15 +112,13 @@ export function fallbackDownloadItems(): ClientDownloadItem[] {
 export function pickRecommendedDownload(
   items: ClientDownloadItem[],
   platform: DetectedPlatform,
-  flavor: "go" | "rs",
+  flavor: "go" | "rs" | "nx",
 ): ClientDownloadItem | undefined {
   if (platform.os === "android") {
     return items.find((i) => i.os === "android");
   }
-  return (
-    items.find((i) => i.os === platform.os && i.arch === platform.arch && i.flavor === flavor) ??
-    items.find((i) => i.os === platform.os && i.flavor === flavor) ??
-    items.find((i) => i.os === platform.os) ??
-    items[0]
-  );
+  const exact = items.find((i) => i.os === platform.os && i.arch === platform.arch && i.flavor === flavor);
+  const sameFlavor = items.find((i) => i.os === platform.os && i.flavor === flavor);
+  if (flavor === "nx") return exact ?? sameFlavor;
+  return exact ?? sameFlavor ?? items.find((i) => i.os === platform.os) ?? items[0];
 }

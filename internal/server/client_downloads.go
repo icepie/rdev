@@ -12,7 +12,7 @@ type clientDownloadItem struct {
 	ID        string `json:"id"`
 	OS        string `json:"os"`     // windows | macos | linux | android
 	Arch      string `json:"arch"`   // amd64 | arm64 | win7 | universal
-	Flavor    string `json:"flavor"` // go | rs | android
+	Flavor    string `json:"flavor"` // go | rs | nx | android
 	Label     string `json:"label"`
 	Asset     string `json:"asset"`
 	ProxyURL  string `json:"proxyUrl"`
@@ -95,6 +95,9 @@ func (s *Server) HandleClientDownloadsAPI(w http.ResponseWriter, r *http.Request
 			makeDownloadItem("linux-arm64-rs", "linux", "arm64", "rs", "Linux (ARM64 · Rust CPUI)", "rdev-client-rs-linux-arm64.tar.gz", true, "ARM64 桌面/开发板"),
 			makeDownloadItem("linux-amd64-go", "linux", "amd64", "go", "Linux (x64 · Go mygo)", "rdev-client-linux-amd64", true, "单文件 mygo 原生 GUI"),
 			makeDownloadItem("linux-arm64-go", "linux", "arm64", "go", "Linux (ARM64 · Go mygo)", "rdev-client-linux-arm64", true, "单文件 mygo 原生 GUI"),
+			makeDownloadItem("linux-amd64-nx", "linux", "amd64", "nx", "Linux (x64 · NX native CLI)", "rdev-native-linux-amd64", false, "原生 C CLI，无 GUI"),
+			makeDownloadItem("win-amd64-nx", "windows", "amd64", "nx", "Windows (x64 · NX native CLI)", "rdev-native-windows-amd64.exe", false, "原生 C++ CLI，无 GUI"),
+			makeDownloadItem("mac-arm64-nx", "macos", "arm64", "nx", "macOS (Apple Silicon · NX native CLI)", "rdev-native-darwin-arm64", false, "原生 Swift CLI，无 GUI"),
 			makeDownloadItem("android-apk", "android", "universal", "android", "Android APK", "rdev-android-apk-debug.apk", true, "Android 移动端客户端"),
 		},
 	}

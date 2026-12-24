@@ -45,6 +45,7 @@ while [ $# -gt 0 ]; do
         --client)      RDEV_CLIENT="$2"; shift 2 ;;
         --go)          RDEV_CLIENT="go"; shift ;;
         --rs)          RDEV_CLIENT="rs"; shift ;;
+        --nx)          RDEV_CLIENT="nx"; shift ;;
         --no-mirror)   MIRRORS=""; shift ;;
         --server-only) RDEV_SERVER_ONLY=1; shift ;;
         --gui)         RDEV_GUI=1; shift ;;
@@ -64,8 +65,8 @@ while [ $# -gt 0 ]; do
             echo "  -S, --shell PATH     Shell path (e.g. /bin/bash)"
             echo "  --ssh-port PORT      Server SSH port hint (Go client only)"
             echo "  -v, --version VER    Client version (default: latest)"
-            echo "  --client go|rs       Client flavor: compatible Go or performance Rust"
-            echo "  --go, --rs           Shorthand for --client go|rs"
+            echo "  --client go|rs|nx    Client flavor: Go, Rust, or native NX CLI"
+            echo "  --go, --rs, --nx     Shorthand for --client go|rs|nx"
             echo "  --no-mirror          Skip CN mirrors (server proxy is still tried first)"
             echo "  --server-only        Download only from the RDev server; never use mirrors or github.com"
             echo "                       (for fully local assets the server needs --release-dir)"
@@ -86,7 +87,8 @@ done
 case "$RDEV_CLIENT" in
     go|GO|Go) RDEV_CLIENT="go" ;;
     rs|RS|Rust|rust) RDEV_CLIENT="rs" ;;
-    *) echo "Error: unsupported client: $RDEV_CLIENT (expected go or rs)" >&2; exit 1 ;;
+    nx|NX|native) RDEV_CLIENT="nx" ;;
+    *) echo "Error: unsupported client: $RDEV_CLIENT (expected go, rs, or nx)" >&2; exit 1 ;;
 esac
 
 if [ -z "$RDEV_SERVER" ]; then
@@ -490,7 +492,26 @@ select_asset_version() {
 RUN_BIN=""
 CLIENT_LABEL="rdev-client"
 
-if [ "$RDEV_CLIENT" = "rs" ]; then
+if [ "$RDEV_CLIENT" = "nx" ]; then
+    CLIENT_LABEL="rdev-native"
+    case "$OS/$ARCH" in
+        linux/amd64)   ASSET="rdev-native-linux-amd64" ;;
+        darwin/arm64)  ASSET="rdev-native-darwin-arm64" ;;
+        windows/amd64) ASSET="rdev-native-windows-amd64.exe" ;;
+        *)
+            echo "Error: native NX client is not published for ${OS}/${ARCH}" >&2
+            exit 1
+            ;;
+    esac
+    select_asset_version "$ASSET"
+    CACHE_KEY="nx-${SAFE_TAG}-${OS}-${ARCH}-$(safe_name "$ASSET")"
+    load_release "$CACHE_KEY" "$ASSET" || {
+        echo "Error: no source supplied a usable NX native client; check the server address, version, network or mirror settings." >&2
+        exit 1
+    }
+    RUN_BIN="$PAYLOAD"
+    chmod +x "$RUN_BIN"
+elif [ "$RDEV_CLIENT" = "rs" ]; then
     CLIENT_LABEL="rdev-client-rs"
     case "$OS/$ARCH" in
         linux/amd64|linux/arm64)
@@ -574,7 +595,11 @@ if [ "$OS" = "android" ] && [ -z "$RDEV_SHELL" ]; then
     fi
 fi
 
-if [ "$RDEV_CLIENT" = "rs" ]; then
+if [ "$RDEV_CLIENT" = "nx" ]; then
+    set -- --server "$RDEV_SERVER"
+    [ -n "$RDEV_ID" ] && set -- "$@" --id "$RDEV_ID"
+    [ -n "$RDEV_PASSWORD" ] && set -- "$@" --password "$RDEV_PASSWORD"
+elif [ "$RDEV_CLIENT" = "rs" ]; then
     set -- -s "$RDEV_SERVER"
     [ -n "$RDEV_ID" ] && set -- "$@" -i "$RDEV_ID"
     [ -n "$RDEV_PASSWORD" ] && set -- "$@" -p "$RDEV_PASSWORD"

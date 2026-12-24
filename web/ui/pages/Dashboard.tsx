@@ -80,7 +80,7 @@ interface ServerConfig {
   proxyAddr?: string;
 }
 
-type ClientFlavor = "go" | "rs";
+type ClientFlavor = "go" | "rs" | "nx";
 type DeviceViewMode = "table" | "grid";
 type DeviceSortKey = "default" | "name" | "region" | "cpu" | "memory" | "disk" | "net" | "version";
 
@@ -623,6 +623,7 @@ export function DashboardPage() {
   const flavorTags: { value: ClientFlavor; key: string }[] = [
     { value: "go", key: "index.clientCompat" },
     { value: "rs", key: "index.clientPerf" },
+    { value: "nx", key: "index.clientNative" },
   ];
 
   const cmdProps = { copiedId, onCopy: copy, onCopyRandom: copyRandom, t };

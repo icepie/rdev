@@ -35,9 +35,22 @@ func TestHandleClientDownloadsAPI(t *testing.T) {
 	if len(body.Items) < 10 {
 		t.Fatalf("expected desktop & mobile download items, got %d", len(body.Items))
 	}
+	nxAssets := map[string]bool{}
 	for _, item := range body.Items {
 		if !strings.HasPrefix(item.ProxyURL, "/download-release-proxy?asset=") {
 			t.Errorf("unexpected proxyUrl for %s: %s", item.ID, item.ProxyURL)
+		}
+		if item.Flavor == "nx" {
+			nxAssets[item.Asset] = true
+		}
+	}
+	for _, asset := range []string{
+		"rdev-native-linux-amd64",
+		"rdev-native-windows-amd64.exe",
+		"rdev-native-darwin-arm64",
+	} {
+		if !nxAssets[asset] {
+			t.Errorf("missing NX downloadable asset %q", asset)
 		}
 	}
 }
