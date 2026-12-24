@@ -1,4 +1,7 @@
 #include "tr_rdev.h"
+#ifdef TAILREMOTE_HAS_X11
+#include "x11/tr_x11.h"
+#endif
 
 #include <arpa/inet.h>
 #include <dirent.h>
@@ -3652,6 +3655,10 @@ static void rd_default_client_id(char *out, size_t cap) {
 }
 
 static char *rd_register_json(const tr_rdev_t *rdev) {
+    const char *display_server = "wayland";
+#ifdef TAILREMOTE_HAS_X11
+    if (tr_x11_active()) display_server = "x11";
+#endif
     char *cid = rd_json_escape(rdev->client_id);
     char *name = rd_json_escape(rdev->display_name);
     char *pwd = rd_json_escape(rdev->password ? rdev->password : "");
@@ -3667,11 +3674,11 @@ static char *rd_register_json(const tr_rdev_t *rdev) {
                      "\"instanceId\":\"%s\",\"deviceIdentity\":\"%s\",\"reconnectProof\":\"%s\","
                      "\"clientVersion\":\"tailremote/%s\",\"clientOS\":\"linux\",\"password\":\"%s\","
                      "\"nativeDesktop\":{\"supported\":true,\"backend\":\"tailremote\","
-                     "\"version\":\"%s\",\"platform\":\"linux\",\"displayServer\":\"wayland\"},"
+                     "\"version\":\"%s\",\"platform\":\"linux\",\"displayServer\":\"%s\"},"
                      "\"fileOperations\":[\"create\",\"mkdir\",\"delete\",\"rename\",\"rename_directory\"],"
                      "\"canSelfUpdate\":true}",
                      cid, name, rdev->instance_id, rdev->identity, rdev->proof,
-                     TAILREMOTE_VERSION, pwd, TAILREMOTE_VERSION);
+                     TAILREMOTE_VERSION, pwd, TAILREMOTE_VERSION, display_server);
     if (n < 0) json = NULL;
     free(cid);
     free(name);
