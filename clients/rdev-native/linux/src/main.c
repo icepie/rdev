@@ -129,7 +129,7 @@ static void print_rdev_help(void) {
         "  RDEV_SERVER, RDEV_ID, RDEV_DISPLAY_NAME, RDEV_PASSWORD, RDEV_SHELL\n"
         "  RDEV_AUTO_UPDATE, RDEV_NO_AUTO_UPDATE, RDEV_UPDATE_INTERVAL\n"
         "  RDEV_RECONNECT_MIN, RDEV_RECONNECT_MAX, RDEV_RECONNECT_DELAY\n"
-        "  RDEV_IDENTITY_DIR, RDEV_NX_QUIC_PORT (default 4433, 0 disables QUIC)\n\n"
+        "  RDEV_IDENTITY_DIR, RDEV_NX_QUIC_HOST, RDEV_NX_QUIC_PORT (default 4433, 0 disables QUIC)\n\n"
         "Examples:\n"
         "  rdev-client-nx -s wss://rdev.example.com -i my-device -p secret\n"
         "  rdev-client-nx --server wss://rdev.example.com --reconnect-min 2s\n");

@@ -241,10 +241,11 @@ func TestNativeDesktopQUIC(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Setenv("RDEV_NX_QUIC_HOST", "127.0.0.1")
 	t.Setenv("RDEV_NX_QUIC_PORT", port)
 	fingerprint := s.nativeQUICFingerprint(client)
 	auth := transport.NativeQUICAuth{DeviceID: id, Identity: identity, Proof: proof}
-	const server = "ws://127.0.0.1:8080"
+	const server = "wss://nx.example.invalid"
 	if q, err := transport.DialNativeQUIC(server, strings.Repeat("0", 64), auth); err == nil {
 		q.Close()
 		t.Fatal("accepted incorrect server certificate")

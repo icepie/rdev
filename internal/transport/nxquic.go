@@ -43,6 +43,10 @@ func DialNativeQUIC(server, fingerprint string, auth NativeQUICAuth) (*NativeQUI
 	if !secure && !local {
 		return nil, errors.New("NX QUIC requires a secure control connection")
 	}
+	host := os.Getenv("RDEV_NX_QUIC_HOST")
+	if host == "" {
+		host = u.Hostname()
+	}
 	port := os.Getenv("RDEV_NX_QUIC_PORT")
 	if port == "" {
 		port = "4433"
@@ -69,7 +73,7 @@ func DialNativeQUIC(server, fingerprint string, auth NativeQUICAuth) (*NativeQUI
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
-	conn, err := quic.DialAddr(ctx, net.JoinHostPort(u.Hostname(), port), tlsConfig, &quic.Config{
+	conn, err := quic.DialAddr(ctx, net.JoinHostPort(host, port), tlsConfig, &quic.Config{
 		KeepAlivePeriod: 15 * time.Second, MaxIdleTimeout: 60 * time.Second,
 	})
 	if err != nil {
