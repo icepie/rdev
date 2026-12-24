@@ -505,7 +505,7 @@ if [ "$RDEV_CLIENT" = "nx" ]; then
     esac
     select_asset_version "$ASSET"
     # Bump the revision prefix if a published asset is replaced in place.
-    CACHE_KEY="nx2-${SAFE_TAG}-${OS}-${ARCH}-$(safe_name "$ASSET")"
+    CACHE_KEY="nx3-${SAFE_TAG}-${OS}-${ARCH}-$(safe_name "$ASSET")"
     load_release "$CACHE_KEY" "$ASSET" || {
         echo "Error: no source supplied a usable NX native client; check the server address, version, network or mirror settings." >&2
         exit 1
