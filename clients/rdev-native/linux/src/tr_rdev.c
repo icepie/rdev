@@ -872,7 +872,8 @@ static bool rd_rewrite_request(const unsigned char *raw, size_t header_len,
         n = snprintf(extra, sizeof(extra), "X-TailRemote-Local: %s\r\n", local_key);
         if (n <= 0 || (size_t)n >= sizeof(extra) || !rd_buf_append(out, extra, (size_t)n)) return false;
     }
-    if (!rd_buf_append(out, "X-RDev-Tunnel: 1\r\n", 19)) return false;
+    static const char rdev_tunnel_header[] = "X-RDev-Tunnel: 1\r\n";
+    if (!rd_buf_append(out, rdev_tunnel_header, sizeof(rdev_tunnel_header) - 1)) return false;
     return rd_buf_append(out, "\r\n", 2);
 }
 
