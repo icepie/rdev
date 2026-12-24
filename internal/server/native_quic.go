@@ -11,7 +11,7 @@ import (
 )
 
 func (s *Server) nativeQUICFingerprint(client *ClientConn) string {
-	if client.NativeDesktop == nil || !client.NativeDesktop.Supported {
+	if !client.supportsNativeIO && (client.NativeDesktop == nil || !client.NativeDesktop.Supported) {
 		return ""
 	}
 	status := s.AirhandQUICStatus()
@@ -51,6 +51,10 @@ func (s *Server) handleNativeQUICConn(ctx context.Context, conn *quic.Conn) {
 	}
 	client := s.clientByID(auth.DeviceID)
 	if client == nil || client.DeviceIdentity != auth.Identity {
+		return
+	}
+	if auth.IO {
+		s.serveNativeIO(client, auth.Proof, conn, stream)
 		return
 	}
 	tunnel := newGPUDesktopStreamTunnel(auth.DeviceID, nativeQUICStream{stream, conn})

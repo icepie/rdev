@@ -157,7 +157,7 @@ func (s *Server) registerNativeDesktopTunnel(tunnel *gpuDesktopTunnel, client *C
 	if client == nil || tunnel.deviceID != client.ID || s.loadIdentityLocked(reg) != nil {
 		return false
 	}
-	if client.NativeDesktop == nil || !client.NativeDesktop.Supported {
+	if !client.usesRDevViewer() && (client.NativeDesktop == nil || !client.NativeDesktop.Supported) {
 		return false
 	}
 	record, ok := reg.records[client.DeviceIdentity]
@@ -251,8 +251,8 @@ func nativePasswordGrant(client *ClientConn) string {
 	return hex.EncodeToString(mac.Sum(nil))
 }
 
-func serveNativeViewer(w http.ResponseWriter, r *http.Request, deviceID string) {
-	prefix := nativeDesktopPathPrefix(deviceID)
+func serveNativeViewer(w http.ResponseWriter, r *http.Request, client *ClientConn) {
+	prefix := nativeDesktopPathPrefix(client.ID)
 	name := strings.TrimPrefix(r.URL.Path, prefix)
 	if r.URL.Path == strings.TrimSuffix(prefix, "/") || name == "" || strings.HasPrefix(name, "display/") {
 		name = "index.html"
@@ -270,6 +270,9 @@ func serveNativeViewer(w http.ResponseWriter, r *http.Request, deviceID string) 
 	w.Header().Set("Referrer-Policy", "no-referrer")
 	if name == "index.html" {
 		data = injectNativeDesktopBase(data, prefix)
+		if client.usesRDevViewer() {
+			data = bytes.Replace(data, []byte("<head>"), []byte("<head><script>window.__trRdev=true</script>"), 1)
+		}
 	}
 	http.ServeContent(w, r, name, time.Time{}, bytes.NewReader(data))
 }
@@ -293,7 +296,7 @@ func (s *Server) HandleNativeDesktopProxy(w http.ResponseWriter, r *http.Request
 		http.Error(w, "device is not connected", http.StatusNotFound)
 		return
 	}
-	if client.NativeDesktop == nil || !client.NativeDesktop.Supported {
+	if !client.usesRDevViewer() && (client.NativeDesktop == nil || !client.NativeDesktop.Supported) {
 		http.Error(w, "native desktop is unavailable on this device", http.StatusConflict)
 		return
 	}
@@ -336,7 +339,20 @@ func (s *Server) HandleNativeDesktopProxy(w http.ResponseWriter, r *http.Request
 		return
 	}
 	if !strings.HasPrefix(path, "api/") && !strings.EqualFold(r.Header.Get("Upgrade"), "websocket") {
-		serveNativeViewer(w, r, deviceID)
+		serveNativeViewer(w, r, client)
+		return
+	}
+	if client.usesRDevViewer() {
+		switch {
+		case path == "api/status" && r.Method == http.MethodGet:
+			w.Header().Set("Cache-Control", "private, no-store")
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(client.Desktop)
+		case path == "api/desktop" && strings.EqualFold(r.Header.Get("Upgrade"), "websocket"):
+			s.serveDesktopWS(w, r, deviceID, client)
+		default:
+			http.NotFound(w, r)
+		}
 		return
 	}
 	if r.URL.Query().Has("token") || r.URL.Query().Has("password") {

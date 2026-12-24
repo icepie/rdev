@@ -307,8 +307,7 @@ func (s *Server) closeFileSocket(fs *fileSocket) {
 	s.fileMu.Unlock()
 	for id, client := range tasks {
 		if client != nil {
-			client.Send(&protocol.Message{Type: protocol.MsgFileTransferCancel, TaskID: id})
-			client.SendBinaryOffset(protocol.BinFileTransferCancel, id, 0, nil)
+			client.cancelFileTransfer(id, 0)
 		}
 	}
 	if fs.out != nil {
@@ -546,8 +545,7 @@ func (h *filesWSHandler) handleCancel(socket *fileSocket, msg fileMsg) {
 		return
 	}
 	if client := route.client; client != nil {
-		client.Send(&protocol.Message{Type: protocol.MsgFileTransferCancel, TaskID: msg.TaskID})
-		client.SendBinaryOffset(protocol.BinFileTransferCancel, msg.TaskID, msg.Offset, nil)
+		client.cancelFileTransfer(msg.TaskID, msg.Offset)
 	}
 	h.srv.removeFileTask(msg.TaskID)
 	socket.writeText(fileMsg{Op: "canceled", TaskID: msg.TaskID})
@@ -770,4 +768,18 @@ func (h *filesWSHandler) handleRead(socket *fileSocket, msg fileMsg) {
 		}
 		socket.writeText(reply)
 	})
+}
+
+func (c *ClientConn) cancelFileTransfer(id string, offset int64) {
+	msg := &protocol.Message{Type: protocol.MsgFileTransferCancel, TaskID: id}
+	if link := c.nativeIO.Load(); link != nil {
+		data, err := protocol.Encode(msg)
+		if err == nil {
+			if handled, _ := link.send(msg, data); handled {
+				return
+			}
+		}
+	}
+	c.Send(msg)
+	c.SendBinaryOffset(protocol.BinFileTransferCancel, id, offset, nil)
 }

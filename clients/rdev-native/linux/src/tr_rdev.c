@@ -197,6 +197,7 @@ static bool rd_http_get(const char *url, rd_http_buf_t *out, long *status) {
 typedef struct {
     void *easy;
     uint64_t quic;
+    _Atomic uint64_t io;
     int fd;
     pthread_mutex_t write_mu;
     pthread_mutex_t io_mu;
@@ -323,6 +324,11 @@ static bool rd_ws_write(rd_ws_t *ws, const void *data, size_t len, unsigned int 
     const rd_curl_t *curl = rd_curl();
     if (ws && ws->quic) return nx_quic_write(ws->quic, data, len) == 0;
     if (!curl || !ws) return false;
+    uint64_t io = atomic_load(&ws->io);
+    if (io && (flags == RD_WS_TEXT || flags == RD_WS_BINARY)) {
+        int sent = nx_io_write(io, data, len, flags == RD_WS_BINARY);
+        if (sent) return sent > 0;
+    }
     const unsigned char *p = (const unsigned char *)data;
     size_t offset = 0;
     int64_t deadline = rd_now_ms() + 15000;
@@ -425,15 +431,6 @@ static int rd_ws_read(rd_ws_t *ws, int timeout_ms, unsigned char **out, size_t *
             }
         }
     }
-}
-
-static bool rd_valid_hex64(const char *value) {
-    if (!value || strlen(value) != 64) return false;
-    for (size_t i = 0; i < 64; ++i) {
-        char c = value[i];
-        if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'))) return false;
-    }
-    return true;
 }
 
 static bool rd_random_hex(size_t bytes, char *out) {
@@ -593,140 +590,6 @@ static char *rd_json_escape(const char *value) {
         return NULL;
     }
     return (char *)out.data;
-}
-
-static char *rd_normalize_endpoint(const char *server) {
-    if (!server) return NULL;
-    const char *start = server;
-    while (*start == ' ' || *start == '\t') start++;
-    const char *comma = strchr(start, ',');
-    size_t len = comma ? (size_t)(comma - start) : strlen(start);
-    while (len > 0 && (start[len - 1] == ' ' || start[len - 1] == '\t' || start[len - 1] == '/')) len--;
-    char *out = (char *)malloc(len + 1);
-    if (!out) return NULL;
-    memcpy(out, start, len);
-    out[len] = '\0';
-    char *scheme = strstr(out, "://");
-    if (scheme) {
-        for (char *p = out; p < scheme; ++p) {
-            if (*p >= 'A' && *p <= 'Z') *p = (char)(*p - 'A' + 'a');
-        }
-        char *host = scheme + 3;
-        char *end = strchr(host, '/');
-        if (!end) end = out + len;
-        for (char *p = host; p < end; ++p) {
-            if (*p >= 'A' && *p <= 'Z') *p = (char)(*p - 'A' + 'a');
-        }
-    }
-    return out;
-}
-
-static bool rd_identity_dir(char *out, size_t cap) {
-    const char *dir = getenv("RDEV_IDENTITY_DIR");
-    if (dir && dir[0]) {
-        if (strlen(dir) >= cap) return false;
-        snprintf(out, cap, "%s", dir);
-        return true;
-    }
-    const char *xdg = getenv("XDG_CONFIG_HOME");
-    if (xdg && xdg[0]) {
-        int n = snprintf(out, cap, "%s/rdev", xdg);
-        return n > 0 && (size_t)n < cap;
-    }
-    const char *home = getenv("HOME");
-    if (!home || !home[0]) return false;
-    int n = snprintf(out, cap, "%s/.config/rdev", home);
-    return n > 0 && (size_t)n < cap;
-}
-
-static bool rd_read_identity_file(const char *path, char *identity, char *proof) {
-    FILE *fp = fopen(path, "rb");
-    if (!fp) return false;
-    char buf[4097];
-    size_t n = fread(buf, 1, sizeof(buf) - 1, fp);
-    fclose(fp);
-    buf[n] = '\0';
-    char id[65], pr[65];
-    bool ok = rd_json_string(buf, "deviceIdentity", id, sizeof(id)) &&
-              rd_json_string(buf, "reconnectProof", pr, sizeof(pr)) &&
-              rd_valid_hex64(id) && rd_valid_hex64(pr);
-    if (!ok) return false;
-    memcpy(identity, id, sizeof(id));
-    memcpy(proof, pr, sizeof(pr));
-    return true;
-}
-
-static bool rd_load_identity(const char *server, const char *client_id,
-                             char *identity, char *proof) {
-    char *normalized = rd_normalize_endpoint(server);
-    if (!normalized) return false;
-    char dir[PATH_MAX];
-    if (!rd_identity_dir(dir, sizeof(dir)) || !rd_mkdir_p(dir, 0700)) {
-        free(normalized);
-        return false;
-    }
-    unsigned char digest[32];
-    bool hashed = false;
-#ifdef __APPLE__
-    {
-        CC_SHA256_CTX ctx;
-        CC_SHA256_Init(&ctx);
-        CC_SHA256_Update(&ctx, normalized, (CC_LONG)strlen(normalized));
-        CC_SHA256_Update(&ctx, "", 1);
-        CC_SHA256_Update(&ctx, client_id, (CC_LONG)strlen(client_id));
-        CC_SHA256_Final(digest, &ctx);
-        hashed = true;
-    }
-#else
-    {
-        EVP_MD_CTX *ctx = EVP_MD_CTX_new();
-        unsigned int digest_len = 0;
-        hashed = ctx &&
-                 EVP_DigestInit_ex(ctx, EVP_sha256(), NULL) == 1 &&
-                 EVP_DigestUpdate(ctx, normalized, strlen(normalized)) == 1 &&
-                 EVP_DigestUpdate(ctx, "", 1) == 1 &&
-                 EVP_DigestUpdate(ctx, client_id, strlen(client_id)) == 1 &&
-                 EVP_DigestFinal_ex(ctx, digest, &digest_len) == 1 &&
-                 digest_len >= 16;
-        if (ctx) EVP_MD_CTX_free(ctx);
-    }
-#endif
-    free(normalized);
-    if (!hashed) return false;
-    static const char hex[] = "0123456789abcdef";
-    char name[64];
-    int off = snprintf(name, sizeof(name), "identity-");
-    for (size_t i = 0; i < 16; ++i) {
-        name[off++] = hex[digest[i] >> 4];
-        name[off++] = hex[digest[i] & 15];
-    }
-    name[off] = '\0';
-    char path[PATH_MAX];
-    int n = snprintf(path, sizeof(path), "%s/%s.json", dir, name);
-    if (n <= 0 || (size_t)n >= sizeof(path)) return false;
-    if (rd_read_identity_file(path, identity, proof)) return true;
-    if (access(path, F_OK) == 0) return false;
-    if (!rd_random_hex(32, identity) || !rd_random_hex(32, proof)) return false;
-    char tmp[PATH_MAX];
-    n = snprintf(tmp, sizeof(tmp), "%s/.identity-%d.tmp", dir, (int)getpid());
-    if (n <= 0 || (size_t)n >= sizeof(tmp)) return false;
-    int fd = open(tmp, O_WRONLY | O_CREAT | O_EXCL, 0600);
-    if (fd < 0) return false;
-    char payload[256];
-    int plen = snprintf(payload, sizeof(payload),
-                        "{\"deviceIdentity\":\"%s\",\"reconnectProof\":\"%s\"}",
-                        identity, proof);
-    bool written = plen > 0 && (size_t)plen < sizeof(payload) &&
-                   write(fd, payload, (size_t)plen) == plen;
-    if (written) (void)fsync(fd);
-    close(fd);
-    bool ok = false;
-    if (written) {
-        if (link(tmp, path) == 0) ok = true;
-        else if (errno == EEXIST) ok = rd_read_identity_file(path, identity, proof);
-    }
-    unlink(tmp);
-    return ok;
 }
 
 static char *rd_ws_url(const char *server, const char *path, const char *query) {
@@ -1355,21 +1218,22 @@ static void rd_send_binary(rd_ws_t *ws, uint8_t type, const char *id,
     free(frame);
 }
 
-static void rd_send_binary_offset(rd_ws_t *ws, uint8_t type, const char *id,
+static bool rd_send_binary_offset(rd_ws_t *ws, uint8_t type, const char *id,
                                   int64_t offset, const void *data, size_t len) {
-    if (!ws || !id) return;
+    if (!ws || !id) return false;
     size_t idlen = strlen(id);
-    if (idlen > 255) return;
+    if (idlen > 255) return false;
     unsigned char *frame = (unsigned char *)malloc(10 + idlen + len);
-    if (!frame) return;
+    if (!frame) return false;
     frame[0] = type;
     frame[1] = (unsigned char)idlen;
     memcpy(frame + 2, id, idlen);
     uint64_t uoff = (uint64_t)offset;
     for (int i = 0; i < 8; ++i) frame[2 + idlen + i] = (unsigned char)(uoff >> (56 - i * 8));
     if (len > 0) memcpy(frame + 10 + idlen, data, len);
-    (void)rd_ws_write(ws, frame, 10 + idlen + len, RD_WS_BINARY);
+    bool sent = rd_ws_write(ws, frame, 10 + idlen + len, RD_WS_BINARY);
     free(frame);
+    return sent;
 }
 
 static int64_t rd_unix_ms(void) {
@@ -2927,7 +2791,11 @@ static void rd_file_download_sync(tr_rdev_t *rdev, rd_ws_t *ws, const char *json
         if ((int64_t)want > read_len - sent) want = (size_t)(read_len - sent);
         ssize_t n = read(fd, buf, want);
         if (n > 0) {
-            rd_send_binary_offset(ws, 0x22, task_id, offset + sent, buf, (size_t)n);
+            if (!rd_send_binary_offset(ws, 0x22, task_id, offset + sent, buf, (size_t)n)) {
+                free(buf);
+                close(fd);
+                return;
+            }
             sent += n;
             continue;
         }
@@ -3581,7 +3449,7 @@ static void rd_handle_client_update(tr_rdev_t *rdev, rd_ws_t *ws, const char *js
     rd_restart_self();
 }
 
-static void rd_handle_control_text(tr_rdev_t *rdev, rd_ws_t *ws, const char *json) {
+static void rd_handle_control_text(tr_rdev_t *rdev, rd_ws_t *ws, const char *json, bool from_io) {
     char type[64] = {0};
     if (!rd_json_string(json, "type", type, sizeof(type)) || !type[0]) return;
     if (strcmp(type, "new_session") == 0) {
@@ -3610,7 +3478,8 @@ static void rd_handle_control_text(tr_rdev_t *rdev, rd_ws_t *ws, const char *jso
     } else if (strcmp(type, "file_upload_end") == 0) {
         rd_file_upload_end(rdev, ws, json);
     } else if (strcmp(type, "file_download_start") == 0) {
-        rd_file_download(rdev, ws, json);
+        if (from_io) rd_file_download_sync(rdev, ws, json);
+        else rd_file_download(rdev, ws, json);
     } else if (strcmp(type, "file_transfer_cancel") == 0) {
         char task_id[160] = {0};
         if (rd_json_string(json, "taskId", task_id, sizeof(task_id))) {
@@ -3663,6 +3532,17 @@ static void rd_handle_control_binary(tr_rdev_t *rdev, rd_ws_t *ws,
 
 
 
+typedef struct {
+    tr_rdev_t *rdev;
+    rd_ws_t *ws;
+} rd_io_context_t;
+
+static void rd_receive_io(void *ctx, const void *data, size_t size, int binary) {
+    rd_io_context_t *io = ctx;
+    if (binary) rd_handle_control_binary(io->rdev, io->ws, data, size);
+    else rd_handle_control_text(io->rdev, io->ws, data, true);
+}
+
 static void rd_default_client_id(char *out, size_t cap) {
     char host[128] = {0};
     if (gethostname(host, sizeof(host) - 1) != 0) host[0] = '\0';
@@ -3704,7 +3584,7 @@ static char *rd_register_json(const tr_rdev_t *rdev) {
                      "\"nativeDesktop\":{\"supported\":true,\"backend\":\"tailremote\","
                      "\"version\":\"%s\",\"platform\":\"linux\",\"displayServer\":\"%s\"},"
                      "\"fileOperations\":[\"create\",\"mkdir\",\"delete\",\"rename\",\"rename_directory\"],"
-                     "\"canSelfUpdate\":true}",
+                     "\"nativeIO\":true,\"canSelfUpdate\":true}",
                      cid, name, rdev->instance_id, rdev->identity, rdev->proof,
                      TAILREMOTE_VERSION, pwd, TAILREMOTE_VERSION, display_server);
     if (n < 0) json = NULL;
@@ -3745,6 +3625,7 @@ static void *rd_control_thread(void *arg) {
         char client_id[128];
         snprintf(client_id, sizeof(client_id), "%s", rdev->client_id);
         char fingerprint[65] = {0};
+        bool native_io = false;
         bool registered = false;
         int64_t deadline = rd_now_ms() + 10000;
         while (!registered && !atomic_load(&rdev->stop) && rd_now_ms() < deadline) {
@@ -3761,6 +3642,7 @@ static void *rd_control_thread(void *arg) {
                     snprintf(client_id, sizeof(client_id), "%s", assigned);
                 }
                 rd_json_string((const char *)msg, "nativeQuicFingerprint", fingerprint, sizeof(fingerprint));
+                rd_json_bool((const char *)msg, "nativeIO", &native_io);
                 registered = true;
             }
             free(msg);
@@ -3777,6 +3659,11 @@ static void *rd_control_thread(void *arg) {
         rdev->telemetry.have_prev = false;
         rdev->telemetry.next_ms = rd_now_ms() + 1200;
         rd_telemetry_send_profile(ws);
+        rd_io_context_t io_ctx = {rdev, ws};
+        if (native_io) {
+            atomic_store(&ws->io, nx_io_start(rdev->server, fingerprint, client_id,
+                                            rdev->identity, rdev->proof, &io_ctx, rd_receive_io));
+        }
 
         _Atomic bool *tunnel_stop = (_Atomic bool *)calloc(1, sizeof(*tunnel_stop));
         rd_tunnel_args_t *targs = (rd_tunnel_args_t *)calloc(1, sizeof(*targs));
@@ -3824,7 +3711,7 @@ static void *rd_control_thread(void *arg) {
             if (rc == 1) {
                 if (len > 0 && msg[0] == '{') {
                     if (getenv("RDEV_NX_DEBUG")) fprintf(stderr, "rdev-client-nx rx: %s\n", (const char *)msg);
-                    rd_handle_control_text(rdev, ws, (const char *)msg);
+                    rd_handle_control_text(rdev, ws, (const char *)msg, false);
                 } else {
                     rd_handle_control_binary(rdev, ws, msg, len);
                 }
@@ -3836,6 +3723,7 @@ static void *rd_control_thread(void *arg) {
             pthread_join(tunnel_thread, NULL);
         }
         free(tunnel_stop);
+        nx_io_stop(atomic_load(&ws->io));
         rd_runtime_shutdown(rdev);
         rd_ws_close(ws);
         if (atomic_load(&rdev->stop)) break;
@@ -3857,14 +3745,10 @@ tr_rdev_t *tr_rdev_start(const tr_rdev_config_t *cfg, uint16_t local_port, const
         free(rdev);
         return NULL;
     }
-    if (cfg->client_id && cfg->client_id[0]) {
-        rdev->client_id = strdup(cfg->client_id);
-    } else {
-        char fallback[80];
-        rd_default_client_id(fallback, sizeof(fallback));
-        rdev->client_id = strdup(fallback);
-    }
-    if (!rdev->client_id || !rd_load_identity(rdev->server, rdev->client_id, rdev->identity, rdev->proof)) {
+    char legacy[80];
+    rd_default_client_id(legacy, sizeof(legacy));
+    rdev->client_id = nx_identity(rdev->server, cfg->client_id, legacy, rdev->identity, rdev->proof);
+    if (!rdev->client_id) {
         free(rdev->server);
         free(rdev->client_id);
         free(rdev->password);

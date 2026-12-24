@@ -19,6 +19,7 @@ import (
 	"github.com/gofrs/flock"
 	"github.com/lxzan/gws"
 	gossh "golang.org/x/crypto/ssh"
+	"rdev/internal/deviceidentity"
 	"rdev/internal/protocol"
 	"rdev/internal/telemetry"
 	"rdev/internal/updater"
@@ -186,7 +187,7 @@ type Client struct {
 
 // NewClient creates a new client
 func NewClient(serverURL, clientID, password, shell string) *Client {
-	savedIdentity, identityPath, identityErr := loadClientIdentity(serverURL, clientID)
+	savedIdentity, identityPath, identityErr := deviceidentity.Load(serverURL, clientID)
 	displayName := strings.TrimSpace(os.Getenv("RDEV_DISPLAY_NAME"))
 	if displayName == "" {
 		displayName, _ = os.Hostname()

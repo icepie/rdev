@@ -19,11 +19,17 @@ function(nx_link_quic target)
   set(go_env CGO_ENABLED=1 "CC=${CMAKE_C_COMPILER}")
   if(WIN32)
     list(APPEND go_env GOOS=windows GOARCH=amd64)
+    file(GLOB desktop_sources CONFIGURE_DEPENDS "${NX_ROOT}/internal/client/desktop*.go")
+    list(APPEND desktop_sources "${NX_ROOT}/clients/rdev-native/quic/desktop_windows.go")
   endif()
   add_custom_command(OUTPUT "${archive}" "${CMAKE_CURRENT_BINARY_DIR}/nxquic.h"
     COMMAND "${CMAKE_COMMAND}" -E env ${go_env} "${NX_GO}" build
       -trimpath -buildmode=c-archive -o "${archive}" ./clients/rdev-native/quic
-    DEPENDS "${NX_ROOT}/clients/rdev-native/quic/bridge.go"
+    DEPENDS "${NX_ROOT}/internal/deviceidentity/identity.go"
+      "${NX_ROOT}/clients/rdev-native/quic/identity.go"
+      "${NX_ROOT}/clients/rdev-native/quic/io.go"
+      ${desktop_sources} "${NX_ROOT}/clients/rdev-native/quic/bridge.go"
+      "${NX_ROOT}/internal/transport/nxio.go" "${NX_ROOT}/internal/protocol/protocol.go"
       "${NX_ROOT}/internal/transport/nxquic.go" "${NX_ROOT}/internal/transport/framing.go"
       "${NX_ROOT}/go.mod" "${NX_ROOT}/go.sum"
     WORKING_DIRECTORY "${NX_ROOT}" VERBATIM)

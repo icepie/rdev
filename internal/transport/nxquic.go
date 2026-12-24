@@ -20,6 +20,7 @@ import (
 const NativeQUICALPN = "rdev-nx-v1"
 
 type NativeQUICAuth struct {
+	IO       bool   `json:"io,omitempty"`
 	DeviceID string `json:"deviceId"`
 	Identity string `json:"deviceIdentity"`
 	Proof    string `json:"reconnectProof"`
@@ -98,6 +99,10 @@ func DialNativeQUIC(server, fingerprint string, auth NativeQUICAuth) (*NativeQUI
 	}
 	_ = stream.SetDeadline(time.Time{})
 	return &NativeQUIC{conn: conn, stream: stream}, nil
+}
+
+func (q *NativeQUIC) AcceptStream() (*quic.Stream, error) {
+	return q.conn.AcceptStream(q.conn.Context())
 }
 
 func (q *NativeQUIC) Close() {

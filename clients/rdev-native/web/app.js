@@ -53,7 +53,7 @@ const DEFAULTS = {
 
 startViewer();
 
-function startViewer() {
+async function startViewer() {
   initLanguage();
   document.body.classList.add('view-mode');
   const video = $('screen');
@@ -308,6 +308,23 @@ function startViewer() {
     }, waitMs);
   }
   refreshPin();
+
+  if (window.__trRdev) {
+    const zoom = touchViewer ? createZoom(stage, video) : createDesktopView(stage, video, $('desktopExtent'), () => 1);
+    const { connectRDev } = await import('./rdev-desktop.js');
+    input = connectRDev({
+      stage, video, zoom, touchViewer, restoreStageFocus,
+      onPicture() {
+        hasPlayedFirstFrame = true;
+        reveal(2800);
+      },
+    });
+    toolbar.onpointerenter = () => clearTimeout(hideTimer);
+    toolbar.onpointerleave = () => scheduleHide();
+    stage.addEventListener('pointerdown', collapse);
+    $('revealBar').onclick = () => reveal();
+    return;
+  }
 
   async function load() {
     const generation = beginSelection();

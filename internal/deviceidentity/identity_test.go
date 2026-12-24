@@ -1,4 +1,4 @@
-package client
+package deviceidentity
 
 import (
 	"os"
@@ -11,14 +11,14 @@ import (
 func TestClientIdentityConcurrentEnrollment(t *testing.T) {
 	t.Setenv("RDEV_IDENTITY_DIR", t.TempDir())
 	const count = 16
-	values := make([]savedIdentity, count)
+	values := make([]Credential, count)
 	errs := make([]error, count)
 	var wg sync.WaitGroup
 	for i := range values {
 		wg.Add(1)
 		go func(i int) {
 			defer wg.Done()
-			values[i], _, errs[i] = loadClientIdentity("wss://example.test/Agent", "device")
+			values[i], _, errs[i] = Load("wss://example.test/Agent", "device")
 		}(i)
 	}
 	wg.Wait()
@@ -30,7 +30,7 @@ func TestClientIdentityConcurrentEnrollment(t *testing.T) {
 			t.Fatal("concurrent enrollments returned different credentials")
 		}
 	}
-	reloaded, _, err := loadClientIdentity("wss://example.test/Agent", "device")
+	reloaded, _, err := Load("wss://example.test/Agent", "device")
 	if err != nil || reloaded != values[0] {
 		t.Fatalf("reload = %#v %v", reloaded, err)
 	}
@@ -51,7 +51,7 @@ func TestClientIdentityRejectsCorruptOrIncompleteStorage(t *testing.T) {
 		if err := os.WriteFile(path, []byte(content), 0600); err != nil {
 			t.Fatal(err)
 		}
-		if _, _, err := loadClientIdentity("wss://example.test", "device"); err == nil {
+		if _, _, err := Load("wss://example.test", "device"); err == nil {
 			t.Fatal("corrupt credential accepted")
 		}
 		got, err := os.ReadFile(path)
@@ -65,7 +65,7 @@ func TestClientIdentityRejectsCorruptOrIncompleteStorage(t *testing.T) {
 	if err := os.Mkdir(path, 0700); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := loadClientIdentity("wss://example.test", "device"); err == nil {
+	if _, _, err := Load("wss://example.test", "device"); err == nil {
 		t.Fatal("non-file credential accepted")
 	}
 }
@@ -73,18 +73,18 @@ func TestClientIdentityRejectsCorruptOrIncompleteStorage(t *testing.T) {
 func TestClientIdentityCanonicalScopeAndPrivateFile(t *testing.T) {
 	root := t.TempDir()
 	t.Setenv("RDEV_IDENTITY_DIR", root)
-	saved, path, err := loadClientIdentity("wss://EXAMPLE.test:443/Agent/,tcp://backup:1700", "device")
+	saved, path, err := Load("wss://EXAMPLE.test:443/Agent/,tcp://backup:1700", "device")
 	if err != nil {
 		t.Fatal(err)
 	}
-	other, otherPath, err := loadClientIdentity("wss://example.test/Agent", "device")
+	other, otherPath, err := Load("wss://example.test/Agent", "device")
 	if err != nil || saved != other || path != otherPath {
 		t.Fatalf("canonical scope differs: %s %s %v", path, otherPath, err)
 	}
 	if filepath.Dir(path) != root || !validClientCredential(saved.DeviceIdentity) || !validClientCredential(saved.ReconnectProof) {
 		t.Fatal("invalid persisted identity")
 	}
-	lower, _, err := loadClientIdentity("wss://example.test/agent", "device")
+	lower, _, err := Load("wss://example.test/agent", "device")
 	if err != nil || lower == saved {
 		t.Fatal("case-sensitive endpoint path conflated")
 	}
@@ -97,15 +97,13 @@ func TestDefaultClientIDPersistsAcrossInitialization(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	seed, seedPath, err := loadClientIdentity(server, "")
+	seed, seedPath, err := Load(server, "")
 	if err != nil || id != "rdev-"+seed.DeviceIdentity[:12] {
 		t.Fatalf("default ID = %q, seed = %#v, err = %v", id, seed, err)
 	}
-	first := NewClient(server, id, "", "")
-	if first.identityErr != nil {
-		t.Fatal(first.identityErr)
-	}
-	credentialPath, err := clientIdentityPath(server, id)
+	first, _, err := Load(server, id)
+    if err != nil { t.Fatal(err) }
+    credentialPath, err := clientIdentityPath(server, id)
 	if err != nil || credentialPath == seedPath {
 		t.Fatalf("enrollment must use the derived ID scope: %q, %v", credentialPath, err)
 	}
@@ -114,9 +112,9 @@ func TestDefaultClientIDPersistsAcrossInitialization(t *testing.T) {
 		if err != nil || reloadedID != id {
 			t.Fatalf("reloaded ID = %q, want %q: %v", reloadedID, id, err)
 		}
-		reloaded := NewClient(server, reloadedID, "", "")
-		if reloaded.identityErr != nil || reloaded.requestedID != id || reloaded.deviceIdentity != first.deviceIdentity || reloaded.reconnectProof != first.reconnectProof {
-			t.Fatalf("reinitialization changed enrollment: %v", reloaded.identityErr)
+		reloaded, _, err := Load(server, reloadedID)
+        if err != nil || reloaded != first {
+            t.Fatalf("reinitialization changed enrollment: %v", err)
 		}
 	}
 }
@@ -138,7 +136,7 @@ func TestDefaultClientIDUsesSavedScope(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		seed := savedIdentity{DeviceIdentity: strings.Repeat(tc.digit, 64), ReconnectProof: strings.Repeat("e", 64)}
+		seed := Credential{DeviceIdentity: strings.Repeat(tc.digit, 64), ReconnectProof: strings.Repeat("e", 64)}
 		if err := saveClientIdentity(path, seed); err != nil {
 			t.Fatal(err)
 		}
@@ -180,13 +178,11 @@ func TestDefaultClientIDRejectsCorruptStorage(t *testing.T) {
 	}
 	// Explicit IDs never consult the default scope, even when it is corrupt.
 	const explicitID = "configured-device"
-	first := NewClient(server, explicitID, "", "")
-	second := NewClient(server, explicitID, "", "")
-	if first.identityErr != nil || second.identityErr != nil {
-		t.Fatalf("explicit enrollment failed: %v, %v", first.identityErr, second.identityErr)
-	}
-	if first.requestedID != explicitID || second.requestedID != explicitID || first.deviceIdentity != second.deviceIdentity || first.reconnectProof != second.reconnectProof {
-		t.Fatal("explicit ID or credentials changed")
+	first, _, err := Load(server, explicitID)
+    if err != nil { t.Fatal(err) }
+    second, _, err := Load(server, explicitID)
+    if err != nil || first != second {
+        t.Fatal("explicit ID or credentials changed")
 	}
 }
 
@@ -220,4 +216,15 @@ func TestDefaultClientIDConcurrentInitialization(t *testing.T) {
 			t.Fatalf("concurrent initialization %d = %q, %v; want %q", i, id, errs[i], ids[0])
 		}
 	}
+}
+
+func TestNativeDefaultID(t *testing.T) {
+    t.Setenv("RDEV_IDENTITY_DIR", t.TempDir())
+    const server = "wss://example.test"
+    const legacy = "tailremote-old"
+    if _, _, err := Load(server,legacy); err != nil { t.Fatal(err) }
+    if id,err := NativeDefaultID(server,legacy); err != nil || id != legacy { t.Fatalf("legacy: %q %v",id,err) }
+    id,err := DefaultClientID(server)
+    if err != nil { t.Fatal(err) }
+    if got,err := NativeDefaultID("wss://EXAMPLE.test:443/",legacy); err != nil || got != id { t.Fatalf("shared seed: %q %v",got,err) }
 }

@@ -80,6 +80,11 @@ func (c *ClientConn) Send(msg *protocol.Message) error {
 	if err != nil {
 		return err
 	}
+	if link := c.nativeIO.Load(); link != nil {
+		if handled, err := link.send(msg, data); handled {
+			return err
+		}
+	}
 	c.writeMu.Lock()
 	defer c.writeMu.Unlock()
 	if c.Transport == nil {
@@ -91,6 +96,11 @@ func (c *ClientConn) Send(msg *protocol.Message) error {
 // SendBinary sends a binary data frame to the client
 func (c *ClientConn) SendBinary(typ byte, id string, data []byte) error {
 	frame := protocol.EncodeBinFrame(typ, id, data)
+	if link := c.nativeIO.Load(); link != nil {
+		if handled, err := link.sendBinary(typ, id, frame); handled {
+			return err
+		}
+	}
 	c.writeMu.Lock()
 	defer c.writeMu.Unlock()
 	if c.Transport == nil {
@@ -142,6 +152,11 @@ func (c *ClientConn) SendFileEnd(id string) error {
 
 func (c *ClientConn) SendBinaryOffset(typ byte, id string, offset int64, data []byte) error {
 	frame := protocol.EncodeBinFrameOffset(typ, id, offset, data)
+	if link := c.nativeIO.Load(); link != nil {
+		if handled, err := link.sendBinary(typ, id, frame); handled {
+			return err
+		}
+	}
 	c.writeMu.Lock()
 	defer c.writeMu.Unlock()
 	if c.Transport == nil {
@@ -166,6 +181,9 @@ type wsHandler struct {
 }
 
 func closeClientResources(s *Server, client *ClientConn) {
+	if link := client.nativeIO.Swap(nil); link != nil {
+		link.conn.CloseWithError(0, "device disconnected")
+	}
 	s.failClientFileRequests(client)
 	client.mu.Lock()
 	defer client.mu.Unlock()

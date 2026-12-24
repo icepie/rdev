@@ -30,25 +30,26 @@ func (s *Server) sortedClients() []*ClientConn {
 }
 
 type deviceInfo struct {
-	ID               string                              `json:"id"`
-	DisplayName      string                              `json:"displayName"`
-	RequestedID      string                              `json:"requestedId,omitempty"`
-	ConnectedAt      string                              `json:"connectedAt"`
-	Version          string                              `json:"version,omitempty"`
-	OS               string                              `json:"os,omitempty"`
-	OSName           string                              `json:"osName,omitempty"`
-	OSID             string                              `json:"osId,omitempty"`
-	HasPassword      bool                                `json:"hasPassword"`
-	FileOperations   []string                            `json:"fileOperations,omitempty"`
-	Desktop          *protocol.DesktopCapabilities       `json:"desktop,omitempty"`
-	NativeDesktop    *protocol.NativeDesktopCapabilities `json:"nativeDesktop,omitempty"`
-	NativeTransport  string                              `json:"nativeTransport,omitempty"`
-	GPUDesktop       bool                                `json:"gpuDesktop,omitempty"`
-	AirhandDesktop   bool                                `json:"airhandDesktop,omitempty"`
-	AirhandTransport string                              `json:"airhandTransport,omitempty"`
-	CanSelfUpdate    bool                                `json:"canSelfUpdate,omitempty"`
-	Region           *DeviceRegion                       `json:"region,omitempty"`
-	Metrics          *protocol.MetricsSummary            `json:"metrics,omitempty"`
+	ID                string                              `json:"id"`
+	DisplayName       string                              `json:"displayName"`
+	RequestedID       string                              `json:"requestedId,omitempty"`
+	ConnectedAt       string                              `json:"connectedAt"`
+	Version           string                              `json:"version,omitempty"`
+	OS                string                              `json:"os,omitempty"`
+	OSName            string                              `json:"osName,omitempty"`
+	OSID              string                              `json:"osId,omitempty"`
+	HasPassword       bool                                `json:"hasPassword"`
+	FileOperations    []string                            `json:"fileOperations,omitempty"`
+	Desktop           *protocol.DesktopCapabilities       `json:"desktop,omitempty"`
+	NativeDesktop     *protocol.NativeDesktopCapabilities `json:"nativeDesktop,omitempty"`
+	NativeIOTransport string                              `json:"nativeIOTransport,omitempty"`
+	NativeTransport   string                              `json:"nativeTransport,omitempty"`
+	GPUDesktop        bool                                `json:"gpuDesktop,omitempty"`
+	AirhandDesktop    bool                                `json:"airhandDesktop,omitempty"`
+	AirhandTransport  string                              `json:"airhandTransport,omitempty"`
+	CanSelfUpdate     bool                                `json:"canSelfUpdate,omitempty"`
+	Region            *DeviceRegion                       `json:"region,omitempty"`
+	Metrics           *protocol.MetricsSummary            `json:"metrics,omitempty"`
 }
 
 func nativeClientVersion(c *ClientConn) string {
@@ -58,28 +59,38 @@ func nativeClientVersion(c *ClientConn) string {
 	return c.Version
 }
 
+// NX can render the built-in RDev capture stream in the native viewer.
+func (c *ClientConn) usesRDevViewer() bool {
+	return c.NativeDesktop == nil && c.Desktop != nil && c.Desktop.Supported && strings.HasPrefix(c.Version, "nx/")
+}
+
 func (s *Server) describeDevice(c *ClientConn) deviceInfo {
+	native := cloneNativeDesktopCapabilities(c.NativeDesktop)
+	if c.usesRDevViewer() {
+		native = &protocol.NativeDesktopCapabilities{Supported: true, Backend: "rdev", Platform: c.Desktop.Platform, DisplayServer: c.Desktop.DisplayServer}
+	}
 	osName, osID := c.telemetryOSInfo()
 	return deviceInfo{
-		ID:               c.ID,
-		DisplayName:      clientDisplayName(c),
-		RequestedID:      c.RequestedID,
-		ConnectedAt:      c.ConnectedAt.Format(time.RFC3339),
-		Version:          nativeClientVersion(c),
-		OS:               clientOS(c),
-		OSName:           osName,
-		OSID:             osID,
-		HasPassword:      c.Password != "",
-		Desktop:          cloneDesktopCapabilities(c.Desktop),
-		NativeDesktop:    cloneNativeDesktopCapabilities(c.NativeDesktop),
-		NativeTransport:  s.nativeDesktopTunnel(c.ID).nativeTransport(),
-		FileOperations:   c.FileOperations,
-		GPUDesktop:       s.clientGPUDesktopAvailable(c),
-		AirhandDesktop:   s.clientAirhandAvailable(c),
-		AirhandTransport: s.clientAirhandTransport(c.ID),
-		CanSelfUpdate:    c.CanSelfUpdate,
-		Region:           s.resolveClientRegion(c),
-		Metrics:          c.telemetrySummary(),
+		ID:                c.ID,
+		DisplayName:       clientDisplayName(c),
+		RequestedID:       c.RequestedID,
+		ConnectedAt:       c.ConnectedAt.Format(time.RFC3339),
+		Version:           nativeClientVersion(c),
+		OS:                clientOS(c),
+		OSName:            osName,
+		OSID:              osID,
+		HasPassword:       c.Password != "",
+		Desktop:           cloneDesktopCapabilities(c.Desktop),
+		NativeDesktop:     native,
+		NativeTransport:   s.nativeDesktopTunnel(c.ID).nativeTransport(),
+		NativeIOTransport: c.nativeIOTransport(),
+		FileOperations:    c.FileOperations,
+		GPUDesktop:        s.clientGPUDesktopAvailable(c),
+		AirhandDesktop:    s.clientAirhandAvailable(c),
+		AirhandTransport:  s.clientAirhandTransport(c.ID),
+		CanSelfUpdate:     c.CanSelfUpdate,
+		Region:            s.resolveClientRegion(c),
+		Metrics:           c.telemetrySummary(),
 	}
 }
 

@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"rdev/internal/geoip"
@@ -73,6 +74,8 @@ var (
 
 // ClientConn represents a connected client device
 type ClientConn struct {
+	nativeIO          atomic.Pointer[nativeIO]
+	supportsNativeIO  bool
 	ID                string
 	DisplayName       string
 	RequestedID       string
@@ -339,6 +342,7 @@ func (h *wsHandler) handleRegister(socket *gws.Conn, msg *protocol.Message) {
 		Password:          msg.Password,
 		Desktop:           cloneDesktopCapabilities(msg.DesktopCapabilities),
 		NativeDesktop:     cloneNativeDesktopCapabilities(msg.NativeDesktop),
+		supportsNativeIO:  msg.NativeIO && strings.HasPrefix(msg.ClientVersion, "nx/"),
 		FileOperations:    append([]string(nil), msg.FileOperations...),
 		FileRTC:           msg.FileRTC,
 		TerminalRTC:       msg.TerminalRTC,
@@ -371,6 +375,7 @@ func (h *wsHandler) handleRegister(socket *gws.Conn, msg *protocol.Message) {
 	updateURL, serverOnly := h.srv.serverUpdateTarget(reqBase)
 	client.Send(&protocol.Message{
 		NativeQUICFingerprint: h.srv.nativeQUICFingerprint(client),
+		NativeIO:              client.supportsNativeIO,
 		Type:                  protocol.MsgRegister,
 		ClientID:              assignedID,
 		InstanceID:            instanceID,

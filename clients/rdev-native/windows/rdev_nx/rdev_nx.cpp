@@ -133,13 +133,6 @@ private:
     bool ok_ = false;
 };
 
-static std::string sha256_bytes(const void* data, size_t len) {
-    Sha256 h;
-    std::string out;
-    if (!h.update(data, len) || !h.finish(out)) return {};
-    return out;
-}
-
 static std::string sha256_file(HANDLE file, int64_t limit) {
     LARGE_INTEGER zero{};
     LARGE_INTEGER saved{};
@@ -194,27 +187,6 @@ static std::string modtime_iso(const FILETIME& ft) {
     return buf;
 }
 
-static std::string normalize_endpoint(std::string server) {
-    auto comma = server.find(',');
-    if (comma != std::string::npos) server.resize(comma);
-    while (!server.empty() && (server.back() == ' ' || server.back() == '\t' || server.back() == '/')) server.pop_back();
-    size_t begin = server.find_first_not_of(" \t");
-    if (begin != std::string::npos) server.erase(0, begin);
-    auto pos = server.find("://");
-    if (pos != std::string::npos) {
-        for (size_t i = 0; i < pos; ++i) {
-            if (server[i] >= 'A' && server[i] <= 'Z') server[i] = char(server[i] - 'A' + 'a');
-        }
-        size_t host_begin = pos + 3;
-        size_t host_end = server.find('/', host_begin);
-        if (host_end == std::string::npos) host_end = server.size();
-        for (size_t i = host_begin; i < host_end; ++i) {
-            if (server[i] >= 'A' && server[i] <= 'Z') server[i] = char(server[i] - 'A' + 'a');
-        }
-    }
-    return server;
-}
-
 static std::string ws_url(const std::string& server, const std::string& path, const std::string& query = {}) {
     std::string base = server;
     auto comma = base.find(',');
@@ -261,6 +233,8 @@ static bool parse_ws_url(const std::string& url, bool& secure, std::wstring& hos
 
 class Ws {
 public:
+    std::atomic<uint64_t> io{0};
+    uintptr_t desktop = 0;
     ~Ws() { close(); }
     bool open(const std::string& url, std::string& err) {
         bool secure = false;
@@ -290,6 +264,10 @@ public:
         return true;
     }
     bool send(const void* data, size_t len, bool binary) {
+        if (uint64_t link = io.load()) {
+            int sent = nx_io_write(link, data, len, binary);
+            if (sent) return sent > 0;
+        }
         if (!ws_) return false;
         std::lock_guard<std::mutex> lock(send_mu_);
         const unsigned char* p = (const unsigned char*)data;
@@ -345,64 +323,6 @@ private:
     HINTERNET session_ = nullptr, connect_ = nullptr, request_ = nullptr, ws_ = nullptr;
     std::mutex send_mu_;
 };
-
-static std::wstring identity_dir_wide() {
-    const char* env = std::getenv("RDEV_IDENTITY_DIR");
-    std::wstring dir;
-    if (env && env[0]) dir = wide_from_utf8(env);
-    else {
-        const char* appdata = std::getenv("APPDATA");
-        dir = wide_from_utf8(appdata && appdata[0] ? appdata : ".");
-        dir += L"\\rdev";
-    }
-    return dir;
-}
-
-static bool read_identity_file(const std::wstring& path, std::string& identity, std::string& proof) {
-    std::ifstream in(std::filesystem::path(path), std::ios::binary);
-    if (!in) return false;
-    std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
-    auto doc = tv::JsonDoc::parse(text);
-    if (!doc) return false;
-    identity = doc.root().str("deviceIdentity");
-    proof = doc.root().str("reconnectProof");
-    auto ok64 = [](const std::string& s) {
-        if (s.size() != 64) return false;
-        for (char c : s) if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'))) return false;
-        return true;
-    };
-    return ok64(identity) && ok64(proof);
-}
-
-static bool load_identity(const std::string& server, const std::string& client_id,
-                          std::string& identity, std::string& proof) {
-    std::wstring dir = identity_dir_wide();
-    std::error_code ec;
-    std::filesystem::create_directories(std::filesystem::path(dir), ec);
-    std::string normalized = normalize_endpoint(server);
-    std::string scope = normalized;
-    scope.push_back('\0');
-    scope += client_id;
-    std::string digest = sha256_bytes(scope.data(), scope.size());
-    if (digest.size() < 32) return false;
-    std::wstring path = dir + L"\\identity-" + wide_from_utf8(digest.substr(0, 32)) + L".json";
-    if (read_identity_file(path, identity, proof)) return true;
-    if (GetFileAttributesW(path.c_str()) != INVALID_FILE_ATTRIBUTES) return false;
-    identity = random_hex(32);
-    proof = random_hex(32);
-    if (identity.empty() || proof.empty()) return false;
-    std::string payload = "{\"deviceIdentity\":\"" + identity + "\",\"reconnectProof\":\"" + proof + "\"}";
-    HANDLE h = CreateFileW(path.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr);
-    if (h == INVALID_HANDLE_VALUE) {
-        if (GetLastError() == ERROR_FILE_EXISTS) return read_identity_file(path, identity, proof);
-        return false;
-    }
-    DWORD written = 0;
-    bool ok = WriteFile(h, payload.data(), (DWORD)payload.size(), &written, nullptr) &&
-              written == payload.size();
-    CloseHandle(h);
-    return ok;
-}
 
 struct TermSession {
     std::string id;
@@ -486,9 +406,9 @@ static void send_binary(Ws* ws, uint8_t type, const std::string& id, const void*
     (void)ws->send(frame.data(), frame.size(), true);
 }
 
-static void send_binary_offset(Ws* ws, uint8_t type, const std::string& id, int64_t offset,
+static bool send_binary_offset(Ws* ws, uint8_t type, const std::string& id, int64_t offset,
                                const void* data, size_t len) {
-    if (!ws || id.size() > 255) return;
+    if (!ws || id.size() > 255) return false;
     std::string frame;
     frame.resize(10 + id.size() + len);
     frame[0] = (char)type;
@@ -497,7 +417,7 @@ static void send_binary_offset(Ws* ws, uint8_t type, const std::string& id, int6
     uint64_t uoff = (uint64_t)offset;
     for (int i = 0; i < 8; ++i) frame[2 + id.size() + i] = (char)(uoff >> (56 - i * 8));
     if (len) std::memcpy(frame.data() + 10 + id.size(), data, len);
-    (void)ws->send(frame.data(), frame.size(), true);
+    return ws->send(frame.data(), frame.size(), true);
 }
 
 static void send_transfer_error(Ws* ws, const std::string& task, const std::string& path,
@@ -1092,7 +1012,10 @@ static void handle_download_sync(Ws* ws, const std::string& task, const std::str
         DWORD want = (DWORD)std::min<int64_t>((int64_t)buf.size(), read_len - sent);
         DWORD got = 0;
         if (!ReadFile(h, buf.data(), want, &got, nullptr) || got == 0) { ok = false; break; }
-        send_binary_offset(ws, 0x22, task, offset + sent, buf.data(), got);
+        if (!send_binary_offset(ws, 0x22, task, offset + sent, buf.data(), got)) {
+            CloseHandle(h);
+            return;
+        }
         sent += got;
     }
     CloseHandle(h);
@@ -1107,13 +1030,17 @@ static void handle_download_sync(Ws* ws, const std::string& task, const std::str
                   ",\"success\":true}");
 }
 
-static void handle_download(Runtime& rt, Ws* ws, const tv::JsonVal& root) {
+static void handle_download(Runtime& rt, Ws* ws, const tv::JsonVal& root, bool from_io) {
     std::string task = root.str("taskId");
     std::string path_utf8 = root.str("path");
     std::string expected = root.str("sha256");
     int64_t offset = root.i64("offset", 0);
     int64_t length = root.i64("length", 0);
     if (task.empty() || path_utf8.empty()) return;
+    if (from_io) {
+        handle_download_sync(ws, task, path_utf8, offset, length, expected);
+        return;
+    }
     std::lock_guard<std::mutex> lock(rt.mu);
     rt.download_threads.emplace_back([ws, task, path_utf8, offset, length, expected]() {
         handle_download_sync(ws, task, path_utf8, offset, length, expected);
@@ -2146,12 +2073,14 @@ static void handle_binary(Runtime& rt, Ws* ws, const std::string& raw) {
     }
 }
 
-static void handle_control_text(Runtime& rt, Ws* ws, const std::string& text) {
+static void handle_control_text(Runtime& rt, Ws* ws, const std::string& text, bool from_io = false) {
     auto doc = tv::JsonDoc::parse(text);
     if (!doc) return;
     auto root = doc.root();
     std::string type = root.str("type");
-    if (type == "new_session") {
+    if (ws->desktop && type.rfind("desktop_", 0) == 0) {
+        nx_desktop_handle(ws->desktop, text.data(), text.size());
+    } else if (type == "new_session") {
         start_terminal(rt, ws, root);
     } else if (type == "resize") {
         terminal_resize(rt, root.str("sessionId"), (int)root.i64("rows", 24), (int)root.i64("cols", 80));
@@ -2169,7 +2098,7 @@ static void handle_control_text(Runtime& rt, Ws* ws, const std::string& text) {
     } else if (type == "file_upload_end") {
         handle_upload_end(rt, ws, root);
     } else if (type == "file_download_start") {
-        handle_download(rt, ws, root);
+        handle_download(rt, ws, root, from_io);
     } else if (type == "file_transfer_cancel") {
         std::lock_guard<std::mutex> lock(rt.mu);
         auto it = rt.uploads.find(root.str("taskId"));
@@ -2307,7 +2236,7 @@ static void print_help() {
         "  --display-name NAME        Dashboard display name\n"
         "  --password, -p PASSWORD    Device/SSH password\n"
         "  --shell, -S SHELL          Shell for ConPTY (default: %%COMSPEC%%)\n"
-        "  --local-addr HOST:PORT     TailRemote local HTTP endpoint (default 127.0.0.1:7442)\n"
+        "  --local-addr HOST:PORT     Optional external TailRemote host (default: built-in RDev desktop)\n"
         "  --local-key KEY            TailRemote local key (env TAILREMOTE_LOCAL_KEY)\n"
         "  --reconnect-min DURATION   Reconnect floor (default 1s)\n"
         "  --reconnect-max DURATION   Reconnect ceiling (default 30s)\n"
@@ -2324,17 +2253,25 @@ static std::atomic<bool> g_stop{false};
 static BOOL WINAPI on_console_ctrl(DWORD) { g_stop.store(true); return TRUE; }
 
 static std::string register_json(const Runtime& rt) {
+    std::string desktop;
+    if (rt.local_addr.empty()) {
+        char* caps = nx_desktop_capabilities();
+        desktop = std::string("\"desktop\":") + caps + ",";
+        free(caps);
+    } else {
+        desktop = "\"nativeDesktop\":{\"supported\":true,\"backend\":\"tailremote\","
+           "\"version\":\"" TAILREMOTE_VERSION "\",\"platform\":\"windows\","
+           "\"displayServer\":\"windows\"},";
+    }
     return "{\"type\":\"register\",\"clientId\":\"" + json_escape(rt.client_id) +
            "\",\"displayName\":\"" + json_escape(rt.display_name) +
            "\",\"instanceId\":\"" + rt.instance_id +
            "\",\"deviceIdentity\":\"" + rt.identity + "\",\"reconnectProof\":\"" + rt.proof +
            "\",\"clientVersion\":\"nx/" TAILREMOTE_VERSION "\",\"clientOS\":\"windows\","
            "\"password\":\"" + json_escape(rt.password) +
-           "\",\"nativeDesktop\":{\"supported\":true,\"backend\":\"tailremote\","
-           "\"version\":\"" TAILREMOTE_VERSION "\",\"platform\":\"windows\","
-           "\"displayServer\":\"windows\"},"
+           "\"," + desktop +
            "\"fileOperations\":[\"create\",\"mkdir\",\"delete\",\"rename\",\"rename_directory\"],"
-           "\"canSelfUpdate\":true}";
+           "\"nativeIO\":true,\"canSelfUpdate\":true}";
 }
 
 int main(int argc, char** argv) {
@@ -2381,7 +2318,7 @@ int main(int argc, char** argv) {
     if (rt.password.empty()) rt.password = env_str("RDEV_PASSWORD");
     if (!shell_arg.empty()) rt.shell = shell_arg;
     else rt.shell = env_str("RDEV_SHELL");
-    if (rt.local_addr.empty()) rt.local_addr = "127.0.0.1:7442";
+
     if (rt.local_key.empty()) rt.local_key = env_str("TAILREMOTE_LOCAL_KEY");
     if (!min_set) { int ms = parse_duration_ms(env_str("RDEV_RECONNECT_MIN")); if (ms <= 0) ms = parse_duration_ms(env_str("RDEV_RECONNECT_DELAY")); if (ms > 0) rt.reconnect_min_ms = ms; }
     if (!max_set) { int ms = parse_duration_ms(env_str("RDEV_RECONNECT_MAX")); if (ms > 0) rt.reconnect_max_ms = ms; }
@@ -2391,19 +2328,25 @@ int main(int argc, char** argv) {
         print_help();
         return 1;
     }
-    if (rt.client_id.empty()) rt.client_id = default_client_id();
+    char identity[65], proof[65];
+    char* id = nx_identity(rt.server.c_str(), rt.client_id.c_str(), default_client_id().c_str(), identity, proof);
+    if (!id) {
+        std::fprintf(stderr, "failed to load RDev identity\n");
+        return 1;
+    }
+    rt.client_id = id;
+    free(id);
+    rt.identity = identity;
+    rt.proof = proof;
     if (rt.display_name.empty()) {
         char host[128] = {0}; DWORD n = sizeof(host);
         GetComputerNameA(host, &n);
         rt.display_name = host[0] ? host : rt.client_id;
     }
-    if (!load_identity(rt.server, rt.client_id, rt.identity, rt.proof)) {
-        std::fprintf(stderr, "failed to load RDev identity\n");
-        return 1;
-    }
     rt.instance_id = random_hex(16);
     std::printf("rdev-client-nx " TAILREMOTE_VERSION " (windows)\n");
-    std::printf("  Server: %s\n  ID: %s\n  Local host: %s\n", rt.server.c_str(), rt.client_id.c_str(), rt.local_addr.c_str());
+    std::printf("  Server: %s\n  ID: %s\n  Desktop: %s\n", rt.server.c_str(), rt.client_id.c_str(),
+                rt.local_addr.empty() ? "RDev" : rt.local_addr.c_str());
     std::fflush(stdout);
 
     int backoff = rt.reconnect_min_ms;
@@ -2423,6 +2366,7 @@ int main(int argc, char** argv) {
         bool registered = false;
         std::string assigned = rt.client_id;
         std::string fingerprint;
+        bool native_io = false;
         for (int tries = 0; tries < 50 && !g_stop.load(); ++tries) {
             std::string msg;
             int rc = ws.recv(msg);
@@ -2433,6 +2377,7 @@ int main(int argc, char** argv) {
                 std::string cid = doc.root().str("clientId");
                 if (!cid.empty()) assigned = cid;
                 fingerprint = doc.root().str("nativeQuicFingerprint");
+                native_io = doc.root().boolean("nativeIO");
                 registered = true;
                 break;
             }
@@ -2459,9 +2404,27 @@ int main(int argc, char** argv) {
             }
         });
         std::atomic<bool> tunnel_stop{false};
-        std::thread tt([&rt, &tunnel_stop, assigned, fingerprint]() {
-            tunnel_thread(rt, &tunnel_stop, assigned, fingerprint);
-        });
+        std::thread tt;
+        struct IOContext { Runtime& rt; Ws& ws; } context{rt, ws};
+        if (native_io) {
+            ws.io = nx_io_start(rt.server.c_str(), fingerprint.c_str(), assigned.c_str(),
+                                rt.identity.c_str(), rt.proof.c_str(), &context,
+                                [](void* ctx, const void* data, size_t len, int binary) {
+                auto& io = *static_cast<IOContext*>(ctx);
+                std::string msg(static_cast<const char*>(data), len);
+                if (binary) handle_binary(io.rt, &io.ws, msg);
+                else handle_control_text(io.rt, &io.ws, msg, true);
+            });
+        }
+        if (rt.local_addr.empty()) {
+            ws.desktop = nx_desktop_open(&ws, [](void* ctx, const void* data, size_t len, int binary) -> int {
+                return static_cast<Ws*>(ctx)->send(data, len, binary != 0);
+            });
+        } else {
+            tt = std::thread([&rt, &tunnel_stop, assigned, fingerprint]() {
+                tunnel_thread(rt, &tunnel_stop, assigned, fingerprint);
+            });
+        }
         while (!g_stop.load()) {
             std::string msg;
             int rc = ws.recv(msg);
@@ -2473,7 +2436,9 @@ int main(int argc, char** argv) {
         telemetry_stop.store(true);
         telemetry_thread.join();
         tunnel_stop.store(true);
-        tt.join();
+        if (tt.joinable()) tt.join();
+        nx_io_stop(ws.io.load());
+        if (ws.desktop) nx_desktop_close(ws.desktop);
         runtime_cleanup(rt);
         ws.close();
         if (g_stop.load()) break;

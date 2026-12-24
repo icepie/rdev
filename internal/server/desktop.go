@@ -95,6 +95,7 @@ type desktopBrowserConn struct {
 }
 
 type desktopWSHandler struct {
+	authorized *ClientConn
 	gws.BuiltinEventHandler
 	srv         *Server
 	adminBypass bool // valid admin token: skip device password
@@ -118,7 +119,7 @@ func (h *desktopWSHandler) OnOpen(socket *gws.Conn) {
 
 	bc := &desktopBrowserConn{srv: h.srv, socket: socket, deviceID: client.ID, client: client, request: desktopRequestFromSession(socket), frameCh: make(chan []byte, 60), done: make(chan struct{})}
 	socket.Session().Store("desktopConn", bc)
-	if client.Password != "" && !h.adminBypass {
+	if client.Password != "" && !h.adminBypass && h.authorized != client {
 		h.sendJSON(socket, desktopMsg{Op: "auth", Device: client.ID, Message: "device password required"})
 		return
 	}
@@ -785,9 +786,12 @@ func (s *Server) HandleDesktopWS(w http.ResponseWriter, r *http.Request) {
 	if !requireOrigin(w, r) {
 		return
 	}
-	deviceID := r.URL.Query().Get("device")
+	s.serveDesktopWS(w, r, r.URL.Query().Get("device"), nil)
+}
+
+func (s *Server) serveDesktopWS(w http.ResponseWriter, r *http.Request, deviceID string, authorized *ClientConn) {
 	request := desktopRequestFromQuery(r)
-	upgrader := gws.NewUpgrader(&desktopWSHandler{srv: s, adminBypass: s.deviceAuthBypassed(r)}, &gws.ServerOption{
+	upgrader := gws.NewUpgrader(&desktopWSHandler{srv: s, adminBypass: s.deviceAuthBypassed(r), authorized: authorized}, &gws.ServerOption{
 		ReadMaxPayloadSize: 1024 * 1024,
 		ParallelGolimit:    runtime.GOMAXPROCS(0),
 		Authorize: func(r *http.Request, session gws.SessionStorage) bool {
