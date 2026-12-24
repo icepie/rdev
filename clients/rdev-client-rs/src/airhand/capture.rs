@@ -628,8 +628,17 @@ mod linux_x11 {
                         acc.1 = add(acc.1, d);
                         while acc.1.abs() >= WHEEL_STEP {
                             let btn = if acc.1 < 0.0 { 4 } else { 5 };
-                            let _ = conn.xtest_fake_input(BUTTON_PRESS, btn, 0, root, abs_x, abs_y, 0);
-                            let _ = conn.xtest_fake_input(BUTTON_RELEASE, btn, 0, root, abs_x, abs_y, 0);
+                            let _ =
+                                conn.xtest_fake_input(BUTTON_PRESS, btn, 0, root, abs_x, abs_y, 0);
+                            let _ = conn.xtest_fake_input(
+                                BUTTON_RELEASE,
+                                btn,
+                                0,
+                                root,
+                                abs_x,
+                                abs_y,
+                                0,
+                            );
                             acc.1 -= WHEEL_STEP * acc.1.signum();
                         }
                     }
@@ -642,8 +651,17 @@ mod linux_x11 {
                         acc.0 = add(acc.0, d);
                         while acc.0.abs() >= WHEEL_STEP {
                             let btn = if acc.0 < 0.0 { 6 } else { 7 };
-                            let _ = conn.xtest_fake_input(BUTTON_PRESS, btn, 0, root, abs_x, abs_y, 0);
-                            let _ = conn.xtest_fake_input(BUTTON_RELEASE, btn, 0, root, abs_x, abs_y, 0);
+                            let _ =
+                                conn.xtest_fake_input(BUTTON_PRESS, btn, 0, root, abs_x, abs_y, 0);
+                            let _ = conn.xtest_fake_input(
+                                BUTTON_RELEASE,
+                                btn,
+                                0,
+                                root,
+                                abs_x,
+                                abs_y,
+                                0,
+                            );
                             acc.0 -= WHEEL_STEP * acc.0.signum();
                         }
                     }
@@ -992,7 +1010,11 @@ mod windows_gdi {
                 if ev.delta_y != 0.0 {
                     let raw = (-ev.delta_y * 1.2).round() as i32;
                     let delta = if raw == 0 {
-                        if ev.delta_y < 0.0 { 30 } else { -30 }
+                        if ev.delta_y < 0.0 {
+                            30
+                        } else {
+                            -30
+                        }
                     } else {
                         raw.clamp(-600, 600)
                     };
@@ -1001,7 +1023,11 @@ mod windows_gdi {
                 if ev.delta_x != 0.0 {
                     let raw = (ev.delta_x * 1.2).round() as i32;
                     let delta = if raw == 0 {
-                        if ev.delta_x > 0.0 { 30 } else { -30 }
+                        if ev.delta_x > 0.0 {
+                            30
+                        } else {
+                            -30
+                        }
                     } else {
                         raw.clamp(-600, 600)
                     };
@@ -1347,15 +1373,15 @@ mod macos_cg {
 
     fn modifier_flag_for_keycode(kc: u16) -> u64 {
         match kc {
-            56 => FLAG_SHIFT | 0x02,      // ShiftLeft
-            60 => FLAG_SHIFT | 0x04,      // ShiftRight
-            59 => FLAG_CONTROL | 0x01,    // ControlLeft
-            62 => FLAG_CONTROL | 0x2000,  // ControlRight
-            58 => FLAG_OPTION | 0x20,     // AltLeft / OptionLeft
-            61 => FLAG_OPTION | 0x40,     // AltRight / OptionRight
-            55 => FLAG_COMMAND | 0x08,    // MetaLeft / CommandLeft
-            54 => FLAG_COMMAND | 0x10,    // MetaRight / CommandRight
-            63 => FLAG_FN,                // Fn
+            56 => FLAG_SHIFT | 0x02,     // ShiftLeft
+            60 => FLAG_SHIFT | 0x04,     // ShiftRight
+            59 => FLAG_CONTROL | 0x01,   // ControlLeft
+            62 => FLAG_CONTROL | 0x2000, // ControlRight
+            58 => FLAG_OPTION | 0x20,    // AltLeft / OptionLeft
+            61 => FLAG_OPTION | 0x40,    // AltRight / OptionRight
+            55 => FLAG_COMMAND | 0x08,   // MetaLeft / CommandLeft
+            54 => FLAG_COMMAND | 0x10,   // MetaRight / CommandRight
+            63 => FLAG_FN,               // Fn
             _ => 0,
         }
     }
@@ -1386,7 +1412,8 @@ mod macos_cg {
         fn event_source(&mut self) -> *mut c_void {
             if self.source_ptr == 0 {
                 unsafe {
-                    let s = CGEventSourceCreate(0 /* kCGEventSourceStateCombinedSessionState */);
+                    let s =
+                        CGEventSourceCreate(0 /* kCGEventSourceStateCombinedSessionState */);
                     if !s.is_null() {
                         CGEventSourceSetLocalEventsSuppressionInterval(s, 0.0);
                         self.source_ptr = s as usize;
