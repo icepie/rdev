@@ -374,6 +374,12 @@ void tr_input_key(tr_input_t *in, const char *dom_code, bool down, uint8_t mods)
         return;
     }
 
+#ifdef TAILREMOTE_HAS_X11
+    if (in->x11) {
+        tr_x11_input_key(in->x11, keycode, down, mods);
+        return;
+    }
+#endif
     pthread_mutex_lock(&in->lock);
     tr_input_sync_events_locked(in, false, true);
     if (in->vkbd && in->display) {
@@ -444,6 +450,12 @@ void tr_input_text(tr_input_t *in, const char *utf8_text) {
         return;
     }
 
+#ifdef TAILREMOTE_HAS_X11
+    if (in->x11) {
+        tr_x11_input_text(in->x11, utf8_text);
+        return;
+    }
+#endif
     pthread_mutex_lock(&in->lock);
     tr_input_sync_events_locked(in, false, true);
     if (in->vkbd && in->display) {

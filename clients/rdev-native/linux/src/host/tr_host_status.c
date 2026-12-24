@@ -59,7 +59,8 @@ static char *build_status_json(tr_host_t *host, const tailhttp_req_t *req, bool 
     bool hevc = tr_encoder_supports_hevc();
     bool cap_vdisp = tr_capture_supports_virtual_display();
     bool cap_modes = cap_vdisp;
-    if (!cap_vdisp && tr_capture_detect_backend() == TR_CAPTURE_BACKEND_PORTAL) {
+    tr_capture_backend_t backend = tr_capture_detect_backend();
+    if (!cap_vdisp && backend == TR_CAPTURE_BACKEND_PORTAL) {
         tr_portal_vdisp_caps_t pcaps = tr_portal_detect_vdisp_caps();
         cap_vdisp = pcaps.virtual_displays;
         cap_modes = pcaps.display_modes;
@@ -85,6 +86,7 @@ static char *build_status_json(tr_host_t *host, const tailhttp_req_t *req, bool 
 
     tr_jb_kv_bool(&jb, "sameDevice", local && !host->cfg.allow_local_offer);
     tr_jb_kv_bool(&jb, "localSettings", local);
+    if (backend == TR_CAPTURE_BACKEND_X11) tr_jb_kv_str(&jb, "desktopBackend", "x11");
 
     tr_jb_kv_arr_begin(&jb, "displays");
     for (int i = 0; i < disp_count; ++i) {

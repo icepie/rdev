@@ -12,6 +12,7 @@ typedef enum {
     TR_CAPTURE_BACKEND_NONE   = 0,
     TR_CAPTURE_BACKEND_WLR    = 1,
     TR_CAPTURE_BACKEND_PORTAL = 2,
+    TR_CAPTURE_BACKEND_X11    = 3,
 } tr_capture_backend_t;
 
 typedef struct tr_portal_session tr_portal_session_t;

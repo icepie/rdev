@@ -1,5 +1,9 @@
 #include "tr_input.h"
 #include "tr_proc.h"
+#include "x11/tr_clipboard_x11.h"
+#ifdef TAILREMOTE_HAS_X11
+#include "x11/tr_x11.h"
+#endif
 
 #include <errno.h>
 #include <fcntl.h>
@@ -118,12 +122,28 @@ static bool mime_list_contains(const char *list, const char *target) {
     return false;
 }
 
+const char *tr_clipboard_pick_mime(const char *types, const char *hint, size_t cap, bool x11) {
+    if (mime_list_contains(types, "x-kde-passwordManagerHint")) return NULL;
+    if (hint && cap && hint[0] && mime_list_contains(types, hint)) return hint;
+    const char *preferred[] = {"text/plain;charset=utf-8", "text/plain", "UTF8_STRING", "image/png"};
+    for (size_t i = 0; i < sizeof(preferred) / sizeof(preferred[0]); ++i) {
+        if (mime_list_contains(types, preferred[i])) return preferred[i];
+    }
+    if (x11 && mime_list_contains(types, "STRING")) return "STRING";
+    if (x11 && mime_list_contains(types, "TEXT")) return "TEXT";
+    return NULL;
+}
+
 int tr_clipboard_read(char *mime_out, size_t mime_cap, uint8_t **data_out, size_t *len_out) {
     if (!data_out || !len_out) {
         return -1;
     }
     *data_out = NULL;
     *len_out = 0;
+
+#ifdef TAILREMOTE_HAS_X11
+    if (tr_x11_active()) return tr_clipboard_x11_read(mime_out, mime_cap, data_out, len_out);
+#endif
 
     /* Probe advertised MIME types first */
     const char *list_argv[] = { "wl-paste", "--list-types", NULL };
@@ -138,19 +158,7 @@ int tr_clipboard_read(char *mime_out, size_t mime_cap, uint8_t **data_out, size_
             free(types_buf);
             return -1;
         }
-        /* Respect caller's pre-filled MIME hint if available */
-        if (mime_out && mime_cap > 0 && mime_out[0] != '\0' &&
-            mime_list_contains(types_str, mime_out)) {
-            chosen_mime = mime_out;
-        } else if (mime_list_contains(types_str, "text/plain;charset=utf-8")) {
-            chosen_mime = "text/plain;charset=utf-8";
-        } else if (mime_list_contains(types_str, "text/plain")) {
-            chosen_mime = "text/plain";
-        } else if (mime_list_contains(types_str, "UTF8_STRING")) {
-            chosen_mime = "UTF8_STRING";
-        } else if (mime_list_contains(types_str, "image/png")) {
-            chosen_mime = "image/png";
-        }
+        chosen_mime = tr_clipboard_pick_mime(types_str, mime_out, mime_cap, false);
     }
 
     char mime_copy[128] = { 0 };
@@ -201,6 +209,9 @@ int tr_clipboard_write(const char *mime, const uint8_t *data, size_t len) {
         return -1;
     }
 
+#ifdef TAILREMOTE_HAS_X11
+    if (tr_x11_active()) return tr_clipboard_x11_write(mime, data, len);
+#endif
     char mime_buf[128];
     if (mime && mime[0] != '\0') {
         snprintf(mime_buf, sizeof(mime_buf), "%s", mime);

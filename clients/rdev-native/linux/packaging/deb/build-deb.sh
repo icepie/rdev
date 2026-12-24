@@ -156,7 +156,7 @@ fi
 if [[ -n "$SHLIBS_DEPENDS" ]]; then
     DEPENDS="${SHLIBS_DEPENDS}, ${DLOPEN_DEPENDS}"
 else
-    DEPENDS="libc6, libssl3t64 | libssl3, libwayland-client0, libpipewire-0.3-0t64 | libpipewire-0.3-0, libsystemd0, libei1, ${DLOPEN_DEPENDS}"
+    DEPENDS="libc6, libssl3t64 | libssl3, libwayland-client0, libpipewire-0.3-0t64 | libpipewire-0.3-0, libsystemd0, libei1, libx11-6, libxext6, libxtst6, libxrandr2, libxfixes3, libxdamage1, ${DLOPEN_DEPENDS}"
 fi
 
 if [[ "$ARCH" == "amd64" ]]; then

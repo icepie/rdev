@@ -3,6 +3,9 @@
 #endif
 
 #include "tr_capture_internal.h"
+#ifdef TAILREMOTE_HAS_X11
+#include "x11/tr_x11.h"
+#endif
 #include "wlr-screencopy-unstable-v1-client-protocol.h"
 
 #include <errno.h>
@@ -445,7 +448,8 @@ int tr_capture_start(tr_capture_t *cap) {
     atomic_store(&cap->stop_req, false);
     atomic_store(&cap->active, true);
 
-    if (tr_capture_detect_backend() == TR_CAPTURE_BACKEND_PORTAL) {
+    tr_capture_backend_t backend = tr_capture_detect_backend();
+    if (backend == TR_CAPTURE_BACKEND_PORTAL) {
         bool want_virtual = tr_portal_virtual_is_id(cap->display_id);
         uint32_t req_w = 0u, req_h = 0u;
         tr_portal_session_t *ps = want_virtual
@@ -474,7 +478,11 @@ int tr_capture_start(tr_capture_t *cap) {
         return 0;
     }
 
-    if (pthread_create(&cap->thread, NULL, capture_thread_main, cap) != 0) {
+    void *(*capture_main)(void *) = capture_thread_main;
+#ifdef TAILREMOTE_HAS_X11
+    if (backend == TR_CAPTURE_BACKEND_X11) capture_main = tr_x11_capture_main;
+#endif
+    if (pthread_create(&cap->thread, NULL, capture_main, cap) != 0) {
         atomic_store(&cap->active, false);
         return -1;
     }

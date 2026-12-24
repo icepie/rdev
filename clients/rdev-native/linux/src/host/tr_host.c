@@ -1,4 +1,7 @@
 #include "tr_host_internal.h"
+#ifdef TAILREMOTE_HAS_X11
+#include "x11/tr_clipboard_x11.h"
+#endif
 #include "tr_serve_error_log.h"
 #include "tr_settings.h"
 #include "wol/tr_wol.h"
@@ -695,6 +698,9 @@ void tr_host_destroy(tr_host_t *host) {
     tr_host_stop(host);
     if (host->input) tr_input_destroy(host->input);
     if (host->transfer) tr_transfer_destroy(host->transfer);
+#ifdef TAILREMOTE_HAS_X11
+    tr_clipboard_x11_shutdown();
+#endif
     pthread_cond_destroy(&host->reaper_cv);
     pthread_mutex_destroy(&host->reaper_mu);
     pthread_mutex_destroy(&host->sleep_inhibit_mu);

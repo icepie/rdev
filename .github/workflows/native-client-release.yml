@@ -23,7 +23,8 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y cmake ninja-build pkg-config libssl-dev \
             libwayland-dev wayland-protocols libpipewire-0.3-dev libsystemd-dev \
-            libei-dev libxkbcommon-dev
+            libei-dev libxkbcommon-dev libx11-dev libxext-dev libxtst-dev \
+            libxrandr-dev libxfixes-dev libxdamage-dev
       - name: Build
         run: |
           cmake -S clients/rdev-native/linux -B build-native -G Ninja -DCMAKE_BUILD_TYPE=Release

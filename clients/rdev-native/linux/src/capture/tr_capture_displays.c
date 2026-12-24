@@ -3,6 +3,9 @@
 #endif
 
 #include "tr_capture_internal.h"
+#ifdef TAILREMOTE_HAS_X11
+#include "x11/tr_x11.h"
+#endif
 #include "tr_json.h"
 #include "util/tr_hypr.h"
 #include "xdg-output-unstable-v1-client-protocol.h"
@@ -24,6 +27,9 @@ static bool has_hyprland_sig(void) {
 }
 
 bool tr_capture_supports_virtual_display(void) {
+#ifdef TAILREMOTE_HAS_X11
+    if (tr_x11_active()) return false;
+#endif
     return has_hyprland_sig() || tr_capture_has_sway_sock();
 }
 
@@ -385,6 +391,9 @@ int tr_capture_list_displays(tr_display_t *out, int max_out) {
     if (!out || max_out <= 0) {
         return -1;
     }
+#ifdef TAILREMOTE_HAS_X11
+    if (tr_x11_active()) return tr_x11_list_displays(out, max_out);
+#endif
     if (has_hyprland_sig()) {
         int n = list_displays_hypr(out, max_out);
         if (n >= 0) {
@@ -552,6 +561,12 @@ static bool json_has_dpms_off(const char *json, size_t json_len) {
 }
 
 void tr_capture_wake_dpms(void) {
+#ifdef TAILREMOTE_HAS_X11
+    if (tr_x11_active()) {
+        tr_x11_wake_dpms();
+        return;
+    }
+#endif
     if (!has_hyprland_sig()) {
         if (tr_capture_has_sway_sock()) {
             tr_capture_sway_wake_dpms();

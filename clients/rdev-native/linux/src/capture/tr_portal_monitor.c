@@ -3,6 +3,9 @@
 #endif
 
 #include "tr_portal_internal.h"
+#ifdef TAILREMOTE_HAS_X11
+#include "x11/tr_x11.h"
+#endif
 #include "xdg-output-unstable-v1-client-protocol.h"
 
 #include <errno.h>
@@ -53,6 +56,9 @@ tr_capture_backend_t tr_capture_select_backend(bool has_wlr_screencopy, bool has
 }
 
 tr_capture_backend_t tr_capture_detect_backend(void) {
+#ifdef TAILREMOTE_HAS_X11
+    if (tr_x11_active()) return TR_CAPTURE_BACKEND_X11;
+#endif
     struct wl_display *dpy = wl_display_connect(NULL);
     if (!dpy) {
         return TR_CAPTURE_BACKEND_NONE;

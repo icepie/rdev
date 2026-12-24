@@ -5,6 +5,7 @@
 - 复制提交：`f35f2523b973c085f096e1505306072e11428e99`
 - 复制日期：2026-12-24
 - 复制方式：`git archive` 导出上游全部跟踪文件，不含上游 `.git`
+- X11 支持移植自 [TailRemote #169](https://github.com/LewisOrton/tailremote/issues/169) 中的 [gooob5/tailremote v2.2.1](https://github.com/gooob5/tailremote/tree/71703160a9ce21c2f13294ca4739c13bb0eb9486)，原始 X11 实现为 `99f035b`。RDev 复用现有采集线程、帧率控制、键位映射和 UTF-8 解码，新增 RandR 显示器枚举、X11 画面采集、XTest 输入和 ICCCM 剪贴板。
 
 ## 客户端在 TailRemote 原生源码中的改动
 

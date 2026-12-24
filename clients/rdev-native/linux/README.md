@@ -43,8 +43,21 @@ May work via standard Wayland protocols, without per-compositor guarantees:
 
 ### Not Supported
 
-- **X11 sessions** (Wayland only).
 - Legacy distributions without PipeWire and `xdg-desktop-portal`.
+
+## X11 in RDev NX
+
+In an Xorg login, run the NX host in the desktop user's session with `DISPLAY`
+and the session's X authority. The host uses RandR for monitor selection,
+MIT-SHM or XGetImage for capture, XTest for input and ICCCM for clipboard
+sharing. Virtual displays and display mode changes require a supported Wayland
+compositor. A Wayland session continues to use its existing capture and input
+backends even when Xwayland exports `DISPLAY`.
+
+X11 is enabled by default. On Debian and Ubuntu, install `libx11-dev`,
+`libxext-dev`, `libxtst-dev`, `libxrandr-dev`, `libxfixes-dev` and
+`libxdamage-dev`. For a Wayland-only build, configure CMake with
+`-DTAILREMOTE_ENABLE_X11=OFF`.
 
 ## Requesting New Distros or Compositors
 

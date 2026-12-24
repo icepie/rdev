@@ -60,7 +60,23 @@ typedef struct tr_input_output {
     char xdg_name[64];
 } tr_input_output_t;
 
+#ifdef TAILREMOTE_HAS_X11
+typedef struct tr_x11_input tr_x11_input_t;
+tr_x11_input_t *tr_x11_input_create(const char *display_id);
+void tr_x11_input_set_output(tr_x11_input_t *x, const char *display_id);
+void tr_x11_input_move(tr_x11_input_t *x, double nx, double ny);
+void tr_x11_input_button(tr_x11_input_t *x, uint32_t idx, bool down);
+void tr_x11_input_wheel(tr_x11_input_t *x, double dx, double dy);
+void tr_x11_input_key(tr_x11_input_t *x, uint32_t k, bool down, uint8_t mods);
+void tr_x11_input_text(tr_x11_input_t *x, const char *utf8);
+void tr_x11_input_release_all(tr_x11_input_t *x);
+void tr_x11_input_destroy(tr_x11_input_t *x);
+#endif
+
 struct tr_input {
+#ifdef TAILREMOTE_HAS_X11
+    tr_x11_input_t *x11;
+#endif
     pthread_mutex_t lock;
 
     struct wl_display *display;

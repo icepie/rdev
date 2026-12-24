@@ -34,6 +34,10 @@ find_program(WAYLAND_SCANNER wayland-scanner REQUIRED)
 pkg_check_modules(PIPEWIRE QUIET IMPORTED_TARGET libpipewire-0.3)
 pkg_check_modules(SYSTEMD QUIET IMPORTED_TARGET libsystemd)
 pkg_check_modules(LIBEI QUIET IMPORTED_TARGET libei-1.0>=1.1)
+option(TAILREMOTE_ENABLE_X11 "Build the X11 desktop backend" ON)
+if(TAILREMOTE_ENABLE_X11)
+  pkg_check_modules(X11DEPS REQUIRED IMPORTED_TARGET x11 xext xtst xrandr xfixes xdamage)
+endif()
 
 set(TR_WL_GENERATED_HDRS "")
 set(TR_WL_GENERATED_SRCS "")
@@ -244,6 +248,17 @@ target_link_libraries(tailremote PRIVATE
   pthread
   m
 )
+if(TAILREMOTE_ENABLE_X11)
+  target_sources(tailremote PRIVATE
+    src/x11/tr_x11.c
+    src/x11/tr_x11_util.c
+    src/x11/tr_clipboard_x11.c
+    src/capture/tr_capture_x11.c
+    src/input/tr_input_x11.c
+  )
+  target_compile_definitions(tailremote PRIVATE TAILREMOTE_HAS_X11=1)
+  target_link_libraries(tailremote PRIVATE PkgConfig::X11DEPS)
+endif()
 if(PIPEWIRE_FOUND)
   target_compile_definitions(tailremote PRIVATE TAILREMOTE_HAS_PIPEWIRE=1)
   target_link_libraries(tailremote PRIVATE PkgConfig::PIPEWIRE)
@@ -258,6 +273,13 @@ endif()
 
 include(CTest)
 if(BUILD_TESTING)
+  if(TAILREMOTE_ENABLE_X11)
+    add_executable(test_x11 tests/test_x11.c src/x11/tr_x11.c src/x11/tr_x11_util.c)
+    target_include_directories(test_x11 PRIVATE include src)
+    target_compile_definitions(test_x11 PRIVATE TAILREMOTE_HAS_X11=1)
+    target_link_libraries(test_x11 PRIVATE PkgConfig::X11DEPS pthread m)
+    add_test(NAME test_x11 COMMAND test_x11)
+  endif()
   add_executable(test_input_xkb
     tests/test_input_xkb.c
     src/input/tr_input_xkb.c
