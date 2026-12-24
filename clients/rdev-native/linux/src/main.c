@@ -871,7 +871,7 @@ static int cmd_panel(int argc, char **argv) {
 int main(int argc, char **argv) {
     const char *prog = argv[0] ? strrchr(argv[0], '/') : NULL;
     prog = prog ? prog + 1 : (argv[0] ? argv[0] : "");
-    if (strcmp(prog, "rdev-client-nx") == 0) {
+    if (strcmp(prog, "rdev-client-nx") == 0 || strncmp(prog, "rdev-native-", 12) == 0) {
         if (argc >= 2 && (strcmp(argv[1], "status") == 0 || strcmp(argv[1], "panel") == 0)) {
             if (strcmp(argv[1], "status") == 0) return cmd_status(argc - 2, argv + 2);
             return cmd_panel(argc - 2, argv + 2);

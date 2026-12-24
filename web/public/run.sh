@@ -596,7 +596,14 @@ if [ "$OS" = "android" ] && [ -z "$RDEV_SHELL" ]; then
 fi
 
 if [ "$RDEV_CLIENT" = "nx" ]; then
-    set -- --server "$RDEV_SERVER"
+    # Linux NX binaries also accept top-level flags, but older releases
+    # dispatch on argv[1] and only enter RDev mode through the 'rdev'
+    # subcommand; keep the script compatible with both.
+    if [ "$OS" = "linux" ]; then
+        set -- rdev --server "$RDEV_SERVER"
+    else
+        set -- --server "$RDEV_SERVER"
+    fi
     [ -n "$RDEV_ID" ] && set -- "$@" --id "$RDEV_ID"
     [ -n "$RDEV_PASSWORD" ] && set -- "$@" --password "$RDEV_PASSWORD"
 elif [ "$RDEV_CLIENT" = "rs" ]; then
