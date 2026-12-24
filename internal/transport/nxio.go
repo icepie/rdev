@@ -147,3 +147,16 @@ func (s *NXStream) Abort() {
 	s.CancelRead(1)
 	s.CancelWrite(1)
 }
+
+func NXTelemetrySample(typ protocol.MessageType) bool {
+	switch typ {
+	case protocol.MsgHostProfile, protocol.MsgHostMetrics, protocol.MsgHostInspectResult:
+		return true
+	default:
+		return false
+	}
+}
+
+func NXTelemetryCommand(typ protocol.MessageType) bool {
+	return typ == protocol.MsgMetricsSubscribe || typ == protocol.MsgHostInspect
+}

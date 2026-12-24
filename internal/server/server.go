@@ -74,34 +74,35 @@ var (
 
 // ClientConn represents a connected client device
 type ClientConn struct {
-	nativeIO          atomic.Pointer[nativeIO]
-	supportsNativeIO  bool
-	ID                string
-	DisplayName       string
-	RequestedID       string
-	InstanceID        string
-	DeviceIdentity    string
-	ReconnectProof    string
-	Version           string
-	OS                string
-	RemoteIP          string
-	Geo               *geoip.Info
-	Conn              *gws.Conn
-	Transport         DeviceTransport
-	ConnectedAt       time.Time
-	Password          string
-	Sessions          map[string]*ProxySession
-	Forwards          map[string]*ProxyForward
-	FileOperations    []string
-	FileRTC           bool
-	TerminalRTC       bool
-	Desktop           *protocol.DesktopCapabilities
-	NativeDesktop     *protocol.NativeDesktopCapabilities
-	ConfinedDownloads bool
-	CanSelfUpdate     bool
-	Telemetry         *deviceTelemetry
-	writeMu           sync.Mutex
-	mu                sync.Mutex
+	nativeIO                atomic.Pointer[nativeIO]
+	supportsNativeIO        bool
+	supportsNativeTelemetry bool
+	ID                      string
+	DisplayName             string
+	RequestedID             string
+	InstanceID              string
+	DeviceIdentity          string
+	ReconnectProof          string
+	Version                 string
+	OS                      string
+	RemoteIP                string
+	Geo                     *geoip.Info
+	Conn                    *gws.Conn
+	Transport               DeviceTransport
+	ConnectedAt             time.Time
+	Password                string
+	Sessions                map[string]*ProxySession
+	Forwards                map[string]*ProxyForward
+	FileOperations          []string
+	FileRTC                 bool
+	TerminalRTC             bool
+	Desktop                 *protocol.DesktopCapabilities
+	NativeDesktop           *protocol.NativeDesktopCapabilities
+	ConfinedDownloads       bool
+	CanSelfUpdate           bool
+	Telemetry               *deviceTelemetry
+	writeMu                 sync.Mutex
+	mu                      sync.Mutex
 }
 
 // clientOS reports a canonical GOOS name, falling back to desktop metadata
@@ -326,30 +327,31 @@ func (h *wsHandler) handleRegister(socket *gws.Conn, msg *protocol.Message) {
 	clientID = assignedID
 	instanceID := strings.TrimSpace(msg.InstanceID)
 	client := &ClientConn{
-		ID:                clientID,
-		DisplayName:       strings.TrimSpace(msg.DisplayName),
-		RequestedID:       clientID,
-		InstanceID:        instanceID,
-		DeviceIdentity:    identity,
-		ReconnectProof:    msg.ReconnectProof,
-		Version:           msg.ClientVersion,
-		OS:                msg.ClientOS,
-		RemoteIP:          remoteIPStr,
-		Geo:               h.srv.lookupClientGeo(remoteIPStr),
-		Conn:              socket,
-		Transport:         &wsDeviceTransport{conn: socket},
-		ConnectedAt:       time.Now(),
-		Password:          msg.Password,
-		Desktop:           cloneDesktopCapabilities(msg.DesktopCapabilities),
-		NativeDesktop:     cloneNativeDesktopCapabilities(msg.NativeDesktop),
-		supportsNativeIO:  msg.NativeIO && strings.HasPrefix(msg.ClientVersion, "nx/"),
-		FileOperations:    append([]string(nil), msg.FileOperations...),
-		FileRTC:           msg.FileRTC,
-		TerminalRTC:       msg.TerminalRTC,
-		ConfinedDownloads: msg.ConfinedDownloads,
-		CanSelfUpdate:     msg.CanSelfUpdate,
-		Sessions:          make(map[string]*ProxySession),
-		Forwards:          make(map[string]*ProxyForward),
+		ID:                      clientID,
+		DisplayName:             strings.TrimSpace(msg.DisplayName),
+		RequestedID:             clientID,
+		InstanceID:              instanceID,
+		DeviceIdentity:          identity,
+		ReconnectProof:          msg.ReconnectProof,
+		Version:                 msg.ClientVersion,
+		OS:                      msg.ClientOS,
+		RemoteIP:                remoteIPStr,
+		Geo:                     h.srv.lookupClientGeo(remoteIPStr),
+		Conn:                    socket,
+		Transport:               &wsDeviceTransport{conn: socket},
+		ConnectedAt:             time.Now(),
+		Password:                msg.Password,
+		Desktop:                 cloneDesktopCapabilities(msg.DesktopCapabilities),
+		NativeDesktop:           cloneNativeDesktopCapabilities(msg.NativeDesktop),
+		supportsNativeIO:        msg.NativeIO && strings.HasPrefix(msg.ClientVersion, "nx/"),
+		supportsNativeTelemetry: msg.NativeTelemetry && msg.NativeIO && strings.HasPrefix(msg.ClientVersion, "nx/"),
+		FileOperations:          append([]string(nil), msg.FileOperations...),
+		FileRTC:                 msg.FileRTC,
+		TerminalRTC:             msg.TerminalRTC,
+		ConfinedDownloads:       msg.ConfinedDownloads,
+		CanSelfUpdate:           msg.CanSelfUpdate,
+		Sessions:                make(map[string]*ProxySession),
+		Forwards:                make(map[string]*ProxyForward),
 	}
 
 	old, assignedID, duplicate := h.srv.registerClient(client)
@@ -376,6 +378,7 @@ func (h *wsHandler) handleRegister(socket *gws.Conn, msg *protocol.Message) {
 	client.Send(&protocol.Message{
 		NativeQUICFingerprint: h.srv.nativeQUICFingerprint(client),
 		NativeIO:              client.supportsNativeIO,
+		NativeTelemetry:       client.supportsNativeTelemetry,
 		Type:                  protocol.MsgRegister,
 		ClientID:              assignedID,
 		InstanceID:            instanceID,

@@ -368,6 +368,7 @@ struct ListenerF {
 
 struct Runtime {
     std::string server, client_id, password, display_name, identity, proof, instance_id;
+    uint64_t telemetry_collector = 0;
     std::string shell, local_addr, local_key;
     int reconnect_min_ms = 1000;
     int reconnect_max_ms = 30000;
@@ -381,10 +382,6 @@ struct Runtime {
     int telemetry_interval_ms = 15000;
     bool telemetry_detail = false;
     int64_t telemetry_next_ms = 0;
-    uint64_t prev_cpu_idle = 0, prev_cpu_kernel = 0, prev_cpu_user = 0;
-    uint64_t prev_net_rx = 0, prev_net_tx = 0;
-    int64_t prev_net_ms = 0;
-    bool telemetry_prev = false;
     std::unordered_map<std::string, std::shared_ptr<ForwardF>> forwards;
     std::unordered_map<std::string, std::shared_ptr<ListenerF>> listeners;
     std::vector<std::thread> download_threads;
@@ -1358,245 +1355,22 @@ static int64_t unix_ms_now() {
     return duration_cast<milliseconds>(system_clock::now().time_since_epoch()).count();
 }
 
-static std::string iso_now() {
-    time_t now = time(nullptr);
-    struct tm tmv{};
-    struct tm *p = std::gmtime(&now);
-    if (p) tmv = *p;
-    char buf[32];
-    std::strftime(buf, sizeof(buf), "%Y-%m-%dT%H:%M:%SZ", &tmv);
-    return buf;
-}
-
-static uint64_t filetime_u64(const FILETIME& ft) {
-    return ((uint64_t)ft.dwHighDateTime << 32) | ft.dwLowDateTime;
-}
-
-static void win_cpu_times(uint64_t& idle, uint64_t& kernel, uint64_t& user) {
-    FILETIME i{}, k{}, u{};
-    if (GetSystemTimes(&i, &k, &u)) {
-        idle = filetime_u64(i);
-        kernel = filetime_u64(k);
-        user = filetime_u64(u);
-    } else {
-        idle = kernel = user = 0;
-    }
-}
-
-static void win_net_totals(uint64_t& rx, uint64_t& tx) {
-    rx = tx = 0;
-    MIB_IF_TABLE2* table = nullptr;
-    if (GetIfTable2(&table) != NO_ERROR || !table) return;
-    for (ULONG i = 0; i < table->NumEntries; ++i) {
-        const MIB_IF_ROW2& row = table->Table[i];
-        if (row.Type == IF_TYPE_SOFTWARE_LOOPBACK) continue;
-        if (row.OperStatus != IfOperStatusUp) continue;
-        rx += row.InOctets;
-        tx += row.OutOctets;
-    }
-    FreeMibTable(table);
-}
-
-static std::string reg_string(HKEY root, const wchar_t* subkey, const wchar_t* value) {
-    HKEY key = nullptr;
-    if (RegOpenKeyExW(root, subkey, 0, KEY_READ, &key) != ERROR_SUCCESS) return {};
-    wchar_t buf[512];
-    DWORD size = sizeof(buf);
-    DWORD type = 0;
-    std::string out;
-    if (RegQueryValueExW(key, value, nullptr, &type, (LPBYTE)buf, &size) == ERROR_SUCCESS &&
-        (type == REG_SZ || type == REG_EXPAND_SZ)) {
-        buf[std::min<size_t>(size / sizeof(wchar_t), 511)] = L'\0';
-        out = utf8_from_wide(buf);
-        while (!out.empty() && (out.back() == ' ' || out.back() == '\r' || out.back() == '\n')) out.pop_back();
-    }
-    RegCloseKey(key);
-    return out;
-}
-
-static std::string win_profile_json() {
-    char host[256] = {0};
-    DWORD host_len = sizeof(host);
-    GetComputerNameA(host, &host_len);
-    std::string cpu_model = reg_string(HKEY_LOCAL_MACHINE,
-        L"HARDWARE\\DESCRIPTION\\System\\CentralProcessor\\0", L"ProcessorNameString");
-    if (cpu_model.empty()) cpu_model = "Unknown CPU";
-    std::string product = reg_string(HKEY_LOCAL_MACHINE,
-        L"SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion", L"ProductName");
-    if (product.empty()) product = "Windows";
-    SYSTEM_INFO si{};
-    GetNativeSystemInfo(&si);
-    std::string arch = "unknown";
-    if (si.wProcessorArchitecture == PROCESSOR_ARCHITECTURE_AMD64) arch = "x86_64";
-    else if (si.wProcessorArchitecture == PROCESSOR_ARCHITECTURE_ARM64) arch = "arm64";
-    else if (si.wProcessorArchitecture == PROCESSOR_ARCHITECTURE_INTEL) arch = "x86";
-    DWORD cores = GetActiveProcessorCount(ALL_PROCESSOR_GROUPS);
-    if (cores == 0) cores = si.dwNumberOfProcessors;
-    MEMORYSTATUSEX ms{};
-    ms.dwLength = sizeof(ms);
-    GlobalMemoryStatusEx(&ms);
-    uint64_t swap_total = ms.ullTotalPageFile > ms.ullTotalPhys ? ms.ullTotalPageFile - ms.ullTotalPhys : 0;
-    uint64_t uptime = GetTickCount64() / 1000;
-    uint64_t boot_time = (uint64_t)time(nullptr) > uptime ? (uint64_t)time(nullptr) - uptime : 0;
-    TIME_ZONE_INFORMATION tz{};
-    GetTimeZoneInformation(&tz);
-    std::string tz_name = utf8_from_wide(tz.StandardName);
-    std::ostringstream out;
-    out << "{\"collectedAt\":\"" << iso_now() << "\",\"hostname\":\"" << json_escape(host)
-        << "\",\"clientFlavor\":\"native\",\"os\":\"windows\",\"osName\":\"" << json_escape(product)
-        << "\",\"osId\":\"windows\",\"kernel\":\"windows\",\"arch\":\"" << arch
-        << "\",\"cpuModel\":\"" << json_escape(cpu_model) << "\",\"cpuCores\":" << cores
-        << ",\"cpuThreads\":" << cores << ",\"memoryTotal\":" << ms.ullTotalPhys
-        << ",\"swapTotal\":" << swap_total << ",\"bootTime\":" << boot_time
-        << ",\"timezone\":\"" << json_escape(tz_name) << "\",\"localIps\":[]}";
-    return out.str();
-}
-
-static void send_host_profile(Ws* ws) {
-    std::string profile = win_profile_json();
-    send_text(ws, "{\"type\":\"host_profile\",\"hostProfile\":" + profile + "}");
-}
-
-static void send_host_metrics(Runtime& rt, Ws* ws) {
-    std::lock_guard<std::mutex> lock(rt.telemetry_mu);
-    uint64_t idle = 0, kernel = 0, user = 0;
-    win_cpu_times(idle, kernel, user);
-    double cpu_pct = 0;
-    bool has_prev = rt.telemetry_prev;
-    uint64_t prev_idle = rt.prev_cpu_idle, prev_kernel = rt.prev_cpu_kernel, prev_user = rt.prev_cpu_user;
-    if (has_prev) {
-        uint64_t di = idle >= prev_idle ? idle - prev_idle : 0;
-        uint64_t dk = kernel >= prev_kernel ? kernel - prev_kernel : 0;
-        uint64_t du = user >= prev_user ? user - prev_user : 0;
-        uint64_t dt = dk + du;
-        if (dt > 0) cpu_pct = (double)(dt - di) * 100.0 / (double)dt;
-    }
-    rt.prev_cpu_idle = idle;
-    rt.prev_cpu_kernel = kernel;
-    rt.prev_cpu_user = user;
-    MEMORYSTATUSEX ms{};
-    ms.dwLength = sizeof(ms);
-    GlobalMemoryStatusEx(&ms);
-    uint64_t mem_total = ms.ullTotalPhys;
-    uint64_t mem_used = ms.ullTotalPhys >= ms.ullAvailPhys ? ms.ullTotalPhys - ms.ullAvailPhys : 0;
-    uint64_t swap_total = ms.ullTotalPageFile > ms.ullTotalPhys ? ms.ullTotalPageFile - ms.ullTotalPhys : 0;
-    uint64_t swap_used = 0;
-    if (swap_total > 0) {
-        uint64_t avail_page = ms.ullAvailPageFile;
-        uint64_t swap_free = avail_page > ms.ullAvailPhys ? avail_page - ms.ullAvailPhys : 0;
-        swap_used = swap_total > swap_free ? swap_total - swap_free : 0;
-    }
-    ULARGE_INTEGER avail{}, total{}, free{};
-    uint64_t disk_total = 0, disk_used = 0;
-    if (GetDiskFreeSpaceExW(L"C:\\", &avail, &total, &free)) {
-        disk_total = total.QuadPart;
-        disk_used = total.QuadPart >= avail.QuadPart ? total.QuadPart - avail.QuadPart : 0;
-    }
-    uint64_t rx = 0, tx = 0, rx_bps = 0, tx_bps = 0;
-    win_net_totals(rx, tx);
-    int64_t now_ms = unix_ms_now();
-    if (has_prev && now_ms > rt.prev_net_ms) {
-        int64_t dt = now_ms - rt.prev_net_ms;
-        if (rx >= rt.prev_net_rx) rx_bps = (uint64_t)((double)(rx - rt.prev_net_rx) * 1000.0 / (double)dt);
-        if (tx >= rt.prev_net_tx) tx_bps = (uint64_t)((double)(tx - rt.prev_net_tx) * 1000.0 / (double)dt);
-    }
-    rt.prev_net_rx = rx;
-    rt.prev_net_tx = tx;
-    rt.prev_net_ms = now_ms;
-    rt.telemetry_prev = true;
-    PROCESS_MEMORY_COUNTERS pmc{};
-    pmc.cb = sizeof(pmc);
-    uint64_t rss = 0;
-    if (GetProcessMemoryInfo(GetCurrentProcess(), &pmc, sizeof(pmc))) rss = pmc.WorkingSetSize;
-    double mem_pct = mem_total > 0 ? (double)mem_used * 100.0 / (double)mem_total : 0;
-    double disk_pct = disk_total > 0 ? (double)disk_used * 100.0 / (double)disk_total : 0;
-    std::ostringstream out;
-    out << std::fixed << std::setprecision(2);
-    out << "{\"type\":\"host_metrics\",\"hostMetrics\":{\"ts\":" << now_ms
-        << ",\"uptimeSec\":" << (GetTickCount64() / 1000) << ",\"cpu\":" << cpu_pct
-        << ",\"memTotal\":" << mem_total << ",\"memUsed\":" << mem_used
-        << ",\"memPct\":" << mem_pct << ",\"swapTotal\":" << swap_total
-        << ",\"swapUsed\":" << swap_used << ",\"diskTotal\":" << disk_total
-        << ",\"diskUsed\":" << disk_used << ",\"diskPct\":" << disk_pct
-        << ",\"netRxBps\":" << rx_bps << ",\"netTxBps\":" << tx_bps
-        << ",\"netRxTotal\":" << rx << ",\"netTxTotal\":" << tx
-        << ",\"clientRss\":" << rss << "}}";
-    send_text(ws, out.str());
-}
-
-static std::string win_processes_json(int only_pid, int& total) {
-    std::string out = "[";
-    total = 0;
-    HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
-    if (snap == INVALID_HANDLE_VALUE) return "[]";
-    PROCESSENTRY32W pe{};
-    pe.dwSize = sizeof(pe);
-    bool first = true;
-    if (Process32FirstW(snap, &pe)) {
-        do {
-            int pid = (int)pe.th32ProcessID;
-            if (only_pid > 0 && pid != only_pid) continue;
-            std::string name = utf8_from_wide(pe.szExeFile);
-            std::string exe;
-            uint64_t rss = 0;
-            HANDLE h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_VM_READ, FALSE, pe.th32ProcessID);
-            if (h) {
-                wchar_t path[MAX_PATH];
-                DWORD plen = MAX_PATH;
-                if (QueryFullProcessImageNameW(h, 0, path, &plen)) exe = utf8_from_wide(path);
-                PROCESS_MEMORY_COUNTERS pmc{};
-                pmc.cb = sizeof(pmc);
-                if (GetProcessMemoryInfo(h, &pmc, sizeof(pmc))) rss = pmc.WorkingSetSize;
-                CloseHandle(h);
-            }
-            if (!first) out += ",";
-            first = false;
-            out += "{\"pid\":" + std::to_string(pid) + ",\"ppid\":" + std::to_string((int)pe.th32ParentProcessID) +
-                   ",\"name\":\"" + json_escape(name) + "\",\"state\":\"Running\",\"cpuPct\":0,\"memBytes\":" +
-                   std::to_string(rss) + ",\"memPct\":0,\"threads\":" + std::to_string((int)pe.cntThreads) +
-                   ",\"command\":\"" + json_escape(exe.empty() ? name : exe) + "\",\"exe\":\"" + json_escape(exe) + "\"}";
-            total++;
-            if (total >= 500) break;
-        } while (Process32NextW(snap, &pe));
-    }
-    CloseHandle(snap);
-    out += "]";
-    return out;
+static void send_host_profile(Runtime& rt, Ws* ws) {
+    char* message = nx_telemetry_profile(rt.telemetry_collector);
+    if (!message) return;
+    send_text(ws, message);
+    nx_telemetry_free(message);
 }
 
 static void telemetry_inspect(Runtime& rt, Ws* ws, const tv::JsonVal& root) {
-    (void)rt;
-    std::string action = root.str("inspectAction");
-    std::string request_id = root.str("requestId");
-    if (action == "profile") {
-        std::string profile = win_profile_json();
-        send_text(ws, "{\"type\":\"host_profile\",\"hostProfile\":" + profile + "}");
-        send_text(ws, "{\"type\":\"host_inspect_result\",\"requestId\":\"" + json_escape(request_id) +
-                      "\",\"inspectResult\":{\"action\":\"profile\",\"profile\":" + profile + "}}");
-    } else if (action == "processes") {
-        int total = 0;
-        std::string arr = win_processes_json(0, total);
-        send_text(ws, "{\"type\":\"host_inspect_result\",\"requestId\":\"" + json_escape(request_id) +
-                      "\",\"inspectResult\":{\"action\":\"processes\",\"processes\":" + arr +
-                      ",\"totalCount\":" + std::to_string(total) + ",\"restricted\":0}}");
-    } else if (action == "process_detail") {
-        int pid = root.i32("inspectPid", 0);
-        int total = 0;
-        std::string arr = pid > 0 ? win_processes_json(pid, total) : "[]";
-        if (total == 0) {
-            send_text(ws, "{\"type\":\"host_inspect_result\",\"requestId\":\"" + json_escape(request_id) +
-                          "\",\"inspectResult\":{\"action\":\"process_detail\",\"error\":\"process not found\"}}");
-        } else {
-            std::string obj = arr.substr(1, arr.size() - 2);
-            send_text(ws, "{\"type\":\"host_inspect_result\",\"requestId\":\"" + json_escape(request_id) +
-                          "\",\"inspectResult\":{\"action\":\"process_detail\",\"processDetail\":{\"process\":" +
-                          obj + "}}}");
-        }
-    } else {
-        send_text(ws, "{\"type\":\"host_inspect_result\",\"requestId\":\"" + json_escape(request_id) +
-                      "\",\"inspectResult\":{\"action\":\"" + json_escape(action) +
-                      "\",\"error\":\"unsupported inspect action\"}}");
-    }
+    const std::string action = root.str("inspectAction");
+    const std::string request_id = root.str("requestId");
+    if (action == "profile") send_host_profile(rt, ws);
+    char* message = nx_telemetry_inspect(rt.telemetry_collector, action.c_str(),
+                                         root.i32("inspectPid", 0), request_id.c_str());
+    if (!message) return;
+    send_text(ws, message);
+    nx_telemetry_free(message);
 }
 
 static SOCKET dial_tcp(const std::string& host, int port) {
@@ -2271,7 +2045,7 @@ static std::string register_json(const Runtime& rt) {
            "\"password\":\"" + json_escape(rt.password) +
            "\"," + desktop +
            "\"fileOperations\":[\"create\",\"mkdir\",\"delete\",\"rename\",\"rename_directory\"],"
-           "\"nativeIO\":true,\"canSelfUpdate\":true}";
+           "\"nativeIO\":true,\"nativeTelemetry\":true,\"canSelfUpdate\":true}";
 }
 
 int main(int argc, char** argv) {
@@ -2344,6 +2118,7 @@ int main(int argc, char** argv) {
         rt.display_name = host[0] ? host : rt.client_id;
     }
     rt.instance_id = random_hex(16);
+    rt.telemetry_collector = nx_telemetry_start();
     std::printf("rdev-client-nx " TAILREMOTE_VERSION " (windows)\n");
     std::printf("  Server: %s\n  ID: %s\n  Desktop: %s\n", rt.server.c_str(), rt.client_id.c_str(),
                 rt.local_addr.empty() ? "RDev" : rt.local_addr.c_str());
@@ -2366,7 +2141,7 @@ int main(int argc, char** argv) {
         bool registered = false;
         std::string assigned = rt.client_id;
         std::string fingerprint;
-        bool native_io = false;
+        bool native_io = false, native_telemetry = false;
         for (int tries = 0; tries < 50 && !g_stop.load(); ++tries) {
             std::string msg;
             int rc = ws.recv(msg);
@@ -2378,27 +2153,35 @@ int main(int argc, char** argv) {
                 if (!cid.empty()) assigned = cid;
                 fingerprint = doc.root().str("nativeQuicFingerprint");
                 native_io = doc.root().boolean("nativeIO");
+                native_telemetry = doc.root().boolean("nativeTelemetry");
                 registered = true;
                 break;
             }
         }
         if (!registered) { ws.close(); Sleep(1000); continue; }
         backoff = rt.reconnect_min_ms;
-        rt.telemetry_prev = false;
+        rt.telemetry_interval_ms = 15000;
+        rt.telemetry_detail = false;
         rt.telemetry_next_ms = unix_ms_now() + 1200;
-        send_host_profile(&ws);
+        send_host_profile(rt, &ws);
         std::atomic<bool> telemetry_stop{false};
         std::thread telemetry_thread([&rt, &ws, &telemetry_stop]() {
             while (!telemetry_stop.load() && !g_stop.load()) {
-                bool due = false;
+                int interval = 0;
+                bool detail = false;
                 {
                     std::lock_guard<std::mutex> lock(rt.telemetry_mu);
-                    due = rt.telemetry_next_ms > 0 && unix_ms_now() >= rt.telemetry_next_ms;
+                    const auto now = unix_ms_now();
+                    if (now >= rt.telemetry_next_ms) {
+                        interval = rt.telemetry_interval_ms;
+                        detail = rt.telemetry_detail;
+                        rt.telemetry_next_ms = now + interval;
+                    }
                 }
-                if (due) {
-                    send_host_metrics(rt, &ws);
-                    std::lock_guard<std::mutex> lock(rt.telemetry_mu);
-                    rt.telemetry_next_ms = unix_ms_now() + rt.telemetry_interval_ms;
+                if (interval > 0) {
+                    char* message = nx_telemetry_collect(rt.telemetry_collector, interval, detail);
+                    if (message) send_text(&ws, message);
+                    nx_telemetry_free(message);
                 }
                 Sleep(200);
             }
@@ -2408,7 +2191,7 @@ int main(int argc, char** argv) {
         struct IOContext { Runtime& rt; Ws& ws; } context{rt, ws};
         if (native_io) {
             ws.io = nx_io_start(rt.server.c_str(), fingerprint.c_str(), assigned.c_str(),
-                                rt.identity.c_str(), rt.proof.c_str(), &context,
+                                rt.identity.c_str(), rt.proof.c_str(), native_telemetry, &context,
                                 [](void* ctx, const void* data, size_t len, int binary) {
                 auto& io = *static_cast<IOContext*>(ctx);
                 std::string msg(static_cast<const char*>(data), len);
@@ -2446,6 +2229,7 @@ int main(int argc, char** argv) {
         for (int i = 0; i < backoff && !g_stop.load(); i += 100) Sleep(100);
         backoff = std::min(backoff * 2, rt.reconnect_max_ms);
     }
+    nx_telemetry_stop(rt.telemetry_collector);
     WSACleanup();
     return 0;
 }

@@ -105,6 +105,14 @@ func (q *NativeQUIC) AcceptStream() (*quic.Stream, error) {
 	return q.conn.AcceptStream(q.conn.Context())
 }
 
+func (q *NativeQUIC) ReadControl() (Frame, error) {
+	return ReadFrame(q.stream)
+}
+
+func (q *NativeQUIC) OpenStream() (*quic.Stream, error) {
+	return q.conn.OpenStream()
+}
+
 func (q *NativeQUIC) Close() {
 	q.conn.CloseWithError(0, "tunnel closed")
 }

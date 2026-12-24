@@ -9,7 +9,6 @@
 #include <dlfcn.h>
 #include <errno.h>
 #include <fcntl.h>
-#include <ifaddrs.h>
 #include <limits.h>
 #include <net/if.h>
 #include <netdb.h>
@@ -34,7 +33,6 @@
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/ioctl.h>
-#include <sys/statvfs.h>
 #include <sys/sysinfo.h>
 #include <sys/time.h>
 #include <sys/types.h>
@@ -1165,12 +1163,7 @@ typedef struct {
     int interval_ms;
     bool detail;
     int64_t next_ms;
-    uint64_t prev_cpu_total;
-    uint64_t prev_cpu_idle;
-    uint64_t prev_rx;
-    uint64_t prev_tx;
-    int64_t prev_net_ms;
-    bool have_prev;
+    uint64_t shared_collector;
 } rd_telemetry_t;
 
 struct tr_rdev {
@@ -1236,271 +1229,9 @@ static bool rd_send_binary_offset(rd_ws_t *ws, uint8_t type, const char *id,
     return sent;
 }
 
-static int64_t rd_unix_ms(void) {
-    struct timeval tv;
-    gettimeofday(&tv, NULL);
-    return (int64_t)tv.tv_sec * 1000 + tv.tv_usec / 1000;
-}
-
-static bool rd_cpu_sample(uint64_t *total_out, uint64_t *idle_out) {
-    FILE *fp = fopen("/proc/stat", "r");
-    if (!fp) return false;
-    char line[512];
-    if (!fgets(line, sizeof(line), fp)) { fclose(fp); return false; }
-    fclose(fp);
-    unsigned long long v[8] = {0};
-    if (sscanf(line, "cpu %llu %llu %llu %llu %llu %llu %llu %llu",
-               &v[0], &v[1], &v[2], &v[3], &v[4], &v[5], &v[6], &v[7]) < 4) return false;
-    uint64_t total = 0;
-    for (int i = 0; i < 8; ++i) total += v[i];
-    *total_out = total;
-    *idle_out = v[3] + v[4];
-    return true;
-}
-
-static bool rd_meminfo(uint64_t *total, uint64_t *avail, uint64_t *swap_total, uint64_t *swap_free) {
-    FILE *fp = fopen("/proc/meminfo", "r");
-    if (!fp) return false;
-    char line[256];
-    uint64_t mem_total = 0, mem_avail = 0, mem_free = 0, buffers = 0, cached = 0, st = 0, sf = 0;
-    while (fgets(line, sizeof(line), fp)) {
-        char key[64];
-        unsigned long long kb = 0;
-        if (sscanf(line, "%63[^:]: %llu", key, &kb) != 2) continue;
-        if (strcmp(key, "MemTotal") == 0) mem_total = kb * 1024;
-        else if (strcmp(key, "MemAvailable") == 0) mem_avail = kb * 1024;
-        else if (strcmp(key, "MemFree") == 0) mem_free = kb * 1024;
-        else if (strcmp(key, "Buffers") == 0) buffers = kb * 1024;
-        else if (strcmp(key, "Cached") == 0) cached = kb * 1024;
-        else if (strcmp(key, "SwapTotal") == 0) st = kb * 1024;
-        else if (strcmp(key, "SwapFree") == 0) sf = kb * 1024;
-    }
-    fclose(fp);
-    if (mem_avail == 0) mem_avail = mem_free + buffers + cached;
-    *total = mem_total;
-    *avail = mem_avail;
-    *swap_total = st;
-    *swap_free = sf;
-    return mem_total > 0;
-}
-
-static uint64_t rd_net_totals(uint64_t *rx_out, uint64_t *tx_out) {
-    FILE *fp = fopen("/proc/net/dev", "r");
-    if (!fp) return 0;
-    char line[512];
-    if (!fgets(line, sizeof(line), fp) || !fgets(line, sizeof(line), fp)) { fclose(fp); return 0; }
-    uint64_t rx = 0, tx = 0;
-    while (fgets(line, sizeof(line), fp)) {
-        char *colon = strchr(line, ':');
-        if (!colon) continue;
-        *colon = '\0';
-        char iface[64];
-        snprintf(iface, sizeof(iface), "%s", line);
-        char *p = iface;
-        while (*p == ' ' || *p == '\t') p++;
-        if (strcmp(p, "lo") == 0) continue;
-        unsigned long long f[16] = {0};
-        int n = sscanf(colon + 1, "%llu %llu %llu %llu %llu %llu %llu %llu %llu %llu %llu %llu %llu %llu %llu %llu",
-                       &f[0], &f[1], &f[2], &f[3], &f[4], &f[5], &f[6], &f[7],
-                       &f[8], &f[9], &f[10], &f[11], &f[12], &f[13], &f[14], &f[15]);
-        if (n >= 9) { rx += f[0]; tx += f[8]; }
-    }
-    fclose(fp);
-    *rx_out = rx;
-    *tx_out = tx;
-    return rx + tx;
-}
-
-static char *rd_telemetry_profile_json(void) {
-    char host[128] = {0}, kernel[128] = {0}, arch[128] = {0};
-    gethostname(host, sizeof(host) - 1);
-    struct utsname un;
-    if (uname(&un) == 0) {
-        snprintf(kernel, sizeof(kernel), "%s", un.release);
-        snprintf(arch, sizeof(arch), "%s", un.machine);
-    }
-    char os_name[160] = "Linux", os_id[64] = "linux";
-    FILE *fp = fopen("/etc/os-release", "r");
-    if (fp) {
-        char line[256];
-        while (fgets(line, sizeof(line), fp)) {
-            if (strncmp(line, "PRETTY_NAME=", 12) == 0) {
-                char *v = line + 12;
-                size_t n = strlen(v);
-                while (n > 0 && (v[n - 1] == '\n' || v[n - 1] == '\r')) v[--n] = '\0';
-                if (n >= 2 && v[0] == '"' && v[n - 1] == '"') { v[n - 1] = '\0'; v++; }
-                snprintf(os_name, sizeof(os_name), "%s", v);
-            } else if (strncmp(line, "ID=", 3) == 0) {
-                char *v = line + 3;
-                size_t n = strlen(v);
-                while (n > 0 && (v[n - 1] == '\n' || v[n - 1] == '\r')) v[--n] = '\0';
-                if (n >= 2 && v[0] == '"' && v[n - 1] == '"') { v[n - 1] = '\0'; v++; }
-                snprintf(os_id, sizeof(os_id), "%s", v);
-            }
-        }
-        fclose(fp);
-    }
-    char cpu_model[256] = "Unknown CPU";
-    fp = fopen("/proc/cpuinfo", "r");
-    if (fp) {
-        char line[256];
-        while (fgets(line, sizeof(line), fp)) {
-            if (strncmp(line, "model name", 10) == 0) {
-                char *colon = strchr(line, ':');
-                if (colon) {
-                    char *v = colon + 1;
-                    while (*v == ' ') v++;
-                    size_t n = strlen(v);
-                    while (n > 0 && (v[n - 1] == '\n' || v[n - 1] == '\r')) v[--n] = '\0';
-                    snprintf(cpu_model, sizeof(cpu_model), "%s", v);
-                    break;
-                }
-            }
-        }
-        fclose(fp);
-    }
-    uint64_t mem_total = 0, avail = 0, swap_total = 0, swap_free = 0;
-    rd_meminfo(&mem_total, &avail, &swap_total, &swap_free);
-    struct sysinfo si;
-    uint64_t uptime = 0;
-    if (sysinfo(&si) == 0) uptime = (uint64_t)si.uptime;
-    uint64_t boot_time = uptime > 0 ? (uint64_t)time(NULL) - uptime : 0;
-    int cores = (int)sysconf(_SC_NPROCESSORS_ONLN);
-    char tz[32] = {0};
-    time_t now = time(NULL);
-    struct tm tmv;
-    localtime_r(&now, &tmv);
-    strftime(tz, sizeof(tz), "%Z", &tmv);
-    rd_buf_t out;
-    memset(&out, 0, sizeof(out));
-    char collected[32];
-    struct tm gmt;
-    gmtime_r(&now, &gmt);
-    strftime(collected, sizeof(collected), "%Y-%m-%dT%H:%M:%SZ", &gmt);
-    char *eh = rd_json_escape(host);
-    char *eon = rd_json_escape(os_name);
-    char *eoi = rd_json_escape(os_id);
-    char *ek = rd_json_escape(kernel);
-    char *ea = rd_json_escape(arch);
-    char *ec = rd_json_escape(cpu_model);
-    char *etz = rd_json_escape(tz);
-    bool ok = eh && eon && eoi && ek && ea && ec && etz &&
-              rd_buf_printf(&out,
-                            "{\"collectedAt\":\"%s\",\"hostname\":\"%s\",\"clientFlavor\":\"native\","
-                            "\"os\":\"linux\",\"osName\":\"%s\",\"osId\":\"%s\",\"kernel\":\"%s\","
-                            "\"arch\":\"%s\",\"cpuModel\":\"%s\",\"cpuCores\":%d,\"cpuThreads\":%d,"
-                            "\"memoryTotal\":%llu,\"swapTotal\":%llu,\"bootTime\":%llu,\"timezone\":\"%s\",\"localIps\":[",
-                            collected, eh, eon, eoi, ek, ea, ec, cores, cores,
-                            (unsigned long long)mem_total, (unsigned long long)swap_total,
-                            (unsigned long long)boot_time, etz);
-    struct ifaddrs *ifas = NULL;
-    bool first_ip = true;
-    if (ok && getifaddrs(&ifas) == 0) {
-        for (struct ifaddrs *ifa = ifas; ifa; ifa = ifa->ifa_next) {
-            if (!ifa->ifa_addr || ifa->ifa_addr->sa_family != AF_INET) continue;
-            char ip[INET_ADDRSTRLEN] = {0};
-            struct sockaddr_in *sin = (struct sockaddr_in *)ifa->ifa_addr;
-            if (inet_ntop(AF_INET, &sin->sin_addr, ip, sizeof(ip))) {
-                if (!first_ip) ok = rd_buf_append(&out, ",", 1);
-                first_ip = false;
-                if (ok) ok = rd_buf_printf(&out, "\"%s\"", ip);
-            }
-        }
-        freeifaddrs(ifas);
-    }
-    if (ok) ok = rd_buf_append(&out, "]}", 2) && rd_buf_append(&out, "", 1);
-    free(eh); free(eon); free(eoi); free(ek); free(ea); free(ec); free(etz);
-    if (!ok) { free(out.data); return NULL; }
-    return (char *)out.data;
-}
-
-static void rd_telemetry_send_profile(rd_ws_t *ws) {
-    char *profile = rd_telemetry_profile_json();
-    if (!profile) return;
-    char *msg = NULL;
-    if (asprintf(&msg, "{\"type\":\"host_profile\",\"hostProfile\":%s}", profile) >= 0) {
-        rd_send_text_json(ws, msg);
-    }
-    free(msg);
-    free(profile);
-}
-
-static void rd_telemetry_send_metrics(tr_rdev_t *rdev, rd_ws_t *ws) {
-    rd_telemetry_t *t = &rdev->telemetry;
-    int64_t now = rd_unix_ms();
-    uint64_t total = 0, idle = 0, cpu_pct = 0;
-    if (rd_cpu_sample(&total, &idle)) {
-        if (t->have_prev && total > t->prev_cpu_total) {
-            uint64_t dt = total - t->prev_cpu_total;
-            uint64_t di = idle >= t->prev_cpu_idle ? idle - t->prev_cpu_idle : 0;
-            cpu_pct = dt > 0 ? (uint64_t)((double)(dt - di) * 100.0 / (double)dt) : 0;
-        }
-        t->prev_cpu_total = total;
-        t->prev_cpu_idle = idle;
-    }
-    uint64_t mem_total = 0, avail = 0, swap_total = 0, swap_free = 0;
-    rd_meminfo(&mem_total, &avail, &swap_total, &swap_free);
-    uint64_t mem_used = mem_total >= avail ? mem_total - avail : 0;
-    double mem_pct = mem_total > 0 ? (double)mem_used * 100.0 / (double)mem_total : 0;
-    struct sysinfo si;
-    uint64_t uptime = 0;
-    double la[3] = {0, 0, 0};
-    bool has_load = false;
-    if (sysinfo(&si) == 0) {
-        uptime = (uint64_t)si.uptime;
-        la[0] = si.loads[0] / 65536.0;
-        la[1] = si.loads[1] / 65536.0;
-        la[2] = si.loads[2] / 65536.0;
-        has_load = true;
-    }
-    uint64_t disk_total = 0, disk_used = 0;
-    struct statvfs sv;
-    if (statvfs("/", &sv) == 0) {
-        disk_total = (uint64_t)sv.f_blocks * sv.f_frsize;
-        uint64_t availb = (uint64_t)sv.f_bavail * sv.f_frsize;
-        disk_used = disk_total >= availb ? disk_total - availb : 0;
-    }
-    double disk_pct = disk_total > 0 ? (double)disk_used * 100.0 / (double)disk_total : 0;
-    uint64_t rx = 0, tx = 0, rx_bps = 0, tx_bps = 0;
-    rd_net_totals(&rx, &tx);
-    if (t->have_prev && now > t->prev_net_ms) {
-        int64_t dt = now - t->prev_net_ms;
-        if (rx >= t->prev_rx) rx_bps = (uint64_t)((double)(rx - t->prev_rx) * 1000.0 / (double)dt);
-        if (tx >= t->prev_tx) tx_bps = (uint64_t)((double)(tx - t->prev_tx) * 1000.0 / (double)dt);
-    }
-    t->prev_rx = rx;
-    t->prev_tx = tx;
-    t->prev_net_ms = now;
-    t->have_prev = true;
-    uint64_t rss = 0;
-    FILE *statm = fopen("/proc/self/statm", "r");
-    if (statm) {
-        unsigned long long size = 0, resident = 0;
-        if (fscanf(statm, "%llu %llu", &size, &resident) == 2) {
-            rss = resident * (uint64_t)sysconf(_SC_PAGESIZE);
-        }
-        fclose(statm);
-    }
-    char *msg = NULL;
-    if (asprintf(&msg,
-                 "{\"type\":\"host_metrics\",\"hostMetrics\":{\"ts\":%lld,\"uptimeSec\":%llu,"
-                 "\"cpu\":%.2f,\"loadAvg\":[%.2f,%.2f,%.2f],\"hasLoadAvg\":%s,"
-                 "\"memTotal\":%llu,\"memUsed\":%llu,\"memPct\":%.2f,"
-                 "\"swapTotal\":%llu,\"swapUsed\":%llu,"
-                 "\"diskTotal\":%llu,\"diskUsed\":%llu,\"diskPct\":%.2f,"
-                 "\"netRxBps\":%llu,\"netTxBps\":%llu,\"netRxTotal\":%llu,\"netTxTotal\":%llu,"
-                 "\"clientRss\":%llu}}",
-                 (long long)now, (unsigned long long)uptime, (double)cpu_pct,
-                 la[0], la[1], la[2], has_load ? "true" : "false",
-                 (unsigned long long)mem_total, (unsigned long long)mem_used, mem_pct,
-                 (unsigned long long)swap_total,
-                 (unsigned long long)(swap_total >= swap_free ? swap_total - swap_free : 0),
-                 (unsigned long long)disk_total, (unsigned long long)disk_used, disk_pct,
-                 (unsigned long long)rx_bps, (unsigned long long)tx_bps,
-                 (unsigned long long)rx, (unsigned long long)tx, (unsigned long long)rss) >= 0) {
-        rd_send_text_json(ws, msg);
-    }
-    free(msg);
+static void rd_send_telemetry(rd_ws_t *ws, char *message) {
+    if (message) (void)rd_ws_write(ws, message, strlen(message), RD_WS_TEXT);
+    nx_telemetry_free(message);
 }
 
 static void rd_telemetry_subscribe(tr_rdev_t *rdev, const char *json) {
@@ -1511,165 +1242,23 @@ static void rd_telemetry_subscribe(tr_rdev_t *rdev, const char *json) {
     if (interval <= 0) interval = 15000;
     if (interval < 1000) interval = 1000;
     if (interval > 60000) interval = 60000;
+    pthread_mutex_lock(&rdev->state_mu);
     rdev->telemetry.interval_ms = (int)interval;
     rdev->telemetry.detail = detail;
     rdev->telemetry.next_ms = rd_now_ms();
-}
-
-static const char *rd_proc_state(const char *stat) {
-    if (!stat || !stat[0]) return "Running";
-    switch (stat[0]) {
-        case 'R': return "Running";
-        case 'S': case 'I': return "Sleeping";
-        case 'D': return "Disk";
-        case 'T': return "Stopped";
-        case 'Z': return "Zombie";
-        default: return "Running";
-    }
-}
-
-static char *rd_ps_line_obj(const char *line) {
-    int pid = 0, ppid = 0;
-    char stat[32] = {0};
-    double cpu = 0, pmem = 0;
-    unsigned long long rss = 0;
-    int pos = 0;
-    if (sscanf(line, "%d %d %31s %lf %lf %llu %n", &pid, &ppid, stat, &cpu, &pmem, &rss, &pos) < 6) return NULL;
-    if (pos <= 0 || (size_t)pos >= strlen(line)) return NULL;
-    char cmd[4096];
-    snprintf(cmd, sizeof(cmd), "%s", line + pos);
-    size_t clen = strlen(cmd);
-    while (clen > 0 && (cmd[clen - 1] == '\n' || cmd[clen - 1] == '\r')) cmd[--clen] = '\0';
-    if (clen == 0) snprintf(cmd, sizeof(cmd), "?");
-    const char *base = strrchr(cmd, '/');
-    base = base ? base + 1 : cmd;
-    char name[256];
-    snprintf(name, sizeof(name), "%.*s", (int)(strcspn(base, " ")), base);
-    if (!name[0]) snprintf(name, sizeof(name), "unknown");
-    char preview[201];
-    snprintf(preview, sizeof(preview), "%.200s", cmd);
-    char *en = rd_json_escape(name);
-    char *ec = rd_json_escape(preview);
-    char *msg = NULL;
-    if (en && ec && asprintf(&msg,
-                             "{\"pid\":%d,\"ppid\":%d,\"name\":\"%s\",\"state\":\"%s\","
-                             "\"cpuPct\":%.2f,\"memBytes\":%llu,\"memPct\":%.2f,\"command\":\"%s\"}",
-                             pid, ppid, en, rd_proc_state(stat), cpu, rss * 1024ULL, pmem, ec) >= 0) {
-        /* msg ownership returned */
-    }
-    free(en); free(ec);
-    return msg;
-}
-
-static char *rd_processes_array(int single_pid, int *count_out) {
-    char command[256];
-    if (single_pid > 0) {
-        snprintf(command, sizeof(command), "ps -p %d -o pid=,ppid=,stat=,pcpu=,pmem=,rss=,args= 2>/dev/null", single_pid);
-    } else {
-        snprintf(command, sizeof(command), "ps -eo pid=,ppid=,stat=,pcpu=,pmem=,rss=,args= 2>/dev/null");
-    }
-    FILE *fp = popen(command, "r");
-    if (!fp) return NULL;
-    rd_buf_t out;
-    memset(&out, 0, sizeof(out));
-    bool ok = rd_buf_append(&out, "[", 1);
-    int count = 0;
-    char line[8192];
-    while (ok && fgets(line, sizeof(line), fp)) {
-        char *obj = rd_ps_line_obj(line);
-        if (!obj) continue;
-        if (count > 0) ok = rd_buf_append(&out, ",", 1);
-        if (ok) ok = rd_buf_append(&out, obj, strlen(obj));
-        free(obj);
-        count++;
-        if (count >= 500) break;
-    }
-    pclose(fp);
-    if (ok) ok = rd_buf_append(&out, "]", 1) && rd_buf_append(&out, "", 1);
-    if (!ok) { free(out.data); return NULL; }
-    if (count_out) *count_out = count;
-    return (char *)out.data;
+    pthread_mutex_unlock(&rdev->state_mu);
 }
 
 static void rd_telemetry_inspect(tr_rdev_t *rdev, rd_ws_t *ws, const char *json) {
-    (void)rdev;
     char action[64] = {0}, request_id[160] = {0};
+    int64_t pid = 0;
     (void)rd_json_string(json, "inspectAction", action, sizeof(action));
     (void)rd_json_string(json, "requestId", request_id, sizeof(request_id));
-    if (strcmp(action, "profile") == 0) {
-        char *profile = rd_telemetry_profile_json();
-        if (!profile) return;
-        char *msg = NULL;
-        if (asprintf(&msg, "{\"type\":\"host_profile\",\"hostProfile\":%s}", profile) >= 0) {
-            rd_send_text_json(ws, msg);
-        }
-        free(msg);
-        msg = NULL;
-        if (asprintf(&msg,
-                     "{\"type\":\"host_inspect_result\",\"requestId\":\"%s\","
-                     "\"inspectResult\":{\"action\":\"profile\",\"profile\":%s}}",
-                     request_id, profile) >= 0) {
-            rd_send_text_json(ws, msg);
-        }
-        free(msg);
-        free(profile);
-    } else if (strcmp(action, "processes") == 0) {
-        int count = 0;
-        char *arr = rd_processes_array(0, &count);
-        if (!arr) {
-            arr = strdup("[]");
-        }
-        char *er = rd_json_escape(request_id);
-        char *msg = NULL;
-        if (arr && er && asprintf(&msg,
-                                  "{\"type\":\"host_inspect_result\",\"requestId\":\"%s\","
-                                  "\"inspectResult\":{\"action\":\"processes\",\"processes\":%s,"
-                                  "\"totalCount\":%d,\"restricted\":0}}",
-                                  er, arr, count) >= 0) {
-            rd_send_text_json(ws, msg);
-        }
-        free(msg); free(arr); free(er);
-    } else if (strcmp(action, "process_detail") == 0) {
-        int64_t inspect_pid = 0;
-        (void)rd_json_int64(json, "inspectPid", &inspect_pid);
-        int count = 0;
-        char *arr = inspect_pid > 0 ? rd_processes_array((int)inspect_pid, &count) : NULL;
-        char *er = rd_json_escape(request_id);
-        char *msg = NULL;
-        if (!arr || count == 0) {
-            if (er && asprintf(&msg,
-                               "{\"type\":\"host_inspect_result\",\"requestId\":\"%s\","
-                               "\"inspectResult\":{\"action\":\"process_detail\",\"error\":\"process not found\"}}",
-                               er) >= 0) rd_send_text_json(ws, msg);
-        } else {
-            size_t alen = strlen(arr);
-            if (alen >= 4) {
-                char *obj = strndup(arr + 1, alen - 2);
-                if (er && obj && asprintf(&msg,
-                                          "{\"type\":\"host_inspect_result\",\"requestId\":\"%s\","
-                                          "\"inspectResult\":{\"action\":\"process_detail\","
-                                          "\"processDetail\":{\"process\":%s}}}",
-                                          er, obj) >= 0) {
-                    rd_send_text_json(ws, msg);
-                }
-                free(obj);
-            }
-        }
-        free(msg); free(arr); free(er);
-    } else {
-        char *ea = rd_json_escape(action);
-        char *er = rd_json_escape(request_id);
-        char *msg = NULL;
-        if (ea && er && asprintf(&msg,
-                                 "{\"type\":\"host_inspect_result\",\"requestId\":\"%s\","
-                                 "\"inspectResult\":{\"action\":\"%s\",\"error\":\"unsupported inspect action\"}}",
-                                 er, ea) >= 0) {
-            rd_send_text_json(ws, msg);
-        }
-        free(msg);
-        free(ea);
-        free(er);
-    }
+    (void)rd_json_int64(json, "inspectPid", &pid);
+    if (strcmp(action, "profile") == 0)
+        rd_send_telemetry(ws, nx_telemetry_profile(rdev->telemetry.shared_collector));
+    rd_send_telemetry(ws, nx_telemetry_inspect(rdev->telemetry.shared_collector, action,
+                                             pid > 0 && pid <= INT32_MAX ? (int32_t)pid : 0, request_id));
 }
 
 struct rd_terminal {
@@ -3584,7 +3173,7 @@ static char *rd_register_json(const tr_rdev_t *rdev) {
                      "\"nativeDesktop\":{\"supported\":true,\"backend\":\"tailremote\","
                      "\"version\":\"%s\",\"platform\":\"linux\",\"displayServer\":\"%s\"},"
                      "\"fileOperations\":[\"create\",\"mkdir\",\"delete\",\"rename\",\"rename_directory\"],"
-                     "\"nativeIO\":true,\"canSelfUpdate\":true}",
+                     "\"nativeIO\":true,\"nativeTelemetry\":true,\"canSelfUpdate\":true}",
                      cid, name, rdev->instance_id, rdev->identity, rdev->proof,
                      TAILREMOTE_VERSION, pwd, TAILREMOTE_VERSION, display_server);
     if (n < 0) json = NULL;
@@ -3625,7 +3214,7 @@ static void *rd_control_thread(void *arg) {
         char client_id[128];
         snprintf(client_id, sizeof(client_id), "%s", rdev->client_id);
         char fingerprint[65] = {0};
-        bool native_io = false;
+        bool native_io = false, native_telemetry = false;
         bool registered = false;
         int64_t deadline = rd_now_ms() + 10000;
         while (!registered && !atomic_load(&rdev->stop) && rd_now_ms() < deadline) {
@@ -3643,6 +3232,7 @@ static void *rd_control_thread(void *arg) {
                 }
                 rd_json_string((const char *)msg, "nativeQuicFingerprint", fingerprint, sizeof(fingerprint));
                 rd_json_bool((const char *)msg, "nativeIO", &native_io);
+                rd_json_bool((const char *)msg, "nativeTelemetry", &native_telemetry);
                 registered = true;
             }
             free(msg);
@@ -3656,13 +3246,14 @@ static void *rd_control_thread(void *arg) {
             continue;
         }
 
-        rdev->telemetry.have_prev = false;
+        rdev->telemetry.interval_ms = 15000;
+        rdev->telemetry.detail = false;
         rdev->telemetry.next_ms = rd_now_ms() + 1200;
-        rd_telemetry_send_profile(ws);
+        rd_send_telemetry(ws, nx_telemetry_profile(rdev->telemetry.shared_collector));
         rd_io_context_t io_ctx = {rdev, ws};
         if (native_io) {
             atomic_store(&ws->io, nx_io_start(rdev->server, fingerprint, client_id,
-                                            rdev->identity, rdev->proof, &io_ctx, rd_receive_io));
+                                            rdev->identity, rdev->proof, native_telemetry, &io_ctx, rd_receive_io));
         }
 
         _Atomic bool *tunnel_stop = (_Atomic bool *)calloc(1, sizeof(*tunnel_stop));
@@ -3696,10 +3287,14 @@ static void *rd_control_thread(void *arg) {
         int64_t last_ping = rd_now_ms();
         while (!atomic_load(&rdev->stop)) {
             int64_t now = rd_now_ms();
-            if (rdev->telemetry.next_ms > 0 && now >= rdev->telemetry.next_ms) {
-                rd_telemetry_send_metrics(rdev, ws);
-                rdev->telemetry.next_ms = now + rdev->telemetry.interval_ms;
-            }
+            pthread_mutex_lock(&rdev->state_mu);
+            bool due = now >= rdev->telemetry.next_ms;
+            int interval = rdev->telemetry.interval_ms;
+            bool detail = rdev->telemetry.detail;
+            if (due) rdev->telemetry.next_ms = now + interval;
+            pthread_mutex_unlock(&rdev->state_mu);
+            if (due)
+                rd_send_telemetry(ws, nx_telemetry_collect(rdev->telemetry.shared_collector, interval, detail));
             if (now - last_ping >= 20000) {
                 if (!rd_ws_write(ws, "rdev", 4, RD_WS_PING)) break;
                 last_ping = now;
@@ -3771,6 +3366,7 @@ tr_rdev_t *tr_rdev_start(const tr_rdev_config_t *cfg, uint16_t local_port, const
     }
     rdev->local_port = local_port;
     rdev->telemetry.interval_ms = 15000;
+    rdev->telemetry.shared_collector = nx_telemetry_start();
     rdev->reconnect_min_ms = cfg->reconnect_min_ms > 0 ? cfg->reconnect_min_ms : 1000;
     int reconnect_max = cfg->reconnect_max_ms > 0 ? cfg->reconnect_max_ms : 30000;
     if (reconnect_max < rdev->reconnect_min_ms) reconnect_max = rdev->reconnect_min_ms;
@@ -3780,6 +3376,7 @@ tr_rdev_t *tr_rdev_start(const tr_rdev_config_t *cfg, uint16_t local_port, const
     pthread_mutex_init(&rdev->state_mu, NULL);
     pthread_cond_init(&rdev->state_cv, NULL);
     if (pthread_create(&rdev->thread, NULL, rd_control_thread, rdev) != 0) {
+        nx_telemetry_stop(rdev->telemetry.shared_collector);
         pthread_cond_destroy(&rdev->state_cv);
         pthread_mutex_destroy(&rdev->state_mu);
         free(rdev->server);
@@ -3796,6 +3393,7 @@ void tr_rdev_stop(tr_rdev_t *rdev) {
     if (!rdev) return;
     atomic_store(&rdev->stop, true);
     pthread_join(rdev->thread, NULL);
+    nx_telemetry_stop(rdev->telemetry.shared_collector);
     pthread_cond_destroy(&rdev->state_cv);
     pthread_mutex_destroy(&rdev->state_mu);
     free(rdev->server);

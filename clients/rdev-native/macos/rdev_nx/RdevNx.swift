@@ -62,14 +62,10 @@ func sendJSON(_ ws: WS, _ obj: [String: Any]) {
     ws.send(data, binary: false)
 }
 
-func sysctlString(_ name: String) -> String {
-    var size = 0
-    guard sysctlbyname(name, nil, &size, nil, 0) == 0, size > 0 else { return "" }
-    var buf = [CChar](repeating: 0, count: size + 1)
-    if sysctlbyname(name, &buf, &size, nil, 0) == 0 {
-        return String(cString: buf)
-    }
-    return ""
+func sendTelemetry(_ ws: WS, _ message: UnsafeMutablePointer<CChar>?) {
+    guard let message else { return }
+    defer { nx_telemetry_free(message) }
+    ws.send(Data(String(cString: message).utf8), binary: false)
 }
 
 func makePipePair() -> (Int32, Int32)? {
@@ -87,82 +83,6 @@ func findSftpServer() -> String? {
         if fm.isExecutableFile(atPath: p) { return p }
     }
     return nil
-}
-
-func hostProcesses(singlePid: Int) -> [[String: Any]] {
-    let p = Process()
-    p.executableURL = URL(fileURLWithPath: "/bin/ps")
-    if singlePid > 0 {
-        p.arguments = ["-p", String(singlePid), "-o", "pid=,ppid=,stat=,pcpu=,pmem=,rss=,args="]
-    } else {
-        p.arguments = ["-eo", "pid=,ppid=,stat=,pcpu=,pmem=,rss=,args="]
-    }
-    let pipe = Pipe()
-    p.standardOutput = pipe
-    p.standardError = Pipe()
-    do { try p.run() } catch { return [] }
-    let data = pipe.fileHandleForReading.readDataToEndOfFile()
-    p.waitUntilExit()
-    guard let text = String(data: data, encoding: .utf8) else { return [] }
-    var out: [[String: Any]] = []
-    for line in text.split(separator: "\n") {
-        let parts = line.split(separator: " ", maxSplits: 6, omittingEmptySubsequences: true)
-        if parts.count < 7 { continue }
-        guard let pid = Int(parts[0]), let ppid = Int(parts[1]) else { continue }
-        let stat = String(parts[2])
-        let cpu = Double(parts[3]) ?? 0
-        let memPct = Double(parts[4]) ?? 0
-        let rss = (UInt64(parts[5]) ?? 0) * 1024
-        let args = String(parts[6])
-        let first = args.split(separator: " ").first.map(String.init) ?? "?"
-        let name = URL(fileURLWithPath: first).lastPathComponent
-        let st: String
-        switch stat.first {
-        case "R": st = "Running"
-        case "S", "I": st = "Sleeping"
-        case "D": st = "Disk"
-        case "T": st = "Stopped"
-        case "Z": st = "Zombie"
-        default: st = "Running"
-        }
-        out.append([
-            "pid": pid, "ppid": ppid, "name": name, "state": st,
-            "cpuPct": cpu, "memBytes": rss, "memPct": memPct,
-            "exe": first, "command": String(args.prefix(200))
-        ])
-        if out.count >= 500 { break }
-    }
-    return out
-}
-
-func systemProfile() -> [String: Any] {
-    var un = utsname()
-    _ = uname(&un)
-    let kernel = withUnsafePointer(to: &un.release) { $0.withMemoryRebound(to: CChar.self, capacity: 256) { String(cString: $0) } }
-    let arch = withUnsafePointer(to: &un.machine) { $0.withMemoryRebound(to: CChar.self, capacity: 256) { String(cString: $0) } }
-    let v = ProcessInfo.processInfo.operatingSystemVersion
-    let osName = "macOS \(v.majorVersion).\(v.minorVersion).\(v.patchVersion)"
-    let cpuModel = sysctlString("machdep.cpu.brand_string").isEmpty ? "Apple Silicon" : sysctlString("machdep.cpu.brand_string")
-    let iso = ISO8601DateFormatter()
-    iso.formatOptions = [.withInternetDateTime]
-    let uptime = ProcessInfo.processInfo.systemUptime
-    let boot = UInt64(max(0, Date().timeIntervalSince1970 - uptime))
-    return [
-        "collectedAt": iso.string(from: Date()),
-        "hostname": ProcessInfo.processInfo.hostName,
-        "clientFlavor": "native",
-        "os": "darwin",
-        "osName": osName,
-        "osId": "macos",
-        "kernel": kernel,
-        "arch": arch,
-        "cpuModel": cpuModel,
-        "cpuCores": Int(ProcessInfo.processInfo.activeProcessorCount),
-        "cpuThreads": Int(ProcessInfo.processInfo.activeProcessorCount),
-        "memoryTotal": ProcessInfo.processInfo.physicalMemory,
-        "bootTime": boot,
-        "timezone": TimeZone.current.identifier
-    ]
 }
 
 func i64(_ obj: [String: Any], _ key: String, _ fallback: Int64 = 0) -> Int64 {
@@ -195,10 +115,10 @@ final class WS: NSObject, URLSessionWebSocketDelegate {
     private var io: UInt64 = 0
     weak var client: Client?
 
-    func startIO(_ client: Client, _ device: String, _ fingerprint: String) {
+    func startIO(_ client: Client, _ device: String, _ fingerprint: String, telemetry: Bool) {
         self.client = client
         let ctx = Unmanaged.passUnretained(self).toOpaque()
-        let id = nx_io_start(client.server, fingerprint, device, client.identity, client.proof, ctx) {
+        let id = nx_io_start(client.server, fingerprint, device, client.identity, client.proof, telemetry ? 1 : 0, ctx) {
             ctx, bytes, size, binary in
             guard let ctx, let bytes else { return }
             let ws = Unmanaged<WS>.fromOpaque(ctx).takeUnretainedValue()
@@ -418,16 +338,12 @@ final class Client {
     var telemetryIntervalMs = 15000
     var telemetryDetail = false
     var telemetryNext = Date.distantPast
-    var telPrevCpuTotal: UInt64 = 0
-    var telPrevCpuIdle: UInt64 = 0
-    var telPrevRx: UInt64 = 0
-    var telPrevTx: UInt64 = 0
-    var telPrevDate = Date()
-    var telHasPrev = false
+    var telemetryCollector: UInt64
     var forwards: [String: ForwardState] = [:]
     var listeners: [String: ListenerState] = [:]
 
     init(server: String, id: String, password: String, displayName: String, shell: String, localAddr: String, localKey: String, minMs: Int, maxMs: Int) {
+        self.telemetryCollector = nx_telemetry_start()
         self.server = server; self.clientID = id; self.password = password; self.displayName = displayName
         self.shell = shell; self.localAddr = localAddr; self.localKey = localKey
         self.reconnectMinMs = minMs; self.reconnectMaxMs = maxMs
@@ -445,129 +361,18 @@ final class Client {
         return true
     }
 
-    func hostMetrics() -> [String: Any]? {
-        var cpuPct = 0.0
-        var cpuInfo = host_cpu_load_info()
-        var cpuCount = mach_msg_type_number_t(MemoryLayout<host_cpu_load_info_data_t>.size / MemoryLayout<integer_t>.size)
-        let cpuRC = withUnsafeMutablePointer(to: &cpuInfo) { p in
-            p.withMemoryRebound(to: integer_t.self, capacity: Int(cpuCount)) {
-                host_statistics(mach_host_self(), HOST_CPU_LOAD_INFO, $0, &cpuCount)
-            }
-        }
-        if cpuRC == KERN_SUCCESS {
-            let user = UInt64(cpuInfo.cpu_ticks.0)
-            let system = UInt64(cpuInfo.cpu_ticks.1)
-            let idle = UInt64(cpuInfo.cpu_ticks.2)
-            let nice = UInt64(cpuInfo.cpu_ticks.3)
-            let total = user + system + idle + nice
-            if telHasPrev && total > telPrevCpuTotal {
-                let dt = total - telPrevCpuTotal
-                let di = idle >= telPrevCpuIdle ? idle - telPrevCpuIdle : 0
-                cpuPct = dt > 0 ? Double(dt - di) * 100.0 / Double(dt) : 0
-            }
-            telPrevCpuTotal = total
-            telPrevCpuIdle = idle
-        }
-        var vm = vm_statistics64()
-        var vmCount = mach_msg_type_number_t(MemoryLayout<vm_statistics64_data_t>.size / MemoryLayout<integer_t>.size)
-        let vmRC = withUnsafeMutablePointer(to: &vm) { p in
-            p.withMemoryRebound(to: integer_t.self, capacity: Int(vmCount)) {
-                host_statistics64(mach_host_self(), HOST_VM_INFO64, $0, &vmCount)
-            }
-        }
-        var pageSize: vm_size_t = 0
-        host_page_size(mach_host_self(), &pageSize)
-        let memTotal = ProcessInfo.processInfo.physicalMemory
-        var memUsed: UInt64 = 0
-        if vmRC == KERN_SUCCESS {
-            let freeBytes = (UInt64(vm.free_count) + UInt64(vm.inactive_count)) * UInt64(pageSize)
-            memUsed = memTotal > freeBytes ? memTotal - freeBytes : 0
-        }
-        let memPct = memTotal > 0 ? Double(memUsed) * 100.0 / Double(memTotal) : 0
-        let attrs = try? FileManager.default.attributesOfFileSystem(forPath: "/")
-        let diskTotal = (attrs?[.systemSize] as? NSNumber)?.uint64Value ?? 0
-        let diskFree = (attrs?[.systemFreeSize] as? NSNumber)?.uint64Value ?? 0
-        let diskUsed = diskTotal > diskFree ? diskTotal - diskFree : 0
-        let diskPct = diskTotal > 0 ? Double(diskUsed) * 100.0 / Double(diskTotal) : 0
-        var rx: UInt64 = 0
-        var tx: UInt64 = 0
-        var ifap: UnsafeMutablePointer<ifaddrs>?
-        if getifaddrs(&ifap) == 0 {
-            var p = ifap
-            while let cur = p {
-                let ifa = cur.pointee
-                if let addr = ifa.ifa_addr, addr.pointee.sa_family == UInt8(AF_LINK), let data = ifa.ifa_data {
-                    let name = String(cString: ifa.ifa_name)
-                    if name != "lo0" {
-                        let d = data.assumingMemoryBound(to: if_data.self).pointee
-                        rx += UInt64(d.ifi_ibytes)
-                        tx += UInt64(d.ifi_obytes)
-                    }
-                }
-                p = ifa.ifa_next
-            }
-            freeifaddrs(ifap)
-        }
-        let now = Date()
-        var rxBps: UInt64 = 0
-        var txBps: UInt64 = 0
-        if telHasPrev {
-            let dt = now.timeIntervalSince(telPrevDate)
-            if dt > 0 {
-                if rx >= telPrevRx { rxBps = UInt64(Double(rx - telPrevRx) / dt) }
-                if tx >= telPrevTx { txBps = UInt64(Double(tx - telPrevTx) / dt) }
-            }
-        }
-        telPrevRx = rx
-        telPrevTx = tx
-        telPrevDate = now
-        telHasPrev = true
-        var rss: UInt64 = 0
-        var taskInfo = mach_task_basic_info()
-        var taskCount = mach_msg_type_number_t(MemoryLayout<mach_task_basic_info_data_t>.size / MemoryLayout<natural_t>.size)
-        let trc = withUnsafeMutablePointer(to: &taskInfo) { p in
-            p.withMemoryRebound(to: integer_t.self, capacity: Int(taskCount)) {
-                task_info(mach_task_self_, task_flavor_t(MACH_TASK_BASIC_INFO), $0, &taskCount)
-            }
-        }
-        if trc == KERN_SUCCESS { rss = UInt64(taskInfo.resident_size) }
-        var loads = [Double](repeating: 0, count: 3)
-        let lcount = loads.withUnsafeMutableBufferPointer { getloadavg($0.baseAddress, 3) }
-        let loadAvg: [Double] = lcount == 3 ? loads : [0, 0, 0]
-        return [
-            "ts": Int64(Date().timeIntervalSince1970 * 1000),
-            "uptimeSec": UInt64(ProcessInfo.processInfo.systemUptime),
-            "cpu": cpuPct,
-            "loadAvg": loadAvg,
-            "hasLoadAvg": lcount == 3,
-            "memTotal": memTotal,
-            "memUsed": memUsed,
-            "memPct": memPct,
-            "diskTotal": diskTotal,
-            "diskUsed": diskUsed,
-            "diskPct": diskPct,
-            "netRxBps": rxBps,
-            "netTxBps": txBps,
-            "netRxTotal": rx,
-            "netTxTotal": tx,
-            "clientRss": rss
-        ]
-    }
-
     func runTelemetry(_ ws: WS) async {
         while !stopped && !Task.isCancelled {
             try? await Task.sleep(nanoseconds: 200_000_000)
             lock.lock()
-            let due = Date() >= telemetryNext
+            let now = Date()
+            let due = now >= telemetryNext
             let interval = telemetryIntervalMs
+            let detail = telemetryDetail
+            if due { telemetryNext = now.addingTimeInterval(Double(interval) / 1000.0) }
             lock.unlock()
             if due {
-                if let metrics = hostMetrics() {
-                    sendJSON(ws, ["type": "host_metrics", "hostMetrics": metrics])
-                }
-                lock.lock()
-                telemetryNext = Date().addingTimeInterval(Double(interval) / 1000.0)
-                lock.unlock()
+                sendTelemetry(ws, nx_telemetry_collect(telemetryCollector, CInt(interval), detail ? 1 : 0))
             }
         }
     }
@@ -1292,32 +1097,14 @@ final class Client {
             let action = root["inspectAction"] as? String ?? ""
             let requestID = root["requestId"] as? String ?? ""
             if gDebug { logLine("host_inspect action=\(action)") }
-            if action == "profile" {
-                let profile = systemProfile()
-                sendJSON(ws, ["type": "host_profile", "hostProfile": profile])
-                sendJSON(ws, ["type": "host_inspect_result", "requestId": requestID,
-                              "inspectResult": ["action": "profile", "profile": profile]])
-            } else if action == "processes" {
-                let list = hostProcesses(singlePid: 0)
-                if gDebug { logLine("host_processes count=\(list.count)") }
-                sendJSON(ws, ["type": "host_inspect_result", "requestId": requestID,
-                              "inspectResult": ["action": "processes", "processes": list,
-                                                "totalCount": list.count, "restricted": 0]])
-            } else if action == "process_detail" {
-                let pid = Int(i64(root, "inspectPid", 0))
-                let list = hostProcesses(singlePid: pid)
-                if let first = list.first {
-                    sendJSON(ws, ["type": "host_inspect_result", "requestId": requestID,
-                                  "inspectResult": ["action": "process_detail",
-                                                    "processDetail": ["process": first]]])
-                } else {
-                    sendJSON(ws, ["type": "host_inspect_result", "requestId": requestID,
-                                  "inspectResult": ["action": "process_detail", "error": "process not found"]])
+            if action == "profile" { sendTelemetry(ws, nx_telemetry_profile(telemetryCollector)) }
+            let pid = Int32(exactly: i64(root, "inspectPid", 0)) ?? 0
+            let message = action.withCString { actionPointer in
+                requestID.withCString { requestPointer in
+                    nx_telemetry_inspect(telemetryCollector, actionPointer, pid, requestPointer)
                 }
-            } else {
-                sendJSON(ws, ["type": "host_inspect_result", "requestId": requestID,
-                              "inspectResult": ["action": action, "error": "unsupported inspect action"]])
             }
+            sendTelemetry(ws, message)
         case "tcp_connect": handleTCPConnect(ws, root)
         case "tcp_listen": handleTCPListen(ws, root)
         case "tcp_open": handleTCPOpen(ws, root)
@@ -1498,13 +1285,14 @@ final class Client {
             guard let ctrlURL = wsURL("/ws") else { sleep(1); continue }
             let ws = WS(ctrlURL)
             logLine("connecting \(ctrlURL.absoluteString)")
-            let register = "{\"type\":\"register\",\"clientId\":\"\(jsonEscape(clientID))\",\"displayName\":\"\(jsonEscape(displayName))\",\"instanceId\":\"\(instanceID)\",\"deviceIdentity\":\"\(identity)\",\"reconnectProof\":\"\(proof)\",\"clientVersion\":\"nx/\(VERSION)\",\"clientOS\":\"darwin\",\"password\":\"\(jsonEscape(password))\",\"nativeDesktop\":{\"supported\":true,\"backend\":\"tailremote\",\"version\":\"\(VERSION)\",\"platform\":\"darwin\",\"displayServer\":\"macos\"},\"fileOperations\":[\"create\",\"mkdir\",\"delete\",\"rename\",\"rename_directory\"],\"nativeIO\":true,\"canSelfUpdate\":true}"
+            let register = "{\"type\":\"register\",\"clientId\":\"\(jsonEscape(clientID))\",\"displayName\":\"\(jsonEscape(displayName))\",\"instanceId\":\"\(instanceID)\",\"deviceIdentity\":\"\(identity)\",\"reconnectProof\":\"\(proof)\",\"clientVersion\":\"nx/\(VERSION)\",\"clientOS\":\"darwin\",\"password\":\"\(jsonEscape(password))\",\"nativeDesktop\":{\"supported\":true,\"backend\":\"tailremote\",\"version\":\"\(VERSION)\",\"platform\":\"darwin\",\"displayServer\":\"macos\"},\"fileOperations\":[\"create\",\"mkdir\",\"delete\",\"rename\",\"rename_directory\"],\"nativeIO\":true,\"nativeTelemetry\":true,\"canSelfUpdate\":true}"
             ws.sendText(register)
             logLine("register sent")
             var registered = false
             var assignedID = clientID
             var fingerprint = ""
             var nativeIO = false
+            var nativeTelemetry = false
             for _ in 0..<20 {
                 do {
                     let msg = try await ws.receive()
@@ -1515,6 +1303,7 @@ final class Client {
                         if let cid = root["clientId"] as? String, !cid.isEmpty { assignedID = cid }
                         fingerprint = root["nativeQuicFingerprint"] as? String ?? ""
                         nativeIO = root["nativeIO"] as? Bool ?? false
+                        nativeTelemetry = root["nativeTelemetry"] as? Bool ?? false
                         registered = true; break
                     }
                 } catch {
@@ -1528,12 +1317,13 @@ final class Client {
             }
             backoff = reconnectMinMs
             logLine("registered as \(clientID)")
-            telHasPrev = false
             lock.lock()
+            telemetryIntervalMs = 15000
+            telemetryDetail = false
             telemetryNext = Date().addingTimeInterval(1.2)
             lock.unlock()
-            sendJSON(ws, ["type": "host_profile", "hostProfile": systemProfile()])
-            if nativeIO { ws.startIO(self, assignedID, fingerprint) }
+            sendTelemetry(ws, nx_telemetry_profile(telemetryCollector))
+            if nativeIO { ws.startIO(self, assignedID, fingerprint, telemetry: nativeTelemetry) }
             let telemetryTask = Task { await self.runTelemetry(ws) }
             let tunnelTask = Task { await self.runTunnel(deviceID: assignedID, fingerprint: fingerprint) }
             while !stopped {
@@ -1549,6 +1339,7 @@ final class Client {
                 }
             }
             telemetryTask.cancel()
+            await telemetryTask.value
             tunnelTask.cancel()
             closeAllForwards()
             ws.close()
@@ -1556,6 +1347,7 @@ final class Client {
             try? await Task.sleep(nanoseconds: UInt64(backoff) * 1_000_000)
             backoff = min(backoff * 2, reconnectMaxMs)
         }
+        nx_telemetry_stop(telemetryCollector)
     }
 }
 

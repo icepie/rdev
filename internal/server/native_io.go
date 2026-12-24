@@ -17,6 +17,7 @@ type nativeIO struct {
 	server  *Server
 	client  *ClientConn
 	conn    *quic.Conn
+	control *transport.NXStream
 	mu      sync.Mutex
 	streams map[string]*transport.NXStream
 }
@@ -35,7 +36,11 @@ func (s *Server) serveNativeIO(client *ClientConn, proof string, conn *quic.Conn
 	if !client.supportsNativeIO || !s.validateReconnectProof(client.DeviceIdentity, proof) {
 		return
 	}
-	link := &nativeIO{server: s, client: client, conn: conn, streams: make(map[string]*transport.NXStream)}
+	link := &nativeIO{server: s, client: client, conn: conn, control: &transport.NXStream{Stream: control}, streams: make(map[string]*transport.NXStream)}
+	if transport.WriteFrame(control, transport.KindJSON, []byte(`{"ok":true}`)) != nil {
+		return
+	}
+	_ = control.SetDeadline(time.Time{})
 	s.mu.RLock()
 	if s.clients[client.ID] != client {
 		s.mu.RUnlock()
@@ -47,17 +52,49 @@ func (s *Server) serveNativeIO(client *ClientConn, proof string, conn *quic.Conn
 		previous.conn.CloseWithError(0, "replaced")
 	}
 	defer client.nativeIO.CompareAndSwap(link, nil)
-	if transport.WriteFrame(control, transport.KindJSON, []byte(`{"ok":true}`)) != nil {
+
+	// The authenticated stream stays open for the lifetime of the link. The
+	// client also opens short streams for host telemetry samples.
+	go func() {
+		var b [1]byte
+		_, _ = io.ReadFull(control, b[:])
+		conn.CloseWithError(0, "control stream closed")
+	}()
+	for {
+		stream, err := conn.AcceptStream(conn.Context())
+		if err != nil {
+			return
+		}
+		go link.receiveTelemetry(stream)
+	}
+}
+
+func (link *nativeIO) receiveTelemetry(stream *quic.Stream) {
+	defer stream.Close()
+	defer stream.CancelRead(0)
+	if !link.client.supportsNativeTelemetry {
 		return
 	}
-	_ = control.SetDeadline(time.Time{})
-	// The authenticated stream stays open for the lifetime of the link.
-	// Only the server initiates operation streams.
-	var b [1]byte
-	_, _ = io.ReadFull(control, b[:])
+	_ = stream.SetReadDeadline(time.Now().Add(10 * time.Second))
+	frame, err := transport.ReadFrame(stream)
+	if err != nil || frame.Kind != transport.KindJSON {
+		return
+	}
+	msg, err := protocol.Decode(frame.Payload)
+	if err != nil || !transport.NXTelemetrySample(msg.Type) || link.client.nativeIO.Load() != link || link.server.clientByID(link.client.ID) != link.client {
+		return
+	}
+	link.server.handleClientMessage(link.client, msg)
 }
 
 func (link *nativeIO) send(msg *protocol.Message, data []byte) (bool, error) {
+	if link.client.supportsNativeTelemetry && transport.NXTelemetryCommand(msg.Type) {
+		if err := link.control.WriteFrame(transport.KindJSON, data); err != nil {
+			link.conn.CloseWithError(0, "telemetry command interrupted")
+			return false, nil
+		}
+		return true, nil
+	}
 	route := transport.NXRequest(msg)
 	if route.Key == "" {
 		key := transport.NXRequestKey(msg)

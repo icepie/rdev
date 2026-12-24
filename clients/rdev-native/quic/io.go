@@ -20,25 +20,27 @@ import (
 )
 
 type ioLink struct {
-	receive func([]byte, bool)
-	mu      sync.Mutex
-	streams map[string]*transport.NXStream
-	conn    *transport.NativeQUIC
-	stop    chan struct{}
-	done    chan struct{}
+	receive   func([]byte, bool)
+	telemetry bool
+	mu        sync.Mutex
+	streams   map[string]*transport.NXStream
+	conn      *transport.NativeQUIC
+	stop      chan struct{}
+	done      chan struct{}
 }
 
 var ioLinks sync.Map
 
 //export nx_io_start
-func nx_io_start(server, fingerprint, device, identity, proof *C.char, ctx unsafe.Pointer, receive C.nx_io_receiver) C.uint64_t {
+func nx_io_start(server, fingerprint, device, identity, proof *C.char, telemetry C.int, ctx unsafe.Pointer, receive C.nx_io_receiver) C.uint64_t {
 	if fingerprint == nil || *fingerprint == 0 {
 		return 0
 	}
 	id := C.uint64_t(nextID.Add(1))
 	link := &ioLink{
-		streams: make(map[string]*transport.NXStream),
-		stop:    make(chan struct{}), done: make(chan struct{}),
+		streams:   make(map[string]*transport.NXStream),
+		telemetry: telemetry != 0,
+		stop:      make(chan struct{}), done: make(chan struct{}),
 		receive: func(data []byte, binary bool) {
 			var kind C.int
 			n := len(data)
@@ -86,6 +88,22 @@ func (link *ioLink) serve(q *transport.NativeQUIC) {
 	}
 	link.mu.Unlock()
 	var workers sync.WaitGroup
+	if link.telemetry {
+		workers.Go(func() {
+			defer q.Close()
+			for {
+				frame, err := q.ReadControl()
+				if err != nil || frame.Kind != transport.KindJSON {
+					return
+				}
+				msg, err := protocol.Decode(frame.Payload)
+				if err != nil || !transport.NXTelemetryCommand(msg.Type) {
+					return
+				}
+				link.receive(frame.Payload, false)
+			}
+		})
+	}
 	for {
 		stream, err := q.AcceptStream()
 		if err != nil {
@@ -115,6 +133,7 @@ func (link *ioLink) read(st *transport.NXStream) {
 		st.Abort()
 		return
 	}
+
 	st.Route = transport.NXRequest(msg)
 	key := st.Route.Key
 	link.mu.Lock()
@@ -221,6 +240,9 @@ func (link *ioLink) write(data []byte, binary bool) C.int {
 		if err != nil {
 			return 0
 		}
+		if link.telemetry && transport.NXTelemetrySample(msg.Type) {
+			return link.sendOneWay(data)
+		}
 		key = transport.NXResponseKey(msg)
 	}
 	if key == "" {
@@ -246,6 +268,29 @@ func (link *ioLink) write(data []byte, binary bool) C.int {
 		link.remove(st)
 		_ = st.Close()
 		st.CancelRead(0)
+	}
+	return 1
+}
+
+func (link *ioLink) sendOneWay(data []byte) C.int {
+	link.mu.Lock()
+	conn := link.conn
+	link.mu.Unlock()
+	if conn == nil {
+		return 0
+	}
+	stream, err := conn.OpenStream()
+	if err != nil {
+		return 0
+	}
+	st := &transport.NXStream{Stream: stream}
+	if err := st.WriteFrame(transport.KindJSON, data); err != nil {
+		st.Abort()
+		return 0
+	}
+	st.CancelRead(0)
+	if err := st.Close(); err != nil {
+		return 0
 	}
 	return 1
 }

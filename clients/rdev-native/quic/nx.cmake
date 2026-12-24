@@ -16,6 +16,7 @@ string(REGEX REPLACE "^v" "" RDEV_VERSION "${RDEV_VERSION}")
 function(nx_link_quic target)
   find_program(NX_GO go REQUIRED)
   set(archive "${CMAKE_CURRENT_BINARY_DIR}/nxquic.a")
+  file(GLOB telemetry_sources CONFIGURE_DEPENDS "${NX_ROOT}/internal/telemetry/*.go")
   set(go_env CGO_ENABLED=1 "CC=${CMAKE_C_COMPILER}")
   if(WIN32)
     list(APPEND go_env GOOS=windows GOARCH=amd64)
@@ -28,6 +29,9 @@ function(nx_link_quic target)
     DEPENDS "${NX_ROOT}/internal/deviceidentity/identity.go"
       "${NX_ROOT}/clients/rdev-native/quic/identity.go"
       "${NX_ROOT}/clients/rdev-native/quic/io.go"
+      "${NX_ROOT}/clients/rdev-native/quic/telemetry.go"
+      ${telemetry_sources}
+      "${NX_ROOT}/internal/protocol/telemetry.go"
       ${desktop_sources} "${NX_ROOT}/clients/rdev-native/quic/bridge.go"
       "${NX_ROOT}/internal/transport/nxio.go" "${NX_ROOT}/internal/protocol/protocol.go"
       "${NX_ROOT}/internal/transport/nxquic.go" "${NX_ROOT}/internal/transport/framing.go"

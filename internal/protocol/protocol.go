@@ -131,6 +131,7 @@ type Message struct {
 	ClientID              string      `json:"clientId,omitempty"`
 	DisplayName           string      `json:"displayName,omitempty"` // presentation only; never a routing or identity key
 	SessionID             string      `json:"sessionId,omitempty"`
+	NativeTelemetry       bool        `json:"nativeTelemetry,omitempty"`
 	NativeIO              bool        `json:"nativeIO,omitempty"`
 	NativeQUICFingerprint string      `json:"nativeQuicFingerprint,omitempty"`
 	ClientVersion         string      `json:"clientVersion,omitempty"`
