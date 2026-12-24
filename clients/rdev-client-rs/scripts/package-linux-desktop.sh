@@ -19,7 +19,20 @@ export CARGO_HOME=${CARGO_HOME:-$HOME/.cargo}
 export RUSTUP_HOME=${RUSTUP_HOME:-$HOME/.rustup}
 export PATH="$CARGO_HOME/bin:$PATH"
 case "$DISTRO" in
-  centos7|centos8) export RDEV_DISABLE_ASM=${RDEV_DISABLE_ASM:-y} ;;
+  centos7|centos8)
+    export RDEV_DISABLE_ASM=${RDEV_DISABLE_ASM:-y}
+    # GCC < 9 lacks _mm_loadu_si64 used by opusic-sys AVX2 SIMD code.
+    cat > /tmp/rdev_gcc8_mm_shim.h <<'EOF'
+#if defined(__GNUC__) && !defined(__clang__) && __GNUC__ < 9 && (defined(__x86_64__) || defined(__i386__))
+#include <emmintrin.h>
+static __inline __m128i __attribute__((__always_inline__)) _rdev_mm_loadu_si64(void const *__P) {
+    return _mm_loadl_epi64((__m128i const *)__P);
+}
+#define _mm_loadu_si64(p) _rdev_mm_loadu_si64(p)
+#endif
+EOF
+    export CFLAGS="${CFLAGS:+$CFLAGS }-include /tmp/rdev_gcc8_mm_shim.h"
+    ;;
 esac
 
 apply_proxy() {

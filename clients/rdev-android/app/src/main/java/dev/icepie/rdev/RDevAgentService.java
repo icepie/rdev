@@ -52,6 +52,7 @@ public class RDevAgentService extends Service {
     private RootDaemonClient rootDaemon;
     private RDevControlConnection client;
     private RDevGpuTunnel tunnel;
+    private RDevAirhandTunnel airhandTunnel;
     private AndroidTerminalManager terminalManager;
     private AndroidFileManager fileManager;
     private volatile String advertisedUpdateServerUrl = "";
@@ -180,6 +181,10 @@ public class RDevAgentService extends Service {
             tunnel.close();
             tunnel = null;
         }
+        if (airhandTunnel != null) {
+            airhandTunnel.close();
+            airhandTunnel = null;
+        }
         if (terminalManager != null) terminalManager.closeAll();
         if (fileManager != null) fileManager.closeAll();
         closeAllForwards();
@@ -285,6 +290,10 @@ public class RDevAgentService extends Service {
             tunnel.close();
             tunnel = null;
         }
+        if (airhandTunnel != null) {
+            airhandTunnel.close();
+            airhandTunnel = null;
+        }
         closeAllForwards();
         startWebSocket();
     }
@@ -299,6 +308,7 @@ public class RDevAgentService extends Service {
         SharedPreferences prefs = getSharedPreferences("rdev", MODE_PRIVATE);
         if (!java.util.Objects.equals(identityServer, prefs.getString("server", "")) || !java.util.Objects.equals(identityClientId, prefs.getString("id", "android")) || !identityReady) {
             if (tunnel != null) { tunnel.close(); tunnel = null; }
+            if (airhandTunnel != null) { airhandTunnel.close(); airhandTunnel = null; }
             loadIdentity(prefs);
         }
         if (!identityReady) return;
@@ -695,6 +705,7 @@ public class RDevAgentService extends Service {
 
     private void startTunnel(String registeredId) {
         if (tunnel != null) tunnel.close();
+        if (airhandTunnel != null) airhandTunnel.close();
 		tunnel = new RDevGpuTunnel(
 			this,
 			identityServer,
@@ -705,6 +716,14 @@ public class RDevAgentService extends Service {
 			connectionPassword
 		);
         tunnel.connect();
+        airhandTunnel = new RDevAirhandTunnel(
+            this,
+            identityServer,
+            registeredId,
+            deviceIdentity,
+            reconnectProof
+        );
+        airhandTunnel.connect();
     }
 
     private void handleVideoDemandChanged(boolean active) {
