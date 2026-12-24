@@ -9,6 +9,9 @@
 #include "tr_tailscale.h"
 #include "util/tr_diag.h"
 #include "util/tr_hypr.h"
+#ifdef TAILREMOTE_HAS_X11
+#include "x11/tr_x11.h"
+#endif
 
 #include <arpa/inet.h>
 #include <dlfcn.h>
@@ -349,6 +352,14 @@ static void append_meta(char *buf, size_t cap, size_t *len, const char *part) {
 }
 
 static const char *detect_platform_tag(const tr_jv_t *status_root) {
+#ifdef TAILREMOTE_HAS_X11
+    if (status_root) {
+        const char *backend = tr_jv_str(tr_jv_get(status_root, "desktopBackend"), "");
+        if (strcmp(backend, "x11") == 0) return "linux/x11";
+    } else if (tr_x11_active()) {
+        return "linux/x11";
+    }
+#endif
     if (status_root != NULL) {
         if (tr_jv_is_obj(tr_jv_get(status_root, "omarchy"))) {
             return "linux/omarchy";
