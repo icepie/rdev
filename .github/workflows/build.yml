@@ -217,7 +217,9 @@ jobs:
     name: Sign ${{ matrix.artifact }}
     needs: build
     runs-on: macos-15
-    if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
+    if: >-
+      ${{ vars.ENABLE_MACOS_SIGNING == 'true' &&
+      (startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch') }}
     strategy:
       fail-fast: true
       matrix:
@@ -474,7 +476,7 @@ jobs:
       needs.build-android.result == 'success' &&
       needs.build-windows.result == 'success' &&
       needs.browser-smoke.result == 'success' &&
-      needs.sign-darwin.result == 'success' &&
+      (needs.sign-darwin.result == 'success' || needs.sign-darwin.result == 'skipped') &&
       (needs.sign-windows.result == 'success' || needs.sign-windows.result == 'skipped') }}
     steps:
       - uses: actions/checkout@v7
