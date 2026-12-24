@@ -24,9 +24,9 @@ func TestSkillListsPackagesAndResourcesAndLoadsCUAGuidance(t *testing.T) {
 		t.Fatalf("listed resources = %s", files)
 	}
 	for file, markers := range map[string][]string{
-		"SKILL.md":    {"version: 0.84.1", "CLI.md"},
-		"WORKFLOW.md": {"Cursor visibility", "CLI.md"},
-		"CLI.md":      {"https://cua.ai/driver/install.sh", "https://cua.ai/driver/install.ps1", "cua-driver doctor"},
+		"SKILL.md":    {"version: 0.85.1", "CLI.md", "element_token"},
+		"WORKFLOW.md": {"Cursor visibility", "CLI.md", "facility_unavailable", "run_steps"},
+		"CLI.md":      {"https://cua.ai/driver/install.sh", "https://cua.ai/driver/install.ps1", "cua-driver doctor", "v0.85.1"},
 	} {
 		request := json.RawMessage(`{"action":"read","skill":"cua-driver","file":"` + file + `"}`)
 		got, err := tool.Execute(context.Background(), request)

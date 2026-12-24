@@ -11,11 +11,14 @@ First call `computer action=status` for the intended device. If `cua=true`, pref
 
 ## Observe, plan, act, verify
 
-- Select the exact live window or desktop target on each operation.
-- For semantic actions, use advertised accessibility/window-state tools to inspect the target and use returned element references as required; do not invent indices or reuse invalidated tokens. Screenshots are optional when the CUA tool can identify and act on the target safely.
-- Screenshots are not a prerequisite for `cua action=call` or `computer` input. Use screenshots to ground pixel coordinates or when visual state is needed. Verify meaningful actions with a fresh observation; a driver snapshot does not substitute for visual verification when the requested outcome is visual.
-- Use pixel coordinates only when semantic controls do not expose the target. Ground them in a screenshot from the same target and coordinate space.
-- Verify the requested state after meaningful changes. A successful tool call or `unverifiable` result is not proof that the user's goal was achieved. Re-observe an uncertain action's postcondition; do not repeat it unless the evidence establishes that repetition is safe and still needed.
+- Discover the exact app and live window (`list_windows`), then start with a targeted read: `get_window_state({pid, window_id, query:"..."})` (bounded by `max_elements`/`max_depth` on large trees). Widen only if the target is missing.
+- Select either `target` or the legacy `pid`/`window_id` fields—never combine them in the same call.
+- Act by `element_token`: row `[N]` of a snapshot is `<snapshot_id>:N` (e.g. `"s0000002a:11"`, never `"11"`). A new snapshot of that window invalidates earlier tokens (`invalidated_snapshot_ids`); never invent indices or reuse stale tokens.
+- To re-read a window efficiently, pass `since:"latest"` to get only changed rows. To inspect visually without invalidating tokens, use `include_accessibility_tree:false` where advertised.
+- Batch known sequential actions with `run_steps` and `observe:{}` (even for a single step) so you fill fields, click, and observe the delta in one call. Use `run_script` when branching, loops, or retries depend on live UI state.
+- Prefer background delivery. A refusal (`background_unavailable` or permission denial) does not authorize a foreground retry or switching input methods.
+- Screenshots are optional when semantic tools can identify and act on the target safely. Use pixel coordinates only for surfaces absent from the accessibility tree, grounded in a screenshot from the same target and coordinate space.
+- Verify the requested outcome at checkpoints (`verify_state` or a fresh observation), not blindly after every action. A delivered click, exit 0, or `effect:"unverifiable"` is not proof of task success. After cancellation or an interrupting dialog/sheet, inspect current state before retrying because completed input is not rolled back. Other sessions and applications may change the same desktop.
 
 ## Scope and safety
 
@@ -28,7 +31,7 @@ First call `computer action=status` for the intended device. If `cua=true`, pref
 
 ## Cursor visibility
 
-Use the existing native CUA cursor and renderer; do not create a second overlay/runtime. The agent overlay and the system mouse pointer are different: do not infer which moves from a tool's name alone. Read its returned description and schema.
+Use the existing native CUA cursor and renderer; do not create a second overlay/runtime. The agent overlay and the system mouse pointer are different: do not infer which moves from a tool's name alone. Read its returned description and schema. On macOS, cursor-overlay operations may return `facility_unavailable` even when screenshots and input work normally.
 
 For a requested virtual-cursor test:
 

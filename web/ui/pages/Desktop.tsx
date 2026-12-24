@@ -49,6 +49,12 @@ import {
 } from "../lib/desktop-gpu-input";
 import { DisclosureBody } from "../components/disclosure-body";
 import { DesktopSessionBar } from "../components/desktop-session-bar";
+import { DesktopFullscreenBar } from "../components/desktop-fullscreen-bar";
+import {
+  DesktopScaleControl,
+  DesktopSvgIcon,
+  type DesktopScaleMode,
+} from "../components/desktop-scale-control";
 import {
   AirhandCanvas,
   type AirhandAudioStatus,
@@ -1318,6 +1324,33 @@ function DesktopSession({
       device: deviceRef.current,
     });
 
+  const [isFullscreen, setIsFullscreen] = useState(false);
+  const scaleMode: DesktopScaleMode =
+    settings.fit === "actual" ? "actual" : settings.gpuStretch ? "fill" : "fit";
+
+  const handleScaleModeChange = (next: DesktopScaleMode) => {
+    if (next === "actual") {
+      updateSettings({ fit: "actual", gpuStretch: false });
+    } else if (next === "fill") {
+      updateSettings({ fit: "fit", gpuStretch: true });
+    } else {
+      updateSettings({ fit: "fit", gpuStretch: false });
+    }
+    saveDesktopSettings();
+  };
+
+  useEffect(() => {
+    const onFsChange = () => {
+      const active = Boolean(document.fullscreenElement && stageRef.current && document.fullscreenElement === stageRef.current);
+      setIsFullscreen(active);
+      if (!active) {
+        airhandApiRef.current?.sendKeyCombo?.([]);
+      }
+    };
+    document.addEventListener("fullscreenchange", onFsChange);
+    return () => document.removeEventListener("fullscreenchange", onFsChange);
+  }, []);
+
   const toggleFullscreen = () => {
     if (document.fullscreenElement) {
       if (document.exitFullscreen) void document.exitFullscreen();
@@ -1327,7 +1360,12 @@ function DesktopSession({
       void stageRef.current.requestFullscreen().then(() => {
         // The fullscreen button owned focus; return it to the remote input
         // surface so optional Keyboard Lock can capture supported shortcuts.
-        const surface = connModeRef.current === "gpu" ? overlayRef.current : canvasRef.current;
+        const surface =
+          connModeRef.current === "gpu"
+            ? overlayRef.current
+            : connModeRef.current === "airhand"
+              ? airhandApiRef.current?.canvas
+              : canvasRef.current;
         surface?.focus({ preventScroll: true });
       }).catch(() => { /* Fullscreen may be denied by browser policy. */ });
     }
@@ -1873,19 +1911,20 @@ function DesktopSession({
               </label>
             )}
             <label className="inline-flex items-center gap-1.5 whitespace-nowrap">
-              <span>FPS</span>
+              <span>帧率</span>
               <Select value={String(airhandFps)} onValueChange={(v) => setAirhandFps(Number(v))}>
                 <SelectTrigger aria-label="Airhand FPS" className="h-7 w-auto text-xs">
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
-                  <SelectItem value="30">30</SelectItem>
-                  <SelectItem value="60">60</SelectItem>
+                  <SelectItem value="30">30 FPS</SelectItem>
+                  <SelectItem value="60">60 FPS</SelectItem>
+                  <SelectItem value="120">120 FPS</SelectItem>
                 </SelectContent>
               </Select>
             </label>
             <label className="inline-flex items-center gap-1.5 whitespace-nowrap">
-              <span>Bitrate</span>
+              <span>码率</span>
               <Select
                 value={String(airhandBitrateKbps)}
                 onValueChange={(v) => setAirhandBitrateKbps(Number(v))}
@@ -1904,15 +1943,16 @@ function DesktopSession({
             </label>
             <label className="inline-flex items-center gap-1.5 whitespace-nowrap">
               <Switch checked={airhandAdaptive} onCheckedChange={setAirhandAdaptive} />
-              <span>Adaptive</span>
+              <span>自适应码率</span>
             </label>
             <Button
               size="sm"
               variant="outline"
-              className="h-7 text-xs"
+              className="h-7 gap-1 text-xs"
               onClick={() => airhandApiRef.current?.requestKeyframe()}
             >
-              Keyframe
+              <Icon name="RefreshCw" className="size-3" />
+              <span>刷新关键帧</span>
             </Button>
           </>
         )}
@@ -2054,33 +2094,18 @@ function DesktopSession({
           </label>
         )}
 
-        <label className="inline-flex items-center gap-1.5 whitespace-nowrap">
-          <span>{t("desktop.view")}</span>
-          <Select
-            value={settings.fit}
-            onValueChange={(v) => {
-              updateSettings({ fit: v });
-              saveDesktopSettings();
-            }}
-          >
-            <SelectTrigger aria-label={t("desktop.view")} className="h-7 w-auto text-xs">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="fit">{t("desktop.fit")}</SelectItem>
-              <SelectItem value="actual">{t("desktop.actual")}</SelectItem>
-            </SelectContent>
-          </Select>
-        </label>
+        <DesktopScaleControl mode={scaleMode} onChange={handleScaleModeChange} />
 
         <Button size="sm" variant="outline" className="h-7 text-xs" onClick={syncVNCSettings}>
           {t("desktop.syncVNC")}
         </Button>
-        <Button size="sm" variant="outline" className="h-7 text-xs" onClick={saveScreenshot}>
-          {t("desktop.screenshot")}
+        <Button size="sm" variant="outline" className="h-7 gap-1 text-xs" onClick={saveScreenshot}>
+          <DesktopSvgIcon name="camera" size={13} />
+          <span>{t("desktop.screenshot")}</span>
         </Button>
-        <Button size="sm" variant="outline" className="h-7 text-xs" onClick={toggleFullscreen}>
-          {t("desktop.fullscreen")}
+        <Button size="sm" variant="outline" className="h-7 gap-1 text-xs" onClick={toggleFullscreen}>
+          <DesktopSvgIcon name={isFullscreen ? "minimize" : "maximize"} size={13} />
+          <span>{t("desktop.fullscreen")}</span>
         </Button>
 
         <label className="inline-flex items-center gap-1.5 whitespace-nowrap">
@@ -2288,41 +2313,83 @@ function DesktopSession({
       <div
         ref={stageRef}
         className={cn(
-          "flex min-h-0 min-w-0 flex-1 bg-surface-recessed p-2 sm:p-3 overscroll-contain",
+          "relative flex min-h-0 min-w-0 flex-1 overscroll-contain",
+          isFullscreen ? "bg-black p-0" : "bg-surface-recessed p-2 sm:p-3",
           connMode === "gpu" || connMode === "airhand"
             ? "flex-col items-stretch justify-start gap-2 overflow-hidden"
             : cn(
                 "overflow-auto",
-                settings.fit === "actual"
+                scaleMode === "actual"
                   ? "items-start justify-start"
                   : "items-center justify-center",
               ),
         )}
       >
+        <DesktopFullscreenBar
+          visible={isFullscreen}
+          deviceName={device || "Remote Desktop"}
+          frameLine={
+            connMode === "airhand" && airhandStats
+              ? `${airhandStats.width}×${airhandStats.height} · ${airhandStats.fps} fps · ${Math.round(airhandStats.rttMs)} ms`
+              : ""
+          }
+          controlling={controlActive}
+          onToggleControl={() => {
+            updateSettings({ control: !settings.control });
+            saveDesktopSettings();
+          }}
+          scaleMode={scaleMode}
+          onScaleModeChange={handleScaleModeChange}
+          showAudio={connMode === "airhand"}
+          audioEnabled={airhandAudio.enabled}
+          audioDisabled={!airhandAudio.available}
+          onToggleAudio={() => airhandApiRef.current?.setAudio(!airhandAudio.enabled)}
+          showKeyframe={connMode === "airhand"}
+          onRequestKeyframe={() => airhandApiRef.current?.requestKeyframe()}
+          onScreenshot={saveScreenshot}
+          connected={Boolean(airhandWsUrl || connMode === "gpu" || canvasShown)}
+          onExitFullscreen={toggleFullscreen}
+          onDisconnect={() => {
+            disconnect();
+            if (document.fullscreenElement && document.exitFullscreen) {
+              void document.exitFullscreen();
+            }
+          }}
+        />
         {connMode !== "gpu" && connMode !== "airhand" && (
           <canvas
             ref={canvasRef}
             tabIndex={0}
             aria-label={t("title.desktop")}
-            className="rounded-lg border border-border-seam bg-black outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            className={cn(
+              "bg-black outline-none focus-visible:ring-2 focus-visible:ring-ring",
+              isFullscreen ? "" : "rounded-lg border border-border-seam",
+              scaleMode === "fit"
+                ? "h-full w-full object-contain"
+                : scaleMode === "fill"
+                  ? "h-full w-full object-fill"
+                  : "max-w-none",
+            )}
             style={{
               display: canvasShown ? "block" : "none",
               cursor: canvasCursor,
               touchAction: controlActive ? "none" : undefined,
-              width: "auto",
-              height: "auto",
-              maxWidth: settings.fit === "fit" ? "100%" : "none",
-              maxHeight: settings.fit === "fit" ? "100%" : "none",
             }}
           />
         )}
         {connMode === "airhand" && airhandWsUrl && (
-          <div className="relative flex min-h-0 w-full flex-1 items-center justify-center overflow-auto rounded-lg border border-border-seam bg-black">
+          <div
+            className={cn(
+              "relative flex min-h-0 w-full flex-1 items-center justify-center bg-black",
+              scaleMode === "actual" ? "overflow-auto" : "overflow-hidden",
+              isFullscreen ? "" : "rounded-lg border border-border-seam",
+            )}
+          >
             <AirhandCanvas
               key={airhandSessionKey}
               wsUrl={airhandWsUrl}
               controlEnabled={controlActive}
-              fit={settings.fit === "actual" ? "actual" : "fit"}
+              fit={scaleMode}
               quality={{
                 fps: airhandFps,
                 bitrateKbps: airhandBitrateKbps,
@@ -2330,7 +2397,7 @@ function DesktopSession({
                 drawCursor: settings.showCursor,
               }}
               selectedDisplay={airhandDisplay}
-              onConnected={() => setStatus(tRef.current("common.connected"), "ok")}
+              onConnected={() => setStatus(tRef.current("desktop.connected"), "ok")}
               onDisconnected={(reason) => {
                 if (!manualDisconnectRef.current) {
                   setStatus(reason || tRef.current("desktop.closed"), "warn");

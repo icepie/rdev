@@ -120,7 +120,7 @@ dependencies = [
  "objc2-foundation 0.3.2",
  "parking_lot",
  "percent-encoding",
- "windows-sys 0.61.2",
+ "windows-sys 0.59.0",
  "wl-clipboard-rs",
  "x11rb",
 ]
@@ -1039,16 +1039,16 @@ dependencies = [
 
 [[package]]
 name = "cua-cursor-motion"
-version = "0.84.1"
-source = "git+https://github.com/trycua/cua.git?tag=cua-driver-rs-v0.84.1#7146d0d8ae3869bc5ddff8738603231f3a50bcbc"
+version = "0.85.1"
+source = "git+https://github.com/trycua/cua.git?tag=cua-driver-rs-v0.85.1#de6e88501b0c150458bd32c76f528d5635394f73"
 dependencies = [
  "serde",
 ]
 
 [[package]]
 name = "cua-driver-contract"
-version = "0.84.1"
-source = "git+https://github.com/trycua/cua.git?tag=cua-driver-rs-v0.84.1#7146d0d8ae3869bc5ddff8738603231f3a50bcbc"
+version = "0.85.1"
+source = "git+https://github.com/trycua/cua.git?tag=cua-driver-rs-v0.85.1#de6e88501b0c150458bd32c76f528d5635394f73"
 dependencies = [
  "schemars",
  "serde",
@@ -1058,8 +1058,8 @@ dependencies = [
 
 [[package]]
 name = "cua-driver-core"
-version = "0.84.1"
-source = "git+https://github.com/trycua/cua.git?tag=cua-driver-rs-v0.84.1#7146d0d8ae3869bc5ddff8738603231f3a50bcbc"
+version = "0.85.1"
+source = "git+https://github.com/trycua/cua.git?tag=cua-driver-rs-v0.85.1#de6e88501b0c150458bd32c76f528d5635394f73"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -1095,8 +1095,8 @@ dependencies = [
 
 [[package]]
 name = "cua-driver-sdk"
-version = "0.84.1"
-source = "git+https://github.com/trycua/cua.git?tag=cua-driver-rs-v0.84.1#7146d0d8ae3869bc5ddff8738603231f3a50bcbc"
+version = "0.85.1"
+source = "git+https://github.com/trycua/cua.git?tag=cua-driver-rs-v0.85.1#de6e88501b0c150458bd32c76f528d5635394f73"
 dependencies = [
  "async-trait",
  "core-foundation",
@@ -1118,8 +1118,8 @@ dependencies = [
 
 [[package]]
 name = "cursor-overlay"
-version = "0.84.1"
-source = "git+https://github.com/trycua/cua.git?tag=cua-driver-rs-v0.84.1#7146d0d8ae3869bc5ddff8738603231f3a50bcbc"
+version = "0.85.1"
+source = "git+https://github.com/trycua/cua.git?tag=cua-driver-rs-v0.85.1#de6e88501b0c150458bd32c76f528d5635394f73"
 dependencies = [
  "anyhow",
  "cua-cursor-motion",
@@ -1275,7 +1275,7 @@ dependencies = [
  "libc",
  "option-ext",
  "redox_users 0.5.3",
- "windows-sys 0.101.0",
+ "windows-sys 0.59.0",
 ]
 
 [[package]]
@@ -1458,7 +1458,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e35d6e78f4cebb90e51d543db8fe41528851d6deeef6ef21ebd4bfdc1e784776"
 dependencies = [
  "libc",
- "windows-sys 0.61.2",
+ "windows-sys 0.59.0",
 ]
 
 [[package]]
@@ -1878,7 +1878,7 @@ dependencies = [
  "gobject-sys",
  "libc",
  "system-deps",
- "windows-sys 0.61.2",
+ "windows-sys 0.59.0",
 ]
 
 [[package]]
@@ -3417,7 +3417,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "54a351c59c9045dfd196da7bc84279dbe6d891c2fc0bb19b988de169dd60f1c9"
 dependencies = [
  "libc",
- "windows-sys 0.101.0",
+ "windows-sys 0.59.0",
 ]
 
 [[package]]
@@ -3612,8 +3612,8 @@ checksum = "b4596b6d070b27117e987119b4dac604f3c58cfb0b191112e24771b2faeac1a6"
 
 [[package]]
 name = "platform-linux"
-version = "0.84.1"
-source = "git+https://github.com/trycua/cua.git?tag=cua-driver-rs-v0.84.1#7146d0d8ae3869bc5ddff8738603231f3a50bcbc"
+version = "0.85.1"
+source = "git+https://github.com/trycua/cua.git?tag=cua-driver-rs-v0.85.1#de6e88501b0c150458bd32c76f528d5635394f73"
 dependencies = [
  "anyhow",
  "ashpd",
@@ -3658,8 +3658,8 @@ dependencies = [
 
 [[package]]
 name = "platform-macos"
-version = "0.84.1"
-source = "git+https://github.com/trycua/cua.git?tag=cua-driver-rs-v0.84.1#7146d0d8ae3869bc5ddff8738603231f3a50bcbc"
+version = "0.85.1"
+source = "git+https://github.com/trycua/cua.git?tag=cua-driver-rs-v0.85.1#de6e88501b0c150458bd32c76f528d5635394f73"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -3695,8 +3695,8 @@ dependencies = [
 
 [[package]]
 name = "platform-windows"
-version = "0.84.1"
-source = "git+https://github.com/trycua/cua.git?tag=cua-driver-rs-v0.84.1#7146d0d8ae3869bc5ddff8738603231f3a50bcbc"
+version = "0.85.1"
+source = "git+https://github.com/trycua/cua.git?tag=cua-driver-rs-v0.85.1#de6e88501b0c150458bd32c76f528d5635394f73"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -4314,7 +4314,7 @@ dependencies = [
  "errno",
  "libc",
  "linux-raw-sys 0.12.1",
- "windows-sys 0.101.0",
+ "windows-sys 0.59.0",
 ]
 
 [[package]]
@@ -4751,7 +4751,7 @@ dependencies = [
  "getrandom 0.4.4",
  "once_cell",
  "rustix 1.1.7",
- "windows-sys 0.61.2",
+ "windows-sys 0.59.0",
 ]
 
 [[package]]

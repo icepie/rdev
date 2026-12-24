@@ -10,14 +10,24 @@ import (
 	"rdev/internal/agent"
 )
 
+type automationCursor struct {
+	X      float64 `json:"x"`
+	Y      float64 `json:"y"`
+	Norm   bool    `json:"norm,omitempty"`
+	Action string  `json:"action,omitempty"`
+	Seq    int64   `json:"seq,omitempty"`
+}
+
 type automationView struct {
-	Source string `json:"source,omitempty"`
-	Kind   string `json:"kind"`
-	Device string `json:"device"`
-	Target string `json:"target,omitempty"`
-	Base   string `json:"base,omitempty"`
-	Action string `json:"action"`
-	Paused bool   `json:"paused"`
+	Source  string            `json:"source,omitempty"`
+	Kind    string            `json:"kind"`
+	Device  string            `json:"device"`
+	Target  string            `json:"target,omitempty"`
+	Base    string            `json:"base,omitempty"`
+	Action  string            `json:"action"`
+	Paused  bool              `json:"paused"`
+	Airhand bool              `json:"airhand,omitempty"`
+	Cursor  *automationCursor `json:"cursor,omitempty"`
 }
 type automationPage struct {
 	browser *browserSession

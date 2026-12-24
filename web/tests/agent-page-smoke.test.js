@@ -15,6 +15,7 @@ vi.mock("../ui/lib/i18n", () => ({ useI18n: () => ({ t: key => key }) }));
 vi.mock("../ui/lib/devices", () => ({ useDevices: () => ({ devices: state.devices }) }));
 vi.mock("../ui/lib/api", () => ({
   wsURL: path => `ws://test${path}`,
+  getDevicePassword: () => "",
   rememberDevicePassword: () => {},
   forgetDevicePassword: () => {},
 }));

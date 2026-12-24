@@ -48,7 +48,7 @@ export interface AirhandAudioStatus {
 export interface AirhandCanvasProps {
   wsUrl: string;
   controlEnabled: boolean;
-  fit: "fit" | "actual";
+  fit: "fit" | "fill" | "actual";
   quality: {
     fps: number;
     bitrateKbps: number;
@@ -96,6 +96,8 @@ export function AirhandCanvas({
   const wsRef = useRef<WebSocket | null>(null);
   const controlRef = useRef(controlEnabled);
   controlRef.current = controlEnabled;
+  const fitRef = useRef(fit);
+  fitRef.current = fit;
 
   const callbacksRef = useRef({
     onConnected,
@@ -451,9 +453,19 @@ export function AirhandCanvas({
 
     const toNormalized = (e: MouseEvent) => {
       const rect = canvas.getBoundingClientRect();
-      const x = rect.width > 0 ? Math.min(1, Math.max(0, (e.clientX - rect.left) / rect.width)) : 0;
-      const y =
-        rect.height > 0 ? Math.min(1, Math.max(0, (e.clientY - rect.top) / rect.height)) : 0;
+      if (rect.width <= 0 || rect.height <= 0) return { x: 0, y: 0 };
+      if (fitRef.current === "fit" && canvas.width > 0 && canvas.height > 0) {
+        const scale = Math.min(rect.width / canvas.width, rect.height / canvas.height);
+        const contentW = canvas.width * scale;
+        const contentH = canvas.height * scale;
+        const offsetX = rect.left + (rect.width - contentW) / 2;
+        const offsetY = rect.top + (rect.height - contentH) / 2;
+        const x = contentW > 0 ? Math.min(1, Math.max(0, (e.clientX - offsetX) / contentW)) : 0;
+        const y = contentH > 0 ? Math.min(1, Math.max(0, (e.clientY - offsetY) / contentH)) : 0;
+        return { x, y };
+      }
+      const x = Math.min(1, Math.max(0, (e.clientX - rect.left) / rect.width));
+      const y = Math.min(1, Math.max(0, (e.clientY - rect.top) / rect.height));
       return { x, y };
     };
 
@@ -564,8 +576,10 @@ export function AirhandCanvas({
       tabIndex={0}
       className={
         fit === "fit"
-          ? "max-h-full max-w-full object-contain outline-none select-none"
-          : "m-auto block max-w-none shrink-0 outline-none select-none"
+          ? "h-full w-full object-contain outline-none select-none"
+          : fit === "fill"
+            ? "h-full w-full object-fill outline-none select-none"
+            : "m-auto block max-w-none shrink-0 outline-none select-none"
       }
     />
   );

@@ -4,6 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"strings"
+	"time"
+
 	"rdev/internal/protocol"
 )
 
@@ -66,6 +69,14 @@ func (t *computerTool) executeNativeCua(ctx context.Context, client *ClientConn,
 			return "", fmt.Errorf("native Cua call requires a tool name from cua action=tools")
 		}
 		request = map[string]any{"action": "call", "name": args.Tool, "arguments": args.Arguments}
+		t.publish(automationView{
+			Kind:    "desktop",
+			Device:  client.ID,
+			Source:  action.Source,
+			Action:  "cua:" + args.Tool,
+			Airhand: t.srv.clientAirhandAvailable(client),
+			Cursor:  automationCursorFromCua(args.Tool, args.Arguments, d.ready.Width, d.ready.Height),
+		})
 	}
 	result, err := d.cuaRequest(ctx, request)
 	if err != nil {
@@ -122,4 +133,50 @@ func (d *agentDesktopSession) cuaRequest(ctx context.Context, request any) (json
 			return msg.CuaResult, nil
 		}
 	}
+}
+
+func automationCursorFromCua(tool string, args map[string]json.RawMessage, width, height int) *automationCursor {
+	if len(args) == 0 {
+		return nil
+	}
+	readFloat := func(keys ...string) (float64, bool) {
+		for _, k := range keys {
+			raw, ok := args[k]
+			if !ok {
+				continue
+			}
+			var v float64
+			if err := json.Unmarshal(raw, &v); err == nil {
+				return v, true
+			}
+		}
+		return 0, false
+	}
+	x, okX := readFloat("to_x", "end_x", "x")
+	y, okY := readFloat("to_y", "end_y", "y")
+	if !okX || !okY {
+		return nil
+	}
+	kind := "move"
+	lower := strings.ToLower(tool)
+	switch {
+	case strings.Contains(lower, "click") || strings.Contains(lower, "press"):
+		kind = "click"
+	case strings.Contains(lower, "drag"):
+		kind = "drag"
+	case strings.Contains(lower, "scroll") || strings.Contains(lower, "wheel"):
+		kind = "scroll"
+	}
+	cur := &automationCursor{
+		X:      x,
+		Y:      y,
+		Action: kind,
+		Seq:    time.Now().UnixMilli(),
+	}
+	if width > 0 && height > 0 && x >= 0 && y >= 0 && x <= float64(width) && y <= float64(height) {
+		cur.X = x / float64(width)
+		cur.Y = y / float64(height)
+		cur.Norm = true
+	}
+	return cur
 }

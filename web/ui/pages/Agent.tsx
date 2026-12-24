@@ -1,5 +1,6 @@
 import { Participants, parseParticipants, type Participant } from "../components/agent/participants";
 import { createAutomationRevealTracker, parseAutomation, type AutomationView } from "../components/agent/automation";
+import { DesktopCastFloat } from "../components/agent/desktop-cast-float";
 import { createFileReadRequests } from "../components/agent/file-read-requests";
 import { useThreadModels } from "../components/agent/use-thread-models";
 import { useAgentConnection, type AgentConnectionHandlers } from "../components/agent/use-agent-connection";
@@ -262,6 +263,7 @@ export function AgentPage() {
   const [participantsByThread,setParticipantsByThread] = useState<Record<string,Participant[]>>({});
   const [participantErrors,setParticipantErrors] = useState<Record<string,string>>({});
   const [automationViews, setAutomationViews] = useState<Record<string, AutomationView>>({});
+  const [desktopCastSeq, setDesktopCastSeq] = useState(0);
   const [panelOpen, setPanelOpen] = useState(
     () => localStorage.getItem(PANEL_OPEN_KEY) === "1",
   );
@@ -742,6 +744,9 @@ export function AgentPage() {
         return next;
       });
       const reveal = automationRevealRef.current(key, view, op === "automation");
+      if (op === "automation" && view?.kind === "desktop" && frameThread === threadRef.current) {
+        setDesktopCastSeq((s) => s + 1);
+      }
       if (reveal && !dismissedAutomationPanelsRef.current.has(key) && frameThread === threadRef.current) setPanelOpen(true);
       if (op === "automation") return;
     }
@@ -2224,6 +2229,14 @@ export function AgentPage() {
           })()}
         />
       )}
+
+      {/* Floating live desktop preview ("app-cast" style) during CUA / desktop automation */}
+      <DesktopCastFloat
+        automation={automationView}
+        liveEventSeq={desktopCastSeq}
+        scopeKey={JSON.stringify([device, thread])}
+        onDockToPanel={() => setPanelOpen(true)}
+      />
     </div>
   );
 }

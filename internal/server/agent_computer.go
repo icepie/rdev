@@ -288,7 +288,14 @@ func (t *computerTool) Execute(ctx context.Context, raw json.RawMessage) (string
 	if err = t.claim(client.ID); err != nil {
 		return "", err
 	}
-	t.publish(automationView{Kind: "desktop", Device: client.ID, Source: a.Source, Action: a.Action})
+	t.publish(automationView{
+		Kind:    "desktop",
+		Device:  client.ID,
+		Source:  a.Source,
+		Action:  a.Action,
+		Airhand: t.srv.clientAirhandAvailable(client),
+		Cursor:  automationCursorFromComputer(a, screen.width, screen.height),
+	})
 	session, err := t.openDesktop(ctx, client, a.Source)
 	if err != nil {
 		return "", err
@@ -394,6 +401,16 @@ func (t *computerTool) Execute(ctx context.Context, raw json.RawMessage) (string
 		if err = point(a.X, a.Y); err != nil {
 			return "", err
 		}
+		if cur := automationCursorFromComputer(a, ready.Width, ready.Height); cur != nil {
+			t.publish(automationView{
+				Kind:    "desktop",
+				Device:  client.ID,
+				Source:  a.Source,
+				Action:  a.Action,
+				Airhand: t.srv.clientAirhandAvailable(client),
+				Cursor:  cur,
+			})
+		}
 		if a.Action == "scroll" {
 			err = input(desktopMsg{InputType: "wheel", X: a.X, Y: a.Y, DeltaX: a.DeltaX, DeltaY: a.DeltaY})
 			break
@@ -479,4 +496,32 @@ func automationImage(data []byte) (string, error) {
 		return "", fmt.Errorf("screenshot exceeds image size limit")
 	}
 	return "[image preview]\ndata:image/jpeg;base64," + base64.StdEncoding.EncodeToString(data), nil
+}
+
+func automationCursorFromComputer(a computerAction, width, height int) *automationCursor {
+	if width <= 0 || height <= 0 {
+		return nil
+	}
+	var x, y int
+	switch a.Action {
+	case "click", "scroll":
+		x, y = a.X, a.Y
+	case "drag":
+		x, y = a.ToX, a.ToY
+		if x == 0 && y == 0 {
+			x, y = a.X, a.Y
+		}
+	default:
+		return nil
+	}
+	if x < 0 || y < 0 || x >= width || y >= height {
+		return nil
+	}
+	return &automationCursor{
+		X:      float64(x) / float64(width),
+		Y:      float64(y) / float64(height),
+		Norm:   true,
+		Action: a.Action,
+		Seq:    time.Now().UnixMilli(),
+	}
 }

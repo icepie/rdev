@@ -14,6 +14,7 @@ vi.mock("../ui/lib/i18n", () => ({ useI18n: () => ({ t }) }));
 vi.mock("../ui/lib/api", () => ({
   apiJSON: async () => ({ sshPort: "2222", tcpPort: "8081", kcpPort: "8082", vncAddr: ":5900", proxyAddr: ":1080" }),
   apiFetch: (...args) => apiFetch(...args),
+  authURL: path => path,
   fetchLatestRelease: async () => ({ tag: "v0.2.159", fresh: true }),
   triggerClientUpdate: (...args) => triggerClientUpdate(...args),
 }));

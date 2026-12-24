@@ -589,10 +589,22 @@ mod linux_x11 {
         const BUTTON_RELEASE: u8 = 5;
         const KEY_PRESS: u8 = 2;
         const KEY_RELEASE: u8 = 3;
+        const WHEEL_STEP: f64 = 60.0;
+
+        while conn.poll_for_event().ok().flatten().is_some() {}
+
+        static WHEEL_ACC: std::sync::OnceLock<std::sync::Mutex<(f64, f64)>> =
+            std::sync::OnceLock::new();
+        let wheel_acc = WHEEL_ACC.get_or_init(|| std::sync::Mutex::new((0.0, 0.0)));
 
         match ev.ev_type.as_str() {
             "mouse_move" => {
                 let _ = conn.xtest_fake_input(MOTION_NOTIFY, 0, 0, root, abs_x, abs_y, 0);
+            }
+            "mouse_delta" => {
+                let rx = ev.x.clamp(i16::MIN as i32, i16::MAX as i32) as i16;
+                let ry = ev.y.clamp(i16::MIN as i32, i16::MAX as i32) as i16;
+                let _ = conn.xtest_fake_input(MOTION_NOTIFY, 1, 0, root, rx, ry, 0);
             }
             "mouse_down" => {
                 let btn = x11_button(ev.button);
@@ -605,15 +617,36 @@ mod linux_x11 {
                 let _ = conn.xtest_fake_input(BUTTON_RELEASE, btn, 0, root, abs_x, abs_y, 0);
             }
             "wheel" => {
-                if ev.delta_y != 0.0 {
-                    let btn = if ev.delta_y < 0.0 { 4 } else { 5 };
-                    let _ = conn.xtest_fake_input(BUTTON_PRESS, btn, 0, root, abs_x, abs_y, 0);
-                    let _ = conn.xtest_fake_input(BUTTON_RELEASE, btn, 0, root, abs_x, abs_y, 0);
-                }
-                if ev.delta_x != 0.0 {
-                    let btn = if ev.delta_x < 0.0 { 6 } else { 7 };
-                    let _ = conn.xtest_fake_input(BUTTON_PRESS, btn, 0, root, abs_x, abs_y, 0);
-                    let _ = conn.xtest_fake_input(BUTTON_RELEASE, btn, 0, root, abs_x, abs_y, 0);
+                if let Ok(mut acc) = wheel_acc.lock() {
+                    let add = |a: f64, d: f64| if a * d < 0.0 { d } else { a + d };
+                    if ev.delta_y != 0.0 {
+                        let d = if ev.delta_y.abs() >= WHEEL_STEP {
+                            ev.delta_y
+                        } else {
+                            ev.delta_y * 1.5
+                        };
+                        acc.1 = add(acc.1, d);
+                        while acc.1.abs() >= WHEEL_STEP {
+                            let btn = if acc.1 < 0.0 { 4 } else { 5 };
+                            let _ = conn.xtest_fake_input(BUTTON_PRESS, btn, 0, root, abs_x, abs_y, 0);
+                            let _ = conn.xtest_fake_input(BUTTON_RELEASE, btn, 0, root, abs_x, abs_y, 0);
+                            acc.1 -= WHEEL_STEP * acc.1.signum();
+                        }
+                    }
+                    if ev.delta_x != 0.0 {
+                        let d = if ev.delta_x.abs() >= WHEEL_STEP {
+                            ev.delta_x
+                        } else {
+                            ev.delta_x * 1.5
+                        };
+                        acc.0 = add(acc.0, d);
+                        while acc.0.abs() >= WHEEL_STEP {
+                            let btn = if acc.0 < 0.0 { 6 } else { 7 };
+                            let _ = conn.xtest_fake_input(BUTTON_PRESS, btn, 0, root, abs_x, abs_y, 0);
+                            let _ = conn.xtest_fake_input(BUTTON_RELEASE, btn, 0, root, abs_x, abs_y, 0);
+                            acc.0 -= WHEEL_STEP * acc.0.signum();
+                        }
+                    }
                 }
             }
             "key_down" => {
@@ -626,6 +659,30 @@ mod linux_x11 {
                 let kc = x11_keycode(&ev.code, &ev.key);
                 if kc != 0 {
                     let _ = conn.xtest_fake_input(KEY_RELEASE, kc, 0, root, 0, 0, 0);
+                }
+            }
+            "text" => {
+                const SHIFT_L: u8 = 50;
+                for ch in ev.text.chars() {
+                    let (kc, shift) = match ch {
+                        '\r' | '\n' => (36, false),
+                        '\t' => (23, false),
+                        ' ' => (65, false),
+                        'a'..='z' => (x11_keycode("", &ch.to_string()), false),
+                        'A'..='Z' => (x11_keycode("", &ch.to_string()), true),
+                        '0'..='9' => (x11_keycode("", &ch.to_string()), false),
+                        _ => (0, false),
+                    };
+                    if kc != 0 {
+                        if shift {
+                            let _ = conn.xtest_fake_input(KEY_PRESS, SHIFT_L, 0, root, 0, 0, 0);
+                        }
+                        let _ = conn.xtest_fake_input(KEY_PRESS, kc, 0, root, 0, 0, 0);
+                        let _ = conn.xtest_fake_input(KEY_RELEASE, kc, 0, root, 0, 0, 0);
+                        if shift {
+                            let _ = conn.xtest_fake_input(KEY_RELEASE, SHIFT_L, 0, root, 0, 0, 0);
+                        }
+                    }
                 }
             }
             _ => {}
@@ -910,41 +967,57 @@ mod windows_gdi {
                 SendInput(1, &input, std::mem::size_of::<INPUT>() as i32);
             }
         };
+        const MOUSEEVENTF_XDOWN: u32 = 0x0080;
+        const MOUSEEVENTF_XUP: u32 = 0x0100;
+        const KEYEVENTF_EXTENDEDKEY: u32 = 0x0001;
+        const KEYEVENTF_UNICODE: u32 = 0x0004;
+
         match ev.ev_type.as_str() {
             "mouse_move" => send_mouse(MOUSEEVENTF_MOVE, 0),
-            "mouse_down" => {
-                let flag = match ev.button {
-                    1 => MOUSEEVENTF_MIDDLEDOWN,
-                    2 => MOUSEEVENTF_RIGHTDOWN,
-                    _ => MOUSEEVENTF_LEFTDOWN,
-                };
-                send_mouse(MOUSEEVENTF_MOVE | flag, 0);
-            }
-            "mouse_up" => {
-                let flag = match ev.button {
-                    1 => MOUSEEVENTF_MIDDLEUP,
-                    2 => MOUSEEVENTF_RIGHTUP,
-                    _ => MOUSEEVENTF_LEFTUP,
-                };
-                send_mouse(MOUSEEVENTF_MOVE | flag, 0);
-            }
+            "mouse_down" => match ev.button {
+                1 => send_mouse(MOUSEEVENTF_MOVE | MOUSEEVENTF_MIDDLEDOWN, 0),
+                2 => send_mouse(MOUSEEVENTF_MOVE | MOUSEEVENTF_RIGHTDOWN, 0),
+                3 => send_mouse(MOUSEEVENTF_MOVE | MOUSEEVENTF_XDOWN, 1),
+                4 => send_mouse(MOUSEEVENTF_MOVE | MOUSEEVENTF_XDOWN, 2),
+                _ => send_mouse(MOUSEEVENTF_MOVE | MOUSEEVENTF_LEFTDOWN, 0),
+            },
+            "mouse_up" => match ev.button {
+                1 => send_mouse(MOUSEEVENTF_MOVE | MOUSEEVENTF_MIDDLEUP, 0),
+                2 => send_mouse(MOUSEEVENTF_MOVE | MOUSEEVENTF_RIGHTUP, 0),
+                3 => send_mouse(MOUSEEVENTF_MOVE | MOUSEEVENTF_XUP, 1),
+                4 => send_mouse(MOUSEEVENTF_MOVE | MOUSEEVENTF_XUP, 2),
+                _ => send_mouse(MOUSEEVENTF_MOVE | MOUSEEVENTF_LEFTUP, 0),
+            },
             "wheel" => {
                 if ev.delta_y != 0.0 {
-                    let delta = if ev.delta_y < 0.0 { 120i32 } else { -120i32 };
+                    let raw = (-ev.delta_y * 1.2).round() as i32;
+                    let delta = if raw == 0 {
+                        if ev.delta_y < 0.0 { 30 } else { -30 }
+                    } else {
+                        raw.clamp(-600, 600)
+                    };
                     send_mouse(MOUSEEVENTF_WHEEL, delta as u32);
                 }
                 if ev.delta_x != 0.0 {
-                    let delta = if ev.delta_x > 0.0 { 120i32 } else { -120i32 };
+                    let raw = (ev.delta_x * 1.2).round() as i32;
+                    let delta = if raw == 0 {
+                        if ev.delta_x > 0.0 { 30 } else { -30 }
+                    } else {
+                        raw.clamp(-600, 600)
+                    };
                     send_mouse(MOUSEEVENTF_HWHEEL, delta as u32);
                 }
             }
             "key_down" | "key_up" => {
-                if let Some(vk) = win_vk(&ev.code, &ev.key) {
-                    let flags = if ev.ev_type == "key_up" {
+                if let Some((vk, extended)) = win_vk(&ev.code, &ev.key) {
+                    let mut flags = if ev.ev_type == "key_up" {
                         KEYEVENTF_KEYUP
                     } else {
                         0
                     };
+                    if extended {
+                        flags |= KEYEVENTF_EXTENDEDKEY;
+                    }
                     let input = INPUT {
                         r#type: INPUT_KEYBOARD,
                         Anonymous: INPUT_0 {
@@ -962,79 +1035,152 @@ mod windows_gdi {
                     }
                 }
             }
+            "text" => {
+                let mut inputs: Vec<INPUT> = Vec::new();
+                for ch in ev.text.chars() {
+                    if ch == '\r' || ch == '\n' {
+                        for flags in [0u32, KEYEVENTF_KEYUP] {
+                            inputs.push(INPUT {
+                                r#type: INPUT_KEYBOARD,
+                                Anonymous: INPUT_0 {
+                                    ki: KEYBDINPUT {
+                                        wVk: 0x0D,
+                                        wScan: 0,
+                                        dwFlags: flags,
+                                        time: 0,
+                                        dwExtraInfo: 0,
+                                    },
+                                },
+                            });
+                        }
+                        continue;
+                    }
+                    if ch == '\t' {
+                        for flags in [0u32, KEYEVENTF_KEYUP] {
+                            inputs.push(INPUT {
+                                r#type: INPUT_KEYBOARD,
+                                Anonymous: INPUT_0 {
+                                    ki: KEYBDINPUT {
+                                        wVk: 0x09,
+                                        wScan: 0,
+                                        dwFlags: flags,
+                                        time: 0,
+                                        dwExtraInfo: 0,
+                                    },
+                                },
+                            });
+                        }
+                        continue;
+                    }
+                    if ch.is_control() {
+                        continue;
+                    }
+                    let mut buf = [0u16; 2];
+                    for &unit in ch.encode_utf16(&mut buf).iter() {
+                        for flags in [KEYEVENTF_UNICODE, KEYEVENTF_UNICODE | KEYEVENTF_KEYUP] {
+                            inputs.push(INPUT {
+                                r#type: INPUT_KEYBOARD,
+                                Anonymous: INPUT_0 {
+                                    ki: KEYBDINPUT {
+                                        wVk: 0,
+                                        wScan: unit,
+                                        dwFlags: flags,
+                                        time: 0,
+                                        dwExtraInfo: 0,
+                                    },
+                                },
+                            });
+                        }
+                    }
+                }
+                if !inputs.is_empty() {
+                    unsafe {
+                        SendInput(
+                            inputs.len() as u32,
+                            inputs.as_ptr(),
+                            std::mem::size_of::<INPUT>() as i32,
+                        );
+                    }
+                }
+            }
             _ => {}
         }
     }
 
-    fn win_vk(code: &str, key: &str) -> Option<u16> {
+    fn win_vk(code: &str, key: &str) -> Option<(u16, bool)> {
         if let Some(rest) = code.strip_prefix("Key") {
             let b = rest.as_bytes().first().copied()?;
             if b.is_ascii_uppercase() {
-                return Some(b as u16);
+                return Some((b as u16, false));
             }
         }
         if let Some(rest) = code.strip_prefix("Digit") {
             let b = rest.as_bytes().first().copied()?;
             if b.is_ascii_digit() {
-                return Some(b as u16);
+                return Some((b as u16, false));
             }
         }
-        let vk = match code {
-            "Backspace" => 0x08,
-            "Tab" => 0x09,
-            "Enter" | "NumpadEnter" => 0x0D,
-            "ShiftLeft" | "ShiftRight" => 0x10,
-            "ControlLeft" | "ControlRight" => 0x11,
-            "AltLeft" | "AltRight" => 0x12,
-            "CapsLock" => 0x14,
-            "Escape" => 0x1B,
-            "Space" => 0x20,
-            "PageUp" => 0x21,
-            "PageDown" => 0x22,
-            "End" => 0x23,
-            "Home" => 0x24,
-            "ArrowLeft" => 0x25,
-            "ArrowUp" => 0x26,
-            "ArrowRight" => 0x27,
-            "ArrowDown" => 0x28,
-            "Insert" => 0x2D,
-            "Delete" => 0x2E,
-            "MetaLeft" | "OSLeft" => 0x5B,
-            "MetaRight" | "OSRight" => 0x5C,
-            "F1" => 0x70,
-            "F2" => 0x71,
-            "F3" => 0x72,
-            "F4" => 0x73,
-            "F5" => 0x74,
-            "F6" => 0x75,
-            "F7" => 0x76,
-            "F8" => 0x77,
-            "F9" => 0x78,
-            "F10" => 0x79,
-            "F11" => 0x7A,
-            "F12" => 0x7B,
-            "Semicolon" => 0xBA,
-            "Equal" => 0xBB,
-            "Comma" => 0xBC,
-            "Minus" => 0xBD,
-            "Period" => 0xBE,
-            "Slash" => 0xBF,
-            "Backquote" => 0xC0,
-            "BracketLeft" => 0xDB,
-            "Backslash" => 0xDC,
-            "BracketRight" => 0xDD,
-            "Quote" => 0xDE,
+        let res = match code {
+            "Backspace" => (0x08, false),
+            "Tab" => (0x09, false),
+            "Enter" => (0x0D, false),
+            "NumpadEnter" => (0x0D, true),
+            "ShiftLeft" => (0xA0, false),
+            "ShiftRight" => (0xA1, true),
+            "ControlLeft" => (0xA2, false),
+            "ControlRight" => (0xA3, true),
+            "AltLeft" => (0xA4, false),
+            "AltRight" => (0xA5, true),
+            "CapsLock" => (0x14, false),
+            "Escape" => (0x1B, false),
+            "Space" => (0x20, false),
+            "PageUp" => (0x21, true),
+            "PageDown" => (0x22, true),
+            "End" => (0x23, true),
+            "Home" => (0x24, true),
+            "ArrowLeft" => (0x25, true),
+            "ArrowUp" => (0x26, true),
+            "ArrowRight" => (0x27, true),
+            "ArrowDown" => (0x28, true),
+            "Insert" => (0x2D, true),
+            "Delete" => (0x2E, true),
+            "MetaLeft" | "OSLeft" => (0x5B, true),
+            "MetaRight" | "OSRight" => (0x5C, true),
+            "ContextMenu" => (0x5D, true),
+            "F1" => (0x70, false),
+            "F2" => (0x71, false),
+            "F3" => (0x72, false),
+            "F4" => (0x73, false),
+            "F5" => (0x74, false),
+            "F6" => (0x75, false),
+            "F7" => (0x76, false),
+            "F8" => (0x77, false),
+            "F9" => (0x78, false),
+            "F10" => (0x79, false),
+            "F11" => (0x7A, false),
+            "F12" => (0x7B, false),
+            "Semicolon" => (0xBA, false),
+            "Equal" => (0xBB, false),
+            "Comma" => (0xBC, false),
+            "Minus" => (0xBD, false),
+            "Period" => (0xBE, false),
+            "Slash" => (0xBF, false),
+            "Backquote" => (0xC0, false),
+            "BracketLeft" => (0xDB, false),
+            "Backslash" => (0xDC, false),
+            "BracketRight" => (0xDD, false),
+            "Quote" => (0xDE, false),
             _ => {
                 if key.len() == 1 {
                     let b = key.as_bytes()[0].to_ascii_uppercase();
                     if b.is_ascii_alphanumeric() {
-                        return Some(b as u16);
+                        return Some((b as u16, false));
                     }
                 }
                 return None;
             }
         };
-        Some(vk)
+        Some(res)
     }
 }
 
@@ -1072,6 +1218,8 @@ mod macos_cg {
         fn CGImageGetBytesPerRow(image: *mut c_void) -> usize;
         fn CGImageGetDataProvider(image: *mut c_void) -> *mut c_void;
         fn CGDataProviderCopyData(provider: *mut c_void) -> *mut c_void;
+        fn CGEventSourceCreate(state_id: i32) -> *mut c_void;
+        fn CGEventSourceSetLocalEventsSuppressionInterval(source: *mut c_void, seconds: f64);
         fn CGEventCreateMouseEvent(
             source: *mut c_void,
             mouse_type: u32,
@@ -1090,6 +1238,13 @@ mod macos_cg {
             virtual_key: u16,
             key_down: bool,
         ) -> *mut c_void;
+        fn CGEventKeyboardSetUnicodeString(
+            event: *mut c_void,
+            string_length: usize,
+            unicode_string: *const u16,
+        );
+        fn CGEventSetFlags(event: *mut c_void, flags: u64);
+        fn CGEventSetIntegerValueField(event: *mut c_void, field: u32, value: i64);
         fn CGEventPost(tap: u32, event: *mut c_void);
     }
     #[link(name = "CoreFoundation", kind = "framework")]
@@ -1161,6 +1316,214 @@ mod macos_cg {
         }
     }
 
+    const CG_EVENT_LEFT_MOUSE_DOWN: u32 = 1;
+    const CG_EVENT_LEFT_MOUSE_UP: u32 = 2;
+    const CG_EVENT_RIGHT_MOUSE_DOWN: u32 = 3;
+    const CG_EVENT_RIGHT_MOUSE_UP: u32 = 4;
+    const CG_EVENT_MOUSE_MOVED: u32 = 5;
+    const CG_EVENT_LEFT_MOUSE_DRAGGED: u32 = 6;
+    const CG_EVENT_RIGHT_MOUSE_DRAGGED: u32 = 7;
+    const CG_EVENT_OTHER_MOUSE_DOWN: u32 = 25;
+    const CG_EVENT_OTHER_MOUSE_UP: u32 = 26;
+    const CG_EVENT_OTHER_MOUSE_DRAGGED: u32 = 27;
+
+    const CG_MOUSE_EVENT_CLICK_STATE: u32 = 1;
+    const CG_MOUSE_EVENT_BUTTON_NUMBER: u32 = 3;
+    const CG_MOUSE_EVENT_DELTA_X: u32 = 4;
+    const CG_MOUSE_EVENT_DELTA_Y: u32 = 5;
+    const CG_KEYBOARD_EVENT_AUTOREPEAT: u32 = 8;
+    const CG_SCROLL_EVENT_UNIT_PIXEL: u32 = 0;
+    const MULTI_CLICK_MS: u128 = 500;
+    const MULTI_CLICK_SLOP: f64 = 4.0;
+    const TEXT_CHUNK: usize = 20;
+
+    // Device-independent kCGEventFlagMask* + left/right NX_DEVICE*KEYMASK (matching sqlpxc/airhand)
+    const FLAG_CAPS: u64 = 0x0001_0000;
+    const FLAG_SHIFT: u64 = 0x0002_0000;
+    const FLAG_CONTROL: u64 = 0x0004_0000;
+    const FLAG_OPTION: u64 = 0x0008_0000;
+    const FLAG_COMMAND: u64 = 0x0010_0000;
+    const FLAG_FN: u64 = 0x0080_0000;
+
+    fn modifier_flag_for_keycode(kc: u16) -> u64 {
+        match kc {
+            56 => FLAG_SHIFT | 0x02,      // ShiftLeft
+            60 => FLAG_SHIFT | 0x04,      // ShiftRight
+            59 => FLAG_CONTROL | 0x01,    // ControlLeft
+            62 => FLAG_CONTROL | 0x2000,  // ControlRight
+            58 => FLAG_OPTION | 0x20,     // AltLeft / OptionLeft
+            61 => FLAG_OPTION | 0x40,     // AltRight / OptionRight
+            55 => FLAG_COMMAND | 0x08,    // MetaLeft / CommandLeft
+            54 => FLAG_COMMAND | 0x10,    // MetaRight / CommandRight
+            63 => FLAG_FN,                // Fn
+            _ => 0,
+        }
+    }
+
+    #[derive(Default)]
+    struct MacInputState {
+        held_buttons: u8,
+        held_keys: std::collections::HashSet<u16>,
+        caps_lock: bool,
+        last_pos: Option<(f64, f64)>,
+        last_click_button: u32,
+        last_click_at: Option<std::time::Instant>,
+        last_click_pos: (f64, f64),
+        click_count: i64,
+        wheel_acc: (f64, f64),
+        source_ptr: usize,
+    }
+
+    impl MacInputState {
+        fn button_bit(button: i32) -> u8 {
+            match button {
+                2 => 1 << 2,
+                1 => 1 << 1,
+                _ => 1 << 0,
+            }
+        }
+
+        fn event_source(&mut self) -> *mut c_void {
+            if self.source_ptr == 0 {
+                unsafe {
+                    let s = CGEventSourceCreate(0 /* kCGEventSourceStateCombinedSessionState */);
+                    if !s.is_null() {
+                        CGEventSourceSetLocalEventsSuppressionInterval(s, 0.0);
+                        self.source_ptr = s as usize;
+                    }
+                }
+            }
+            self.source_ptr as *mut c_void
+        }
+
+        fn modifier_flags(&self) -> u64 {
+            let mut flags = 0u64;
+            for &kc in &self.held_keys {
+                flags |= modifier_flag_for_keycode(kc);
+            }
+            if self.caps_lock {
+                flags |= FLAG_CAPS;
+            }
+            flags
+        }
+
+        fn on_down(&mut self, button: i32, pt: CGPoint) -> (i64, u64, *mut c_void) {
+            self.held_buttons |= Self::button_bit(button);
+            self.last_pos = Some((pt.x, pt.y));
+            let btn_id = button.max(0) as u32;
+            let now = std::time::Instant::now();
+            let same_click = self.last_click_button == btn_id
+                && self
+                    .last_click_at
+                    .is_some_and(|t| t.elapsed().as_millis() <= MULTI_CLICK_MS)
+                && (pt.x - self.last_click_pos.0).abs() <= MULTI_CLICK_SLOP
+                && (pt.y - self.last_click_pos.1).abs() <= MULTI_CLICK_SLOP;
+            self.click_count = if same_click { self.click_count + 1 } else { 1 };
+            self.last_click_button = btn_id;
+            self.last_click_at = Some(now);
+            self.last_click_pos = (pt.x, pt.y);
+            let flags = self.modifier_flags();
+            let src = self.event_source();
+            (self.click_count, flags, src)
+        }
+
+        fn on_up(&mut self, button: i32, pt: CGPoint) -> (i64, u64, *mut c_void) {
+            self.held_buttons &= !Self::button_bit(button);
+            self.last_pos = Some((pt.x, pt.y));
+            let flags = self.modifier_flags();
+            let src = self.event_source();
+            (self.click_count.max(1), flags, src)
+        }
+
+        fn on_move(&mut self, pt: CGPoint) -> (u32, u32, i64, i64, i64, u64, *mut c_void) {
+            let (dx, dy) = match self.last_pos {
+                Some((lx, ly)) => ((pt.x - lx).round() as i64, (pt.y - ly).round() as i64),
+                None => (0, 0),
+            };
+            self.last_pos = Some((pt.x, pt.y));
+            let (ev_type, cg_btn) = if (self.held_buttons & (1 << 0)) != 0 {
+                (CG_EVENT_LEFT_MOUSE_DRAGGED, 0)
+            } else if (self.held_buttons & (1 << 2)) != 0 {
+                (CG_EVENT_RIGHT_MOUSE_DRAGGED, 1)
+            } else if (self.held_buttons & (1 << 1)) != 0 {
+                (CG_EVENT_OTHER_MOUSE_DRAGGED, 2)
+            } else {
+                (CG_EVENT_MOUSE_MOVED, 0)
+            };
+            let click_count = if self.held_buttons != 0 {
+                self.click_count.max(1)
+            } else {
+                0
+            };
+            let flags = self.modifier_flags();
+            let src = self.event_source();
+            (ev_type, cg_btn, dx, dy, click_count, flags, src)
+        }
+
+        fn on_wheel(&mut self, dx: f64, dy: f64) -> Option<(i32, i32, u64, *mut c_void)> {
+            let acc = |a: f64, d: f64| if a * d < 0.0 { d } else { a + d };
+            self.wheel_acc.0 = acc(self.wheel_acc.0, dx);
+            self.wheel_acc.1 = acc(self.wheel_acc.1, dy);
+            let px = self.wheel_acc.0.trunc();
+            let py = self.wheel_acc.1.trunc();
+            if px == 0.0 && py == 0.0 {
+                return None;
+            }
+            self.wheel_acc.0 -= px;
+            self.wheel_acc.1 -= py;
+            let flags = self.modifier_flags();
+            let src = self.event_source();
+            Some(((-py) as i32, (-px) as i32, flags, src))
+        }
+
+        fn on_key(&mut self, kc: u16, down: bool) -> (bool, u64, *mut c_void) {
+            let repeat = if down {
+                !self.held_keys.insert(kc)
+            } else {
+                self.held_keys.remove(&kc);
+                false
+            };
+            if kc == 57 && down && !repeat {
+                self.caps_lock = !self.caps_lock;
+            }
+            let flags = self.modifier_flags();
+            let src = self.event_source();
+            (repeat, flags, src)
+        }
+    }
+
+    fn input_state() -> &'static std::sync::Mutex<MacInputState> {
+        static STATE: std::sync::OnceLock<std::sync::Mutex<MacInputState>> =
+            std::sync::OnceLock::new();
+        STATE.get_or_init(|| std::sync::Mutex::new(MacInputState::default()))
+    }
+
+    unsafe fn post_unicode_chunk(src: *mut c_void, units: &[u16]) {
+        if units.is_empty() {
+            return;
+        }
+        for down in [true, false] {
+            let e = CGEventCreateKeyboardEvent(src, 0, down);
+            if !e.is_null() {
+                CGEventKeyboardSetUnicodeString(e, units.len(), units.as_ptr());
+                CGEventSetFlags(e, 0);
+                CGEventPost(0, e);
+                CFRelease(e);
+            }
+        }
+    }
+
+    unsafe fn post_tap_key(src: *mut c_void, kc: u16) {
+        for down in [true, false] {
+            let e = CGEventCreateKeyboardEvent(src, kc, down);
+            if !e.is_null() {
+                CGEventSetFlags(e, 0);
+                CGEventPost(0, e);
+                CFRelease(e);
+            }
+        }
+    }
+
     fn apply_mac_input(bounds: CGRect, src_w: u32, src_h: u32, ev: &DesktopInputEvent) {
         let sx = if src_w > 0 {
             bounds.size.width / src_w as f64
@@ -1179,57 +1542,126 @@ mod macos_cg {
         unsafe {
             match ev.ev_type.as_str() {
                 "mouse_move" => {
-                    let e = CGEventCreateMouseEvent(std::ptr::null_mut(), 5, pt, 0);
+                    let (t, b, dx, dy, click_count, flags, src) = input_state()
+                        .lock()
+                        .map(|mut s| s.on_move(pt))
+                        .unwrap_or((CG_EVENT_MOUSE_MOVED, 0, 0, 0, 0, 0, std::ptr::null_mut()));
+                    let e = CGEventCreateMouseEvent(src, t, pt, b);
                     if !e.is_null() {
+                        CGEventSetIntegerValueField(e, CG_MOUSE_EVENT_DELTA_X, dx);
+                        CGEventSetIntegerValueField(e, CG_MOUSE_EVENT_DELTA_Y, dy);
+                        if click_count > 0 {
+                            CGEventSetIntegerValueField(e, CG_MOUSE_EVENT_CLICK_STATE, click_count);
+                        }
+                        CGEventSetFlags(e, flags);
                         CGEventPost(0, e);
                         CFRelease(e);
                     }
                 }
                 "mouse_down" => {
+                    let (click_count, flags, src) = input_state()
+                        .lock()
+                        .map(|mut s| s.on_down(ev.button, pt))
+                        .unwrap_or((1, 0, std::ptr::null_mut()));
                     let (t, b) = match ev.button {
-                        2 => (3, 1),
-                        1 => (25, 2),
-                        _ => (1, 0),
+                        2 => (CG_EVENT_RIGHT_MOUSE_DOWN, 1),
+                        1 => (CG_EVENT_OTHER_MOUSE_DOWN, 2),
+                        _ => (CG_EVENT_LEFT_MOUSE_DOWN, 0),
                     };
-                    let e = CGEventCreateMouseEvent(std::ptr::null_mut(), t, pt, b);
+                    let e = CGEventCreateMouseEvent(src, t, pt, b);
                     if !e.is_null() {
+                        CGEventSetIntegerValueField(e, CG_MOUSE_EVENT_CLICK_STATE, click_count);
+                        CGEventSetIntegerValueField(e, CG_MOUSE_EVENT_BUTTON_NUMBER, b as i64);
+                        CGEventSetFlags(e, flags);
                         CGEventPost(0, e);
                         CFRelease(e);
                     }
                 }
                 "mouse_up" => {
+                    let (click_count, flags, src) = input_state()
+                        .lock()
+                        .map(|mut s| s.on_up(ev.button, pt))
+                        .unwrap_or((1, 0, std::ptr::null_mut()));
                     let (t, b) = match ev.button {
-                        2 => (4, 1),
-                        1 => (26, 2),
-                        _ => (2, 0),
+                        2 => (CG_EVENT_RIGHT_MOUSE_UP, 1),
+                        1 => (CG_EVENT_OTHER_MOUSE_UP, 2),
+                        _ => (CG_EVENT_LEFT_MOUSE_UP, 0),
                     };
-                    let e = CGEventCreateMouseEvent(std::ptr::null_mut(), t, pt, b);
+                    let e = CGEventCreateMouseEvent(src, t, pt, b);
                     if !e.is_null() {
+                        CGEventSetIntegerValueField(e, CG_MOUSE_EVENT_CLICK_STATE, click_count);
+                        CGEventSetIntegerValueField(e, CG_MOUSE_EVENT_BUTTON_NUMBER, b as i64);
+                        CGEventSetFlags(e, flags);
                         CGEventPost(0, e);
                         CFRelease(e);
                     }
                 }
                 "wheel" => {
-                    let wy = (-ev.delta_y.signum() * 3.0) as i32;
-                    let wx = (-ev.delta_x.signum() * 3.0) as i32;
-                    let e = CGEventCreateScrollWheelEvent(std::ptr::null_mut(), 1, 2, wy, wx);
-                    if !e.is_null() {
-                        CGEventPost(0, e);
-                        CFRelease(e);
-                    }
-                }
-                "key_down" | "key_up" => {
-                    if let Some(kc) = mac_keycode(&ev.code) {
-                        let e = CGEventCreateKeyboardEvent(
-                            std::ptr::null_mut(),
-                            kc,
-                            ev.ev_type == "key_down",
+                    let step = input_state()
+                        .lock()
+                        .ok()
+                        .and_then(|mut s| s.on_wheel(ev.delta_x, ev.delta_y));
+                    if let Some((wy, wx, flags, src)) = step {
+                        let e = CGEventCreateScrollWheelEvent(
+                            src,
+                            CG_SCROLL_EVENT_UNIT_PIXEL,
+                            2,
+                            wy,
+                            wx,
                         );
                         if !e.is_null() {
+                            CGEventSetFlags(e, flags);
                             CGEventPost(0, e);
                             CFRelease(e);
                         }
                     }
+                }
+                "key_down" | "key_up" => {
+                    if let Some(kc) = mac_keycode(&ev.code) {
+                        let down = ev.ev_type == "key_down";
+                        let (repeat, flags, src) = input_state()
+                            .lock()
+                            .map(|mut s| s.on_key(kc, down))
+                            .unwrap_or((false, 0, std::ptr::null_mut()));
+                        let e = CGEventCreateKeyboardEvent(src, kc, down);
+                        if !e.is_null() {
+                            if repeat {
+                                CGEventSetIntegerValueField(e, CG_KEYBOARD_EVENT_AUTOREPEAT, 1);
+                            }
+                            CGEventSetFlags(e, flags);
+                            CGEventPost(0, e);
+                            CFRelease(e);
+                        }
+                    }
+                }
+                "text" => {
+                    let src = input_state()
+                        .lock()
+                        .map(|mut s| s.event_source())
+                        .unwrap_or(std::ptr::null_mut());
+                    let mut chunk: Vec<u16> = Vec::with_capacity(TEXT_CHUNK + 1);
+                    for ch in ev.text.chars() {
+                        let special = match ch {
+                            '\r' | '\n' => Some(36u16),
+                            '\t' => Some(48u16),
+                            c if c.is_control() => continue,
+                            _ => None,
+                        };
+                        if let Some(kc) = special {
+                            post_unicode_chunk(src, &chunk);
+                            chunk.clear();
+                            post_tap_key(src, kc);
+                            continue;
+                        }
+                        let mut buf = [0u16; 2];
+                        let units = ch.encode_utf16(&mut buf);
+                        if chunk.len() + units.len() > TEXT_CHUNK {
+                            post_unicode_chunk(src, &chunk);
+                            chunk.clear();
+                        }
+                        chunk.extend_from_slice(units);
+                    }
+                    post_unicode_chunk(src, &chunk);
                 }
                 _ => {}
             }
