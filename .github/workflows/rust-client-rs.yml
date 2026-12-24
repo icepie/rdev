@@ -43,6 +43,11 @@ jobs:
         with:
           workspaces: clients/rdev-client-rs -> target
 
+      - name: Install Airhand test dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y nasm cmake pkg-config libpulse-dev libopus-dev
+
       - name: Format check
         run: cargo fmt --check
 
@@ -320,7 +325,7 @@ jobs:
         if: contains(fromJSON('["msvcrt","ucrt"]'), matrix.llvm_mingw)
         run: |
           sudo apt-get update
-          sudo apt-get install -y clang lld llvm nasm yasm pkg-config make python3 xz-utils
+          sudo apt-get install -y clang lld llvm nasm yasm cmake pkg-config make python3 xz-utils
           LLVM_MINGW_VERSION=20260602
           LLVM_MINGW_CRT='${{ matrix.llvm_mingw }}'
           LLVM_MINGW_URL="https://github.com/mstorsjo/llvm-mingw/releases/download/${LLVM_MINGW_VERSION}/llvm-mingw-${LLVM_MINGW_VERSION}-${LLVM_MINGW_CRT}-ubuntu-22.04-x86_64.tar.xz"
@@ -372,7 +377,7 @@ jobs:
 
       - name: Install macOS build dependencies
         if: startsWith(matrix.target, 'x86_64-apple') || startsWith(matrix.target, 'aarch64-apple')
-        run: brew install nasm yasm pkg-config
+        run: brew install nasm yasm cmake opus pkg-config
 
       - name: Cache Cargo
         uses: Swatinem/rust-cache@v2

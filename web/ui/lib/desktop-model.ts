@@ -40,6 +40,8 @@ export interface DesktopDevice {
   os?: string;
   desktop?: DesktopCaps;
   gpuDesktop?: boolean;
+  airhandDesktop?: boolean;
+  airhandTransport?: string;
 }
 
 export interface ClipCaps {
@@ -90,7 +92,7 @@ export interface DesktopSettingsBase {
   gpuMinPressure: string;
 }
 
-export type ConnMode = "" | "desktop" | "gpu";
+export type ConnMode = "" | "desktop" | "gpu" | "airhand";
 export type StatusCls = "" | "ok" | "warn" | "err";
 
 type DesktopStoredSettings = Omit<DesktopSettingsBase, "fps" | "quality">;

@@ -1,3 +1,5 @@
+#[cfg(feature = "airhand")]
+pub mod airhand;
 pub mod config;
 pub mod desktop;
 pub mod desktop_env;

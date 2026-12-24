@@ -724,6 +724,9 @@ mod tests {
             scheme_url: None,
             gpu_desktop_local: "127.0.0.1:1701".to_string(),
             no_gpu_desktop_tunnel: false,
+            airhand_local: "127.0.0.1:1901".to_string(),
+            airhand_quic_port: 4433,
+            no_airhand: false,
             #[cfg(target_os = "linux")]
             gpu_desktop_wayland: false,
             #[cfg(target_os = "linux")]

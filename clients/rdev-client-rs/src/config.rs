@@ -81,6 +81,23 @@ pub struct Args {
     #[arg(long = "no-gpu-desktop-tunnel", env = "RDEV_NO_GPU_DESKTOP_TUNNEL")]
     pub no_gpu_desktop_tunnel: bool,
 
+    #[arg(
+        long = "airhand-local",
+        env = "RDEV_AIRHAND_LOCAL",
+        default_value = "127.0.0.1:1901"
+    )]
+    pub airhand_local: String,
+
+    #[arg(
+        long = "airhand-quic-port",
+        env = "RDEV_AIRHAND_QUIC_PORT",
+        default_value_t = 4433
+    )]
+    pub airhand_quic_port: u16,
+
+    #[arg(long = "no-airhand", env = "RDEV_NO_AIRHAND")]
+    pub no_airhand: bool,
+
     #[cfg(target_os = "linux")]
     #[arg(long = "gpu-desktop-wayland", env = "RDEV_GPU_DESKTOP_WAYLAND")]
     pub gpu_desktop_wayland: bool,

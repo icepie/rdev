@@ -197,6 +197,7 @@ func closeClientResources(s *Server, client *ClientConn) {
 	}
 	s.closeDesktopForClient(client.ID)
 	s.closeGPUDesktopTunnelForClient(client.ID)
+	s.closeAirhandTunnelsForClient(client.ID)
 }
 
 func (s *Server) clientByID(id string) *ClientConn {

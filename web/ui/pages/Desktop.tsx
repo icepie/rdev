@@ -49,6 +49,14 @@ import {
 } from "../lib/desktop-gpu-input";
 import { DisclosureBody } from "../components/disclosure-body";
 import { DesktopSessionBar } from "../components/desktop-session-bar";
+import {
+  AirhandCanvas,
+  type AirhandAudioStatus,
+  type AirhandDisplayInfo,
+  type AirhandSessionApi,
+  type AirhandStats,
+} from "../components/airhand-canvas";
+import { supportsWebCodecs } from "../lib/airhand/media";
 import { Icon } from "../components/icon";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useSearchParams } from "react-router-dom";
@@ -145,6 +153,27 @@ function DesktopSession({
   const [clipStatus, setClipStatus] = useState("");
   const [clipCaps, setClipCapsState] = useState<ClipCaps | null>(null);
   const [isGpuDevice, setIsGpuDevice] = useState(false);
+  const [isAirhandDevice, setIsAirhandDevice] = useState(false);
+  const [desktopProtocol, setDesktopProtocol] = useState<"auto" | "airhand" | "gpu">(() => {
+    const saved = localStorage.getItem(P + "protocol");
+    return saved === "airhand" || saved === "gpu" ? saved : "auto";
+  });
+  const desktopProtocolRef = useRef(desktopProtocol);
+  desktopProtocolRef.current = desktopProtocol;
+  const [airhandWsUrl, setAirhandWsUrl] = useState<string | null>(null);
+  const [airhandSessionKey, setAirhandSessionKey] = useState(0);
+  const [airhandStats, setAirhandStats] = useState<AirhandStats | null>(null);
+  const [airhandDisplays, setAirhandDisplays] = useState<AirhandDisplayInfo[]>([]);
+  const [airhandDisplay, setAirhandDisplay] = useState("auto");
+  const [airhandFps, setAirhandFps] = useState(60);
+  const [airhandBitrateKbps, setAirhandBitrateKbps] = useState(8000);
+  const [airhandAdaptive, setAirhandAdaptive] = useState(true);
+  const [airhandAudio, setAirhandAudio] = useState<AirhandAudioStatus>({
+    available: false,
+    enabled: false,
+    state: "off",
+  });
+  const airhandApiRef = useRef<AirhandSessionApi | null>(null);
   const [sourceOptions, setSourceOptions] = useState<DesktopSource[]>([]);
   const [inputOptions, setInputOptions] = useState<SelectOption[]>([
     { value: "auto", label: "" },
@@ -391,6 +420,7 @@ function DesktopSession({
   const updateSourceOptions = () => {
     const d = selectedDevice() || ({} as DesktopDevice);
     setIsGpuDevice(!!d.gpuDesktop);
+    setIsAirhandDevice(!!d.airhandDesktop);
     const sources =
       d.desktop && d.desktop.sources && d.desktop.sources.length
         ? d.desktop.sources
@@ -806,12 +836,43 @@ function DesktopSession({
     setClipboardCapabilities(null);
     setControlDisabled(false);
     setConnMode("");
+    setAirhandWsUrl(null);
+    setAirhandStats(null);
+    airhandApiRef.current = null;
     setCanvasShown(false);
     setGpuEmpty(null);
     lastCloseMsgRef.current = "";
     desktopReconnectDelayRef.current = 1000;
     resetFrameStats();
     setStatus(tRef.current("desktop.closed"), "warn");
+  }
+
+  const airhandURL = (dev: string) => {
+    const params = new URLSearchParams();
+    if (passwordRef.current) params.set("password", passwordRef.current);
+    const path = `/airhand-desktop/${encodeURIComponent(dev)}/ws`;
+    return wsURL(path + (params.toString() ? "?" + params.toString() : ""));
+  };
+
+  function connectAirhandDesktop(dev: string) {
+    const tt = tRef.current;
+    setConnMode("airhand");
+    remoteInputRef.current = true;
+    setControlDisabled(false);
+    let control = settingsRef.current.control;
+    if (!controlPreferenceSet.current) {
+      control = true;
+      updateSettings({ control: true });
+    }
+    setControlActive(control);
+    setCanvasShown(false);
+    setGpuEmpty(null);
+    setAirhandStats(null);
+    setAirhandDisplays([]);
+    resetFrameStats();
+    setStatus(tt("common.connecting"));
+    setAirhandSessionKey((k) => k + 1);
+    setAirhandWsUrl(airhandURL(dev));
   }
 
   const gpuURL = (dev: string) => {
@@ -1008,6 +1069,15 @@ function DesktopSession({
       return;
     }
     const sel = devicesRef.current.find((d) => d.id === dev);
+    const proto = desktopProtocolRef.current;
+    const preferAirhand =
+      !!sel?.airhandDesktop &&
+      (proto === "airhand" ||
+        (proto === "auto" && (supportsWebCodecs() || !sel?.gpuDesktop)));
+    if (preferAirhand) {
+      connectAirhandDesktop(dev);
+      return;
+    }
     if (sel?.gpuDesktop) {
       connectGPUDesktop(dev);
       return;
@@ -1546,6 +1616,38 @@ function DesktopSession({
         <Button size="sm" variant="ghost" aria-expanded={settingsOpen} onClick={() => setSettingsOpen((open) => !open)}>
           <Icon name="Settings" />{t("desktop.settings")}
         </Button>
+        {isAirhandDevice && (
+          <Select
+            value={desktopProtocol}
+            onValueChange={(v) => {
+              const next = v === "airhand" || v === "gpu" ? v : "auto";
+              setDesktopProtocol(next);
+              desktopProtocolRef.current = next;
+              localStorage.setItem(P + "protocol", next);
+              if (connModeRef.current) {
+                void connect();
+              }
+            }}
+          >
+            <SelectTrigger aria-label="Desktop Protocol" className="h-8 w-auto text-xs">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="auto">Auto (Airhand)</SelectItem>
+              <SelectItem value="airhand">Airhand (QUIC)</SelectItem>
+              {isGpuDevice && <SelectItem value="gpu">GPU Desktop (Weylus)</SelectItem>}
+            </SelectContent>
+          </Select>
+        )}
+        {connMode === "airhand" && airhandAudio.available && (
+          <Button
+            size="sm"
+            variant={airhandAudio.enabled ? "default" : "outline"}
+            onClick={() => airhandApiRef.current?.setAudio(!airhandAudio.enabled)}
+          >
+            {airhandAudio.enabled ? "Audio On" : "Audio Off"}
+          </Button>
+        )}
         <span
           role="status"
           className={cn(
@@ -1558,6 +1660,9 @@ function DesktopSession({
         >
           {status.text || t("desktop.idle")}
           {connMode === "gpu" && status.cls === "ok" && settings.gpuEnableVideo && gpuEncoderStatus ? ` · ${gpuEncoderStatus}` : ""}
+          {connMode === "airhand" && airhandStats
+            ? ` · Airhand ${airhandStats.transport ? airhandStats.transport.toUpperCase() : ""} · ${airhandStats.width}×${airhandStats.height} · ${airhandStats.fps} fps · ${(airhandStats.bitrateKbps / 1000).toFixed(1)} Mbps · ${airhandStats.rttMs} ms`
+            : ""}
         </span>
       </div>
 
@@ -1742,7 +1847,71 @@ function DesktopSession({
           </>
         )}
 
-        {isGpuDevice && (
+        {connMode === "airhand" && (
+          <>
+            {airhandDisplays.length > 0 && (
+              <label className="inline-flex items-center gap-1.5 whitespace-nowrap">
+                <span>{t("desktop.source")}</span>
+                <Select value={airhandDisplay} onValueChange={setAirhandDisplay}>
+                  <SelectTrigger aria-label={t("desktop.source")} className="h-7 w-auto max-w-48 text-xs">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {airhandDisplays.map((d) => (
+                      <SelectItem key={d.id} value={d.id}>
+                        {d.label || d.id}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </label>
+            )}
+            <label className="inline-flex items-center gap-1.5 whitespace-nowrap">
+              <span>FPS</span>
+              <Select value={String(airhandFps)} onValueChange={(v) => setAirhandFps(Number(v))}>
+                <SelectTrigger aria-label="Airhand FPS" className="h-7 w-auto text-xs">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="30">30</SelectItem>
+                  <SelectItem value="60">60</SelectItem>
+                </SelectContent>
+              </Select>
+            </label>
+            <label className="inline-flex items-center gap-1.5 whitespace-nowrap">
+              <span>Bitrate</span>
+              <Select
+                value={String(airhandBitrateKbps)}
+                onValueChange={(v) => setAirhandBitrateKbps(Number(v))}
+              >
+                <SelectTrigger aria-label="Airhand Bitrate" className="h-7 w-auto text-xs">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="2000">2 Mbps</SelectItem>
+                  <SelectItem value="4000">4 Mbps</SelectItem>
+                  <SelectItem value="8000">8 Mbps</SelectItem>
+                  <SelectItem value="12000">12 Mbps</SelectItem>
+                  <SelectItem value="20000">20 Mbps</SelectItem>
+                </SelectContent>
+              </Select>
+            </label>
+            <label className="inline-flex items-center gap-1.5 whitespace-nowrap">
+              <Switch checked={airhandAdaptive} onCheckedChange={setAirhandAdaptive} />
+              <span>Adaptive</span>
+            </label>
+            <Button
+              size="sm"
+              variant="outline"
+              className="h-7 text-xs"
+              onClick={() => airhandApiRef.current?.requestKeyframe()}
+            >
+              Keyframe
+            </Button>
+          </>
+        )}
+
+        {isGpuDevice && connMode !== "airhand" && (
           <>
             <label className="inline-flex items-center gap-1.5 whitespace-nowrap">
               <span>{t("desktop.source")}</span>
@@ -2114,7 +2283,7 @@ function DesktopSession({
         ref={stageRef}
         className={cn(
           "flex min-h-0 min-w-0 flex-1 bg-surface-recessed p-2 sm:p-3 overscroll-contain",
-          connMode === "gpu"
+          connMode === "gpu" || connMode === "airhand"
             ? "flex-col items-stretch justify-start gap-2 overflow-hidden"
             : cn(
                 "overflow-auto",
@@ -2124,7 +2293,7 @@ function DesktopSession({
               ),
         )}
       >
-        {connMode !== "gpu" && (
+        {connMode !== "gpu" && connMode !== "airhand" && (
           <canvas
             ref={canvasRef}
             tabIndex={0}
@@ -2140,6 +2309,49 @@ function DesktopSession({
               maxHeight: settings.fit === "fit" ? "100%" : "none",
             }}
           />
+        )}
+        {connMode === "airhand" && airhandWsUrl && (
+          <div className="relative flex min-h-0 w-full flex-1 items-center justify-center overflow-auto rounded-lg border border-border-seam bg-black">
+            <AirhandCanvas
+              key={airhandSessionKey}
+              wsUrl={airhandWsUrl}
+              controlEnabled={controlActive}
+              fit={settings.fit === "actual" ? "actual" : "fit"}
+              quality={{
+                fps: airhandFps,
+                bitrateKbps: airhandBitrateKbps,
+                adaptive: airhandAdaptive,
+                drawCursor: settings.showCursor,
+              }}
+              selectedDisplay={airhandDisplay}
+              onConnected={() => setStatus(tRef.current("common.connected"), "ok")}
+              onDisconnected={(reason) => {
+                if (!manualDisconnectRef.current) {
+                  setStatus(reason || tRef.current("desktop.closed"), "warn");
+                }
+              }}
+              onFallbackRequired={(reason) => {
+                const dev = deviceRef.current;
+                const sel = devicesRef.current.find((d) => d.id === dev);
+                if (sel?.gpuDesktop && dev) {
+                  setAirhandWsUrl(null);
+                  setStatus(`${reason} — falling back to GPU Desktop`, "warn");
+                  connectGPUDesktop(dev);
+                } else {
+                  setStatus(reason, "err");
+                }
+              }}
+              onDisplays={setAirhandDisplays}
+              onStats={setAirhandStats}
+              onAudioStatus={setAirhandAudio}
+              onClipboard={(text) => {
+                void navigator.clipboard?.writeText(text).catch(() => {});
+              }}
+              onReadyApi={(api) => {
+                airhandApiRef.current = api;
+              }}
+            />
+          </div>
         )}
         {connMode === "gpu" && (
           <div

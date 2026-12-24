@@ -1,5 +1,5 @@
 use crate::protocol::DesktopCapabilities;
-#[cfg(feature = "embedded-rdev-desktop")]
+#[cfg(any(feature = "embedded-rdev-desktop", feature = "airhand"))]
 use crate::protocol::DesktopSource;
 
 pub fn capabilities(enabled: bool) -> DesktopCapabilities {
@@ -10,7 +10,7 @@ pub fn capabilities(enabled: bool) -> DesktopCapabilities {
             view_only: true,
             input: false,
             clipboard: false,
-            reason: "embedded GPU desktop service is not active".to_string(),
+            reason: "embedded desktop service is not active".to_string(),
             ..Default::default()
         };
     }
@@ -43,7 +43,35 @@ pub fn capabilities(enabled: bool) -> DesktopCapabilities {
         };
     }
 
-    #[cfg(not(feature = "embedded-rdev-desktop"))]
+    #[cfg(all(not(feature = "embedded-rdev-desktop"), feature = "airhand"))]
+    {
+        DesktopCapabilities {
+            platform: std::env::consts::OS.to_string(),
+            display_server: display_server(),
+            agent_version: 1,
+            supported: true,
+            view_only: false,
+            input: true,
+            clipboard: true,
+            rtc: false,
+            cua: false,
+            backends: vec!["airhand".to_string()],
+            input_backends: vec!["airhand".to_string()],
+            video_codecs: vec!["h264".to_string()],
+            encoder_backends: vec!["openh264".to_string()],
+            sources: vec![DesktopSource {
+                id: "auto".to_string(),
+                label: "Airhand Desktop".to_string(),
+                kind: "screen".to_string(),
+                backend: "airhand".to_string(),
+                primary: true,
+                ..Default::default()
+            }],
+            ..Default::default()
+        }
+    }
+
+    #[cfg(all(not(feature = "embedded-rdev-desktop"), not(feature = "airhand")))]
     {
         DesktopCapabilities {
             platform: std::env::consts::OS.to_string(),
@@ -60,6 +88,9 @@ pub fn capabilities(enabled: bool) -> DesktopCapabilities {
 #[cfg(feature = "embedded-rdev-desktop")]
 fn desktop_backends() -> Vec<String> {
     let mut backends = vec!["rdev-desktop".to_string(), "gpu-desktop-tunnel".to_string()];
+    if cfg!(feature = "airhand") {
+        backends.push("airhand".to_string());
+    }
     if cfg!(feature = "embedded-rdev-desktop-wayland") {
         backends.push("wayland".to_string());
         backends.push("pipewire".to_string());
@@ -76,6 +107,9 @@ fn desktop_backends() -> Vec<String> {
 #[cfg(feature = "embedded-rdev-desktop")]
 fn encoder_backends() -> Vec<String> {
     let mut encoders = vec!["libx264".to_string()];
+    if cfg!(feature = "airhand") {
+        encoders.push("openh264".to_string());
+    }
     if cfg!(feature = "embedded-rdev-desktop-vaapi") {
         encoders.push("vaapi".to_string());
     }
@@ -91,7 +125,7 @@ fn encoder_backends() -> Vec<String> {
     encoders
 }
 
-#[cfg(feature = "embedded-rdev-desktop")]
+#[cfg(any(feature = "embedded-rdev-desktop", feature = "airhand"))]
 fn display_server() -> String {
     if std::env::var_os("WAYLAND_DISPLAY").is_some() {
         "wayland".to_string()

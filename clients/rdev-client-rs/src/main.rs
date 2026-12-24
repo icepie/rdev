@@ -479,10 +479,17 @@ async fn run_client_core(
     args.device_identity = device_identity;
     args.reconnect_proof = reconnect_proof;
     let rdev_desktop_service = rdev_desktop_service::start(&args);
-    let desktop_enabled = rdev_desktop_service.is_some();
+    let gpu_desktop_ready = rdev_desktop_service.is_some();
     if let Some(service) = rdev_desktop_service.as_ref() {
         args.gpu_desktop_local = service.bind_addr().to_string();
     }
+    #[cfg(feature = "airhand")]
+    let airhand_service = rdev_client_rs::airhand::service::start(&args);
+    #[cfg(feature = "airhand")]
+    let airhand_addr = airhand_service.as_ref().map(|s| s.bind_addr());
+    #[cfg(not(feature = "airhand"))]
+    let airhand_addr: Option<std::net::SocketAddr> = None;
+    let desktop_enabled = gpu_desktop_ready || airhand_addr.is_some();
     let server_host = parse_ws_host(&args.server);
     let connect_printed = Arc::new(AtomicBool::new(false));
     let (gpu_tunnel_device_tx, gpu_tunnel_device_rx) = watch::channel::<Option<String>>(None);
@@ -490,7 +497,13 @@ async fn run_client_core(
         args.clone(),
         instance_id.clone(),
         gpu_tunnel_device_rx.clone(),
-        desktop_enabled,
+        gpu_desktop_ready,
+    );
+    #[cfg(feature = "airhand")]
+    let _airhand_tunnel_supervisor = rdev_client_rs::airhand::tunnel::spawn_supervisor(
+        args.clone(),
+        gpu_tunnel_device_rx.clone(),
+        airhand_addr,
     );
     let _status_bridge = status_tx.clone().map(|tx| {
         let mut dev_rx = gpu_tunnel_device_rx;
@@ -514,6 +527,8 @@ async fn run_client_core(
         })
     });
     let _rdev_desktop_service = rdev_desktop_service;
+    #[cfg(feature = "airhand")]
+    let _airhand_service = airhand_service;
     let modules = ModuleRuntimes::new();
     let mut reconnect_backoff =
         ReconnectBackoff::new(args.reconnect_delay, Duration::from_secs(30));

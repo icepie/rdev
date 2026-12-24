@@ -169,6 +169,12 @@ type Server struct {
 	vncStreams              map[string]*vncDesktopStream
 	gpuDesktopMu            sync.RWMutex
 	gpuDesktopTunnels       map[string]*gpuDesktopTunnel
+	airhandMu               sync.RWMutex
+	airhandQUIC             map[string]*airhandQUICPeer
+	airhandWS               map[string]*airhandWSPeer
+	airhandQUICRunning      bool
+	airhandQUICAddr         string
+	airhandQUICFingerprint  string
 	proxyTunnelsMu          sync.Mutex
 	proxyTunnels            map[string]*proxyTunnelPending
 	releaseLatestMu         sync.Mutex
@@ -254,6 +260,8 @@ func NewServer() *Server {
 		vncSettings:        make(map[string]protocol.Message),
 		vncStreams:         make(map[string]*vncDesktopStream),
 		gpuDesktopTunnels:  make(map[string]*gpuDesktopTunnel),
+		airhandQUIC:        make(map[string]*airhandQUICPeer),
+		airhandWS:          make(map[string]*airhandWSPeer),
 		proxyTunnels:       make(map[string]*proxyTunnelPending),
 		MaxSessions:        256,
 		WebRTCICEServers:   []protocol.IceServer{{URLs: []string{"stun:stun.l.google.com:19302"}}},

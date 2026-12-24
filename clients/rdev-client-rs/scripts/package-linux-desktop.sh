@@ -217,6 +217,25 @@ if [ "${RDEV_GPU_INSTALL_DEPS:-auto}" != "n" ]; then
     echo "Install X11/DRM/DBus/pkg-config/nasm/yasm build dependencies first, or run in the CI container matrix." >&2
   fi
 fi
+if [ "$(id -u)" -eq 0 ] && ! pkg-config --exists libpulse opus 2>/dev/null; then
+  if command -v apt-get >/dev/null 2>&1; then
+    export DEBIAN_FRONTEND=noninteractive
+    apt-get update
+    apt-get install -y --no-install-recommends libpulse-dev libopus-dev cmake \
+      || apt-get install -y --no-install-recommends --no-upgrade libpulse-dev libopus-dev cmake
+    rm -rf /var/lib/apt/lists/*
+  elif command -v dnf >/dev/null 2>&1; then
+    dnf install -y pulseaudio-libs-devel opus-devel cmake
+    dnf clean all || true
+  elif command -v yum >/dev/null 2>&1; then
+    yum install -y pulseaudio-libs-devel opus-devel cmake
+    yum clean all || true
+  elif command -v apk >/dev/null 2>&1; then
+    apk add --no-cache pulseaudio-dev opus-dev cmake
+  elif command -v pacman >/dev/null 2>&1; then
+    pacman -Syu --noconfirm --needed libpulse opus cmake
+  fi
+fi
 ensure_rust
 activate_legacy_toolchain
 

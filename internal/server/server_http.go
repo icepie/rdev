@@ -30,41 +30,45 @@ func (s *Server) sortedClients() []*ClientConn {
 }
 
 type deviceInfo struct {
-	ID             string                        `json:"id"`
-	DisplayName    string                        `json:"displayName"`
-	RequestedID    string                        `json:"requestedId,omitempty"`
-	ConnectedAt    string                        `json:"connectedAt"`
-	Version        string                        `json:"version,omitempty"`
-	OS             string                        `json:"os,omitempty"`
-	OSName         string                        `json:"osName,omitempty"`
-	OSID           string                        `json:"osId,omitempty"`
-	HasPassword    bool                          `json:"hasPassword"`
-	FileOperations []string                      `json:"fileOperations,omitempty"`
-	Desktop        *protocol.DesktopCapabilities `json:"desktop,omitempty"`
-	GPUDesktop     bool                          `json:"gpuDesktop,omitempty"`
-	CanSelfUpdate  bool                          `json:"canSelfUpdate,omitempty"`
-	Region         *DeviceRegion                 `json:"region,omitempty"`
-	Metrics        *protocol.MetricsSummary      `json:"metrics,omitempty"`
+	ID               string                        `json:"id"`
+	DisplayName      string                        `json:"displayName"`
+	RequestedID      string                        `json:"requestedId,omitempty"`
+	ConnectedAt      string                        `json:"connectedAt"`
+	Version          string                        `json:"version,omitempty"`
+	OS               string                        `json:"os,omitempty"`
+	OSName           string                        `json:"osName,omitempty"`
+	OSID             string                        `json:"osId,omitempty"`
+	HasPassword      bool                          `json:"hasPassword"`
+	FileOperations   []string                      `json:"fileOperations,omitempty"`
+	Desktop          *protocol.DesktopCapabilities `json:"desktop,omitempty"`
+	GPUDesktop       bool                          `json:"gpuDesktop,omitempty"`
+	AirhandDesktop   bool                          `json:"airhandDesktop,omitempty"`
+	AirhandTransport string                        `json:"airhandTransport,omitempty"`
+	CanSelfUpdate    bool                          `json:"canSelfUpdate,omitempty"`
+	Region           *DeviceRegion                 `json:"region,omitempty"`
+	Metrics          *protocol.MetricsSummary      `json:"metrics,omitempty"`
 }
 
 func (s *Server) describeDevice(c *ClientConn) deviceInfo {
 	osName, osID := c.telemetryOSInfo()
 	return deviceInfo{
-		ID:             c.ID,
-		DisplayName:    clientDisplayName(c),
-		RequestedID:    c.RequestedID,
-		ConnectedAt:    c.ConnectedAt.Format(time.RFC3339),
-		Version:        c.Version,
-		OS:             clientOS(c),
-		OSName:         osName,
-		OSID:           osID,
-		HasPassword:    c.Password != "",
-		Desktop:        cloneDesktopCapabilities(c.Desktop),
-		FileOperations: c.FileOperations,
-		GPUDesktop:     s.clientGPUDesktopAvailable(c),
-		CanSelfUpdate:  c.CanSelfUpdate,
-		Region:         s.resolveClientRegion(c),
-		Metrics:        c.telemetrySummary(),
+		ID:               c.ID,
+		DisplayName:      clientDisplayName(c),
+		RequestedID:      c.RequestedID,
+		ConnectedAt:      c.ConnectedAt.Format(time.RFC3339),
+		Version:          c.Version,
+		OS:               clientOS(c),
+		OSName:           osName,
+		OSID:             osID,
+		HasPassword:      c.Password != "",
+		Desktop:          cloneDesktopCapabilities(c.Desktop),
+		FileOperations:   c.FileOperations,
+		GPUDesktop:       s.clientGPUDesktopAvailable(c),
+		AirhandDesktop:   s.clientAirhandAvailable(c),
+		AirhandTransport: s.clientAirhandTransport(c.ID),
+		CanSelfUpdate:    c.CanSelfUpdate,
+		Region:           s.resolveClientRegion(c),
+		Metrics:          c.telemetrySummary(),
 	}
 }
 

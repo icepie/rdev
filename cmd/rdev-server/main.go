@@ -27,6 +27,7 @@ func main() {
 		httpAddr             = ":8080"
 		tcpAddr              = ":8081"
 		kcpAddr              = ":8082"
+		airhandQUICAddr      = ":4433"
 		sshAddr              = ":2222"
 		dataDir              = ""
 		geoIPDB              = ""
@@ -68,6 +69,11 @@ func main() {
 		case "--kcp", "--udp":
 			if i+1 < len(os.Args) {
 				kcpAddr = os.Args[i+1]
+				i++
+			}
+		case "--airhand-quic":
+			if i+1 < len(os.Args) {
+				airhandQUICAddr = os.Args[i+1]
 				i++
 			}
 		case "--ssh", "-s":
@@ -260,6 +266,9 @@ Examples:
 	if env := os.Getenv("RDEV_KCP_ADDR"); env != "" {
 		kcpAddr = env
 	}
+	if env, ok := os.LookupEnv("RDEV_AIRHAND_QUIC_ADDR"); ok {
+		airhandQUICAddr = env
+	}
 	if env := os.Getenv("RDEV_PROXY_ADDR"); env != "" {
 		proxyAddr = env
 	}
@@ -448,6 +457,8 @@ Examples:
 	mux.HandleFunc("/api/desktop/rtc", srv.HandleDesktopRTCAPI)
 	mux.HandleFunc("/gpu-desktop-tunnel", srv.HandleGPUDesktopTunnel)
 	mux.HandleFunc("/gpu-desktop/", srv.HandleGPUDesktopProxy)
+	mux.HandleFunc("/airhand-tunnel", srv.HandleAirhandTunnel)
+	mux.HandleFunc("/airhand-desktop/", srv.HandleAirhandDesktopWS)
 	mux.HandleFunc("/session", srv.HandleSessionAttachWS)
 	mux.HandleFunc("/batch", splitPageAndWebSocket(srv.StaticPageHandler("app.html"), srv.HandleBatchWS))
 	mux.HandleFunc("/api/media/", srv.HandleMedia)
@@ -499,6 +510,16 @@ Examples:
 		}
 		defer kcpListener.Close()
 		log.Printf("KCP client server listening on %s", kcpAddr)
+	}
+	airhandCtx, cancelAirhand := context.WithCancel(context.Background())
+	defer cancelAirhand()
+	if strings.TrimSpace(airhandQUICAddr) != "" {
+		certDir := filepath.Join(dataDir, "airhand-quic")
+		go func() {
+			if err := srv.ServeAirhandQUIC(airhandCtx, airhandQUICAddr, certDir); err != nil {
+				log.Printf("Airhand QUIC server error: %v", err)
+			}
+		}()
 	}
 
 	fmt.Println()

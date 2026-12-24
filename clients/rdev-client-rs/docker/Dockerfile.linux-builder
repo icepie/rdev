@@ -34,6 +34,7 @@ RUN set -eux; \
         autoconf automake libtool \
         libx11-dev libx11-xcb-dev libxext-dev libxrandr-dev libxfixes-dev libxcomposite-dev libxi-dev libxtst-dev libxv-dev libxkbcommon-dev \
         libxcb1-dev libxcb-dri3-dev libdrm-dev libepoxy-dev libdbus-1-dev \
+        libpulse-dev libopus-dev cmake \
         $pipewire_deps; \
       rm -rf /var/lib/apt/lists/*; \
     elif command -v yum >/dev/null 2>&1; then \
