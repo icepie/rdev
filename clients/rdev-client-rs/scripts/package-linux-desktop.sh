@@ -237,7 +237,12 @@ if [ "$(id -u)" -eq 0 ] && ! pkg-config --exists libpulse opus 2>/dev/null; then
     dnf install -y pulseaudio-libs-devel opus-devel cmake
     dnf clean all || true
   elif command -v yum >/dev/null 2>&1; then
-    yum install -y pulseaudio-libs-devel opus-devel cmake
+    yum install -y pulseaudio-libs-devel opus-devel cmake3 \
+      || yum install -y pulseaudio-libs-devel opus-devel cmake
+    if command -v cmake3 >/dev/null 2>&1; then
+      ln -sf "$(command -v cmake3)" /usr/local/bin/cmake
+      export CMAKE="$(command -v cmake3)"
+    fi
     yum clean all || true
   elif command -v apk >/dev/null 2>&1; then
     apk add --no-cache pulseaudio-dev opus-dev cmake
