@@ -341,7 +341,7 @@ tailrtc_t *tr_host_create_rtc(tr_session_t *s) {
     rcfg.max_bitrate_bps = s->max_bitrate_bps;
     rcfg.min_bitrate_bps = 300000u;
     rcfg.mtu = 1200;
-    rcfg.tailscale_only = (!s->direct && !s->host->cfg.allow_local_offer) ? 1 : 0;
+    rcfg.tailscale_only = (!s->direct && !s->host->cfg.allow_local_offer && !s->host->cfg.rdev_mode) ? 1 : 0;
 
     return tailrtc_create(&rcfg);
 }

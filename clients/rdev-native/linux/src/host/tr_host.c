@@ -443,7 +443,7 @@ static void *reaper_thread_main(void *arg) {
         struct timespec ts;
         clock_gettime(CLOCK_MONOTONIC, &ts);
         uint64_t cur_ms = tr_host_now_ms();
-        bool update_soon = (next_update_check_ms <= cur_ms + 2000ULL);
+        bool update_soon = !host->cfg.rdev_mode && (next_update_check_ms <= cur_ms + 2000ULL);
         ts.tv_sec += (idle_pending || update_soon) ? 1 : (ts_needs_recovery ? 4 : 5);
         pthread_cond_timedwait(&host->reaper_cv, &host->reaper_mu, &ts);
         if (host->reaper_stop) break;
@@ -458,7 +458,7 @@ static void *reaper_thread_main(void *arg) {
             ts_needs_recovery = refresh_tailscale_state(host, periodic_check);
             tr_host_sync_direct_mdns(host);
         }
-        if (now >= next_update_check_ms) {
+        if (!host->cfg.rdev_mode && now >= next_update_check_ms) {
             next_update_check_ms = run_update_check(host, tr_host_now_ms());
         }
 

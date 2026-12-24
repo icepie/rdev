@@ -739,6 +739,9 @@ static int cmd_up(int argc, char **argv, bool rdev_command) {
         print_rdev_help();
         return 1;
     }
+    if (rdev_server && rdev_server[0]) {
+        cfg.rdev_mode = true;
+    }
 
     signal(SIGPIPE, SIG_IGN);
     struct sigaction sa;

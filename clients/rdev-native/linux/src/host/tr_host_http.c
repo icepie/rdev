@@ -37,8 +37,19 @@ void tr_host_get_caller_ip(const tr_host_t *host, const tailhttp_req_t *req, boo
     snprintf(out, cap, "%s", req->peer_ip);
 }
 
+static bool tr_host_is_rdev_tunnel_request(const tr_host_t *host, const tailhttp_req_t *req) {
+    if (!host || !req || !host->cfg.rdev_mode) return false;
+    const char *marker = tailhttp_header(req, "X-RDev-Tunnel");
+    if (!marker || strcmp(marker, "1") != 0) return false;
+    if (!is_loopback_ip(req->peer_ip)) return false;
+    const char *local_hdr = tailhttp_header(req, TR_LOCAL_KEY_HEADER);
+    if (!local_hdr || !local_hdr[0] || !host->local_key[0]) return false;
+    return tailhttp_const_time_eq(local_hdr, host->local_key);
+}
+
 bool tr_host_is_local_request(const tr_host_t *host, const tailhttp_req_t *req, bool is_direct_req) {
     if (!host || !req || is_direct_req || host->cfg.direct_mode) return false;
+    if (tr_host_is_rdev_tunnel_request(host, req)) return false;
     if (!is_loopback_ip(req->peer_ip)) return false;
     if (tailhttp_header(req, "X-Forwarded-For") != NULL) return false;
     const char *host_hdr = tailhttp_header(req, "Host");
@@ -333,13 +344,14 @@ static void host_handle_request(tr_host_t *host, tailhttp_conn_t *conn,
         return;
     }
 
+    bool rdev_tunnel = tr_host_is_rdev_tunnel_request(host, req);
     bool local = tr_host_is_local_request(host, req, is_direct_req);
     char expected_origin[320];
     expected_origin[0] = '\0';
 
     if (is_direct_req) {
         snprintf(expected_origin, sizeof(expected_origin), "http://%s", host_hdr);
-    } else if (local) {
+    } else if (local || rdev_tunnel) {
         uint16_t bound_port = host->http ? tailhttp_port(host->http) : host->cfg.port;
         snprintf(expected_origin, sizeof(expected_origin), "http://127.0.0.1:%u",
                  (unsigned)bound_port);

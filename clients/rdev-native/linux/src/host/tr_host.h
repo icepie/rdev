@@ -17,6 +17,7 @@ typedef struct {
     const char *direct_token;   /* Optional pre-set Direct Network token (auto-generated if NULL) */
     bool no_serve;              /* Skip running `tailscale serve` automatically */
     bool allow_local_offer;     /* Allow /api/offer from 127.0.0.1 (for local testing) */
+    bool rdev_mode;             /* Host is only exposed through the RDev adapter */
 } tr_host_config_t;
 
 typedef struct tr_host tr_host_t;

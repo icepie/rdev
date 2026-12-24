@@ -35,6 +35,28 @@ func TestInjectNativeDesktopBase(t *testing.T) {
 	}
 }
 
+func TestInjectNativeDesktopBaseRewritesRootRelativeURLs(t *testing.T) {
+	body := []byte(`<html><head><link rel="stylesheet" href="/style.css"><script type="module" src="/app.js"></script></head><body><img src="//cdn.example/icon.svg"><a href="https://example.com/x">x</a><a href="/native-desktop/dev-1/already">y</a></body></html>`)
+	got := string(injectNativeDesktopBase(body, "/native-desktop/dev-1/"))
+	for _, want := range []string{
+		`href="/native-desktop/dev-1/style.css"`,
+		`src="/native-desktop/dev-1/app.js"`,
+		`src="//cdn.example/icon.svg"`,
+		`href="https://example.com/x"`,
+		`href="/native-desktop/dev-1/already"`,
+		`window.__trBasePath="/native-desktop/dev-1/";`,
+		`var b="/native-desktop/dev-1",p=b+"/";`,
+		`window.fetch=function`,
+	} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("missing %q in %s", want, got)
+		}
+	}
+	if strings.Contains(got, `/native-desktop/dev-1/native-desktop/dev-1/`) {
+		t.Fatalf("double-prefixed URL in %s", got)
+	}
+}
+
 func TestNativeDesktopAuthCookieIsAccepted(t *testing.T) {
 	r := httptest.NewRequest("GET", "/native-desktop/dev-1/", nil)
 	r.AddCookie(&http.Cookie{Name: nativeDesktopAuthCookie, Value: "secret"})

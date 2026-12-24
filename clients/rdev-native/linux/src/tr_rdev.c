@@ -839,6 +839,7 @@ static bool rd_rewrite_request(const unsigned char *raw, size_t header_len,
                         rd_header_name(line, line_len, "Origin") ||
                         rd_header_name(line, line_len, "X-Forwarded-For") ||
                         rd_header_name(line, line_len, "X-TailRemote-Local") ||
+                        rd_header_name(line, line_len, "X-RDev-Tunnel") ||
                         rd_header_name(line, line_len, "X-RDev-Token") ||
                         rd_header_name(line, line_len, "Authorization") ||
                         rd_header_name(line, line_len, "Cookie");
@@ -871,6 +872,7 @@ static bool rd_rewrite_request(const unsigned char *raw, size_t header_len,
         n = snprintf(extra, sizeof(extra), "X-TailRemote-Local: %s\r\n", local_key);
         if (n <= 0 || (size_t)n >= sizeof(extra) || !rd_buf_append(out, extra, (size_t)n)) return false;
     }
+    if (!rd_buf_append(out, "X-RDev-Tunnel: 1\r\n", 19)) return false;
     return rd_buf_append(out, "\r\n", 2);
 }
 
