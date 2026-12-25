@@ -202,7 +202,7 @@ void registerCommonRoutes(http::Server& srv, bool isDirect, HostState& state) {
             }
         }
         auto doc = MutJsonDoc::object();
-        doc.root().set("service", "tailremote")
+        doc.root().set("service", "nx")
                   .set("name", deviceName())
                   .set("deviceType", deviceType())
                   .set("viewing", viewing);
@@ -214,7 +214,7 @@ void registerCommonRoutes(http::Server& srv, bool isDirect, HostState& state) {
     auto buildStatusDoc = [&, isDirect](const Req& r) {
         auto doc = MutJsonDoc::object();
         auto payload = doc.root();
-        const bool hostLocal = !isDirect && local(r);
+        const bool hostLocal = !isDirect && local(r) && r.get_header_value("X-RDev-Tunnel") != "1";
         auto outputs = available();
         const auto vddState = vdd::queryDriverState();
         const bool loginLaunch = launchAtLogin();
@@ -673,7 +673,7 @@ void registerCommonRoutes(http::Server& srv, bool isDirect, HostState& state) {
                 }
             } else {
                 auto outDoc = MutJsonDoc::object();
-                outDoc.root().set("error", "Virtual Display Driver is not installed. Click Add Virtual Display in the TailRemote panel on Windows to install it in one click.")
+                outDoc.root().set("error", "Virtual Display Driver is not installed. Click Add Virtual Display in the NX panel on Windows to install it in one click.")
                              .set("code", "vdd-not-installed");
                 return reply(res, outDoc, 412);
             }

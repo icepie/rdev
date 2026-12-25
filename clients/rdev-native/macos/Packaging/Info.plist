@@ -3,15 +3,15 @@
 <plist version="1.0">
 <dict>
     <key>CFBundleIdentifier</key>
-    <string>com.reddawn.tailremote</string>
+    <string>cn.rdev.nx</string>
     <key>CFBundleExecutable</key>
-    <string>TailRemote</string>
+    <string>NX</string>
     <key>CFBundleName</key>
-    <string>TailRemote</string>
+    <string>NX</string>
     <key>CFBundleDisplayName</key>
-    <string>TailRemote</string>
+    <string>NX</string>
     <key>CFBundleIconFile</key>
-    <string>TailRemote.icns</string>
+    <string>NX.icns</string>
     <key>CFBundlePackageType</key>
     <string>APPL</string>
     <key>CFBundleInfoDictionaryVersion</key>
@@ -25,7 +25,7 @@
     <key>LSUIElement</key>
     <true/>
     <key>NSLocalNetworkUsageDescription</key>
-    <string>TailRemote connects your browser to this Mac over your Tailscale network.</string>
+    <string>NX connects your browser to this Mac through RDev.</string>
     <key>NSAudioCaptureUsageDescription</key>
     <string>Stream this Mac’s system audio when the viewer turns sound on.</string>
 </dict>

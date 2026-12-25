@@ -7,8 +7,8 @@ enum PlatformPermissions {
         ["screen": CGPreflightScreenCaptureAccess(), "control": AXIsProcessTrusted()]
     }
 
-    private static let screenPromptedKey = "TailRemote.screenPermissionPrompted"
-    private static let controlPromptedKey = "TailRemote.controlPermissionPrompted"
+    private static let screenPromptedKey = "NX.screenPermissionPrompted"
+    private static let controlPromptedKey = "NX.controlPermissionPrompted"
 
     @MainActor static func request(_ name: String) -> Bool {
         defer { PlatformStatusCache.shared.invalidate() }

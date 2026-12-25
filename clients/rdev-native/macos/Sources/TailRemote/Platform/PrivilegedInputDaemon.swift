@@ -8,9 +8,9 @@ import SystemConfiguration
 /// Manages the embedded SMAppService LaunchDaemon used to inject HID events on the macOS Lock Screen.
 @MainActor
 enum PrivilegedDaemonService {
-    static let plistName = "com.reddawn.tailremote.daemon.plist"
-    nonisolated static let socketDirectory = "/var/run/tailremote"
-    nonisolated static let socketPath = "/var/run/tailremote/input.sock"
+    static let plistName = "com.reddawn.nx.daemon.plist"
+    nonisolated static let socketDirectory = "/var/run/nx"
+    nonisolated static let socketPath = "/var/run/nx/input.sock"
 
     static var service: SMAppService {
         SMAppService.daemon(plistName: plistName)
@@ -148,7 +148,7 @@ final class PrivilegedInputClient: @unchecked Sendable {
     }
 }
 
-/// Headless root daemon entry point (`TailRemote --daemon`), registered via SMAppService.daemon.
+/// Headless root daemon entry point (`NX --daemon`), registered via SMAppService.daemon.
 enum PrivilegedInputDaemon {
     struct BinaryIdentity: Equatable, Sendable {
         let device: dev_t
@@ -311,7 +311,7 @@ enum PrivilegedInputDaemon {
         )
         guard let store = SCDynamicStoreCreate(
             nil,
-            "com.reddawn.tailremote.daemon.console-monitor" as CFString,
+            "com.reddawn.nx.daemon.console-monitor" as CFString,
             { store, _, info in
                 guard let info else { return }
                 let registry = Unmanaged<ActiveClientRegistry>.fromOpaque(info).takeUnretainedValue()
@@ -344,7 +344,7 @@ enum PrivilegedInputDaemon {
 
         let serverFD = Darwin.socket(AF_UNIX, SOCK_STREAM, 0)
         guard serverFD >= 0 else {
-            NSLog("TailRemote daemon: socket() failed (%d)", errno)
+            NSLog("NX daemon: socket() failed (%d)", errno)
             exit(1)
         }
 
@@ -362,16 +362,16 @@ enum PrivilegedInputDaemon {
             }
         }
         guard bound == 0, Darwin.listen(serverFD, 4) == 0 else {
-            NSLog("TailRemote daemon: bind/listen failed (%d)", errno)
+            NSLog("NX daemon: bind/listen failed (%d)", errno)
             Darwin.close(serverFD)
             exit(1)
         }
         chmod(path, 0o666)
-        NSLog("TailRemote daemon: listening on %@", path)
+        NSLog("NX daemon: listening on %@", path)
 
-        let acceptQueue = DispatchQueue(label: "com.reddawn.tailremote.daemon.accept", qos: .userInteractive)
-        let monitorQueue = DispatchQueue(label: "com.reddawn.tailremote.daemon.console-monitor", qos: .userInteractive)
-        let clientQueue = DispatchQueue(label: "com.reddawn.tailremote.daemon.client", qos: .userInteractive, attributes: .concurrent)
+        let acceptQueue = DispatchQueue(label: "com.reddawn.nx.daemon.accept", qos: .userInteractive)
+        let monitorQueue = DispatchQueue(label: "com.reddawn.nx.daemon.console-monitor", qos: .userInteractive)
+        let clientQueue = DispatchQueue(label: "com.reddawn.nx.daemon.client", qos: .userInteractive, attributes: .concurrent)
         let clientRegistry = ActiveClientRegistry()
         let clientGroup = DispatchGroup()
         let consoleMonitor = startConsoleUserMonitor(registry: clientRegistry, queue: monitorQueue)
@@ -384,7 +384,7 @@ enum PrivilegedInputDaemon {
             }
             let shouldExit = refreshGate.tryTrigger()
             if shouldExit {
-                NSLog("TailRemote daemon: executable replaced on disk, exiting for respawn")
+                NSLog("NX daemon: executable replaced on disk, exiting for respawn")
                 performRefreshShutdown(
                     serverFD: serverFD,
                     incomingFD: incomingFD,
@@ -416,7 +416,7 @@ enum PrivilegedInputDaemon {
                 if refreshIfBinaryReplaced(clientFD) {
                     return
                 }
-                guard let peerUID = authenticatedTailRemotePeerUID(clientFD) else {
+                guard let peerUID = authenticatedNXPeerUID(clientFD) else {
                     Darwin.close(clientFD)
                     continue
                 }
@@ -463,8 +463,8 @@ enum PrivilegedInputDaemon {
         return isAuthorizedPeerUID(peerUID, consoleUID: consoleUID, hasConsoleUser: hasConsoleUser)
     }
 
-    /// Ensures only a validly signed TailRemote process for root or the active console user can submit HID events.
-    private static func authenticatedTailRemotePeerUID(_ fd: Int32) -> uid_t? {
+    /// Ensures only a validly signed NX process for root or the active console user can submit HID events.
+    private static func authenticatedNXPeerUID(_ fd: Int32) -> uid_t? {
         guard let requirement = trustedPeerRequirement else { return nil }
         var token = audit_token_t()
         var len = socklen_t(MemoryLayout<audit_token_t>.size)
@@ -489,7 +489,7 @@ enum PrivilegedInputDaemon {
     private static func handleClient(_ fd: Int32, peerUID: uid_t, registry: ActiveClientRegistry) {
         let store = peerUID == 0
             ? nil
-            : SCDynamicStoreCreate(nil, "com.reddawn.tailremote.daemon" as CFString, nil, nil)
+            : SCDynamicStoreCreate(nil, "com.reddawn.nx.daemon" as CFString, nil, nil)
         var sessions: [String: PlatformInputSession] = [:]
         processClientStream(
             fd: fd,
@@ -548,7 +548,7 @@ enum PrivilegedInputDaemon {
             let n = Darwin.read(fd, &chunk, chunk.count)
             if n <= 0 { break }
             if buffer.count + n > maxBufferBytes {
-                NSLog("TailRemote daemon: client exceeded max line buffer (%d bytes)", maxBufferBytes)
+                NSLog("NX daemon: client exceeded max line buffer (%d bytes)", maxBufferBytes)
                 break
             }
             buffer.append(chunk, count: n)

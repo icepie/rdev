@@ -218,7 +218,7 @@ final class HostController {
 
     func isSameDeviceRequest(_ req: HostRequest) -> Bool {
         if req.local { return true }
-        if req.direct { return false }
+        if req.direct || req.rdevTunnel { return false }
         return req.clientIP.map { access?.addresses.contains($0) == true } == true
     }
 

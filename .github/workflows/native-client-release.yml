@@ -33,7 +33,7 @@ jobs:
       - name: Build
         run: |
           cmake -S clients/rdev-native/linux -B build-native -G Ninja -DCMAKE_BUILD_TYPE=Release
-          cmake --build build-native --target tailremote -j 4
+          cmake --build build-native --target rdev-client-nx -j 4
           install -Dm755 build-native/rdev-client-nx rdev-native-linux-amd64
       - uses: actions/upload-artifact@v7
         with:

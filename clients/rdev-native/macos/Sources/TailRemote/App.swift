@@ -5,16 +5,16 @@ import ServiceManagement
 
 @main
 @MainActor
-enum TailRemoteApp {
+enum NXApp {
     static func main() {
         if CommandLine.arguments.contains("--daemon") {
             PrivilegedInputDaemon.run()
         }
-        if TailRemoteCLI.shouldHandle(CommandLine.arguments) {
-            TailRemoteCLI.run(CommandLine.arguments)
+        if NXCLI.shouldHandle(CommandLine.arguments) {
+            NXCLI.run(CommandLine.arguments)
         }
         if CommandLine.arguments.count == 1 {
-            TailRemoteCLI.activateExistingIfRunning()
+            NXCLI.activateExistingIfRunning()
         }
         let app = NSApplication.shared
         let delegate = AppDelegate()
@@ -84,18 +84,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         #else
         let uiTestMode = false
         #endif
-        let headlessLaunch = CommandLine.arguments.contains("--headless")
+        let rdevMode = CommandLine.arguments.contains("--rdev-host")
+        let headlessLaunch = rdevMode || CommandLine.arguments.contains("--headless")
         let loginLaunch = headlessLaunch || NSAppleEventManager.shared().currentAppleEvent?
             .paramDescriptor(forKeyword: AEKeyword(keyAEPropData))?.enumCodeValue == AEKeyword(keyAELaunchedAsLogInItem)
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         statusItem.button?.image = Self.makeStatusBarIcon()
-        statusItem.button?.toolTip = "TailRemote"
+        statusItem.button?.toolTip = "NX"
         let menu = NSMenu()
         menu.delegate = self
         statusItem.menu = menu
 
         let defaults = UserDefaults.standard
-        if !uiTestMode && !defaults.bool(forKey: "ConfiguredLoginItem") {
+        if !uiTestMode && !rdevMode && !defaults.bool(forKey: "ConfiguredLoginItem") {
             let loginItem = SMAppService.mainApp
             do {
                 if loginItem.status != .enabled && loginItem.status != .requiresApproval {
@@ -103,7 +104,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 }
                 defaults.set(true, forKey: "ConfiguredLoginItem")
             } catch {
-                NSLog("TailRemote login item: %@", error.localizedDescription)
+                NSLog("NX login item: %@", error.localizedDescription)
             }
             PlatformStatusCache.shared.invalidate()
         }
@@ -134,7 +135,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                     return (entry.url, entry.name)
                 }
             },
-            localKeyURL: uiTestMode ? nil : LocalKeyStore.defaultURL
+            localKeyURL: uiTestMode ? nil : LocalKeyStore.defaultURL,
+            rdevMode: rdevMode
         )
         host.onDirectConfigChanged = { [server] config, done in
             guard let server else { done(nil); return }
@@ -151,7 +153,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             do { try await server.run() }
             catch {
                 startupError = error.localizedDescription
-                NSLog("TailRemote HTTP: %@", error.localizedDescription)
+                NSLog("NX HTTP: %@", error.localizedDescription)
             }
         }
         if !loginLaunch { showMainWindow(refreshPeers: false) }
@@ -177,10 +179,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             guard let self else { return }
             do {
                 try await self.server.waitUntilListening()
+                if rdevMode { return }
                 if self.host.directConfig.enabled {
                     self.host.updateDirect(enabled: true) { [weak self] result in
                         if case .failure(let error) = result {
-                            NSLog("TailRemote Direct Network: %@", error.localizedDescription)
+                            NSLog("NX Direct Network: %@", error.localizedDescription)
                         } else {
                             self?.mainWindow?.model.refreshLocal()
                         }
@@ -210,7 +213,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     )
     private var wakeObserver: NSObjectProtocol?
     private var pathMonitor: NWPathMonitor?
-    private let pathMonitorQueue = DispatchQueue(label: "com.reddawn.tailremote.path-monitor", qos: .utility)
+    private let pathMonitorQueue = DispatchQueue(label: "com.reddawn.nx.path-monitor", qos: .utility)
     private var lastNetworkPathStatus: NWPath.Status?
 
     private func startTailnetObservers() {
@@ -297,7 +300,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             host.access = nil
             host.networkError = error.localizedDescription
             if logErrors {
-                NSLog("TailRemote Tailscale: %@", error.localizedDescription)
+                NSLog("NX Tailscale: %@", error.localizedDescription)
             }
         }
         mainWindow?.model.refreshLocal()
@@ -493,7 +496,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     private static func matchesViewerTitle(_ title: String, prefixes: [String]) -> Bool {
         let lower = title.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        guard lower.contains("tailremote") else { return false }
+        guard lower.contains("nx") else { return false }
         return prefixes.contains { lower.hasPrefix($0) }
     }
 
@@ -698,7 +701,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             guard let ctx = NSGraphicsContext.current?.cgContext else { return false }
             NSColor.black.setFill()
             NSColor.black.setStroke()
-            // Map official TailRemote icon geometry (combined bbox x:245.2..799, y:294.4..785)
+            // Map official NX icon geometry (combined bbox x:245.2..799, y:294.4..785)
             // cleanly into an 18x18pt monochrome menu bar template icon.
             let scale: CGFloat = 16.0 / 554.0
             let tx: CGFloat = 1.0 - 245.2 * scale
@@ -777,7 +780,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             return true
         }
         image.isTemplate = true
-        image.accessibilityDescription = "TailRemote"
+        image.accessibilityDescription = "NX"
         return image
     }
 }

@@ -1,7 +1,7 @@
 import Foundation
 
 final class DirectNetworkAdvertiser: NSObject, NetServiceDelegate, @unchecked Sendable {
-    static let serviceType = "_tailremote._tcp."
+    static let serviceType = "_nx._tcp."
     static let serviceDomain = "local."
 
     private struct AdvertisedConfig: Equatable {
@@ -175,7 +175,7 @@ final class DirectNetworkAdvertiser: NSObject, NetServiceDelegate, @unchecked Se
             }
             self.lock.unlock()
         }
-        worker.name = "TailRemote.DirectBonjour"
+        worker.name = "NX.DirectBonjour"
 
         lock.lock()
         let shouldStart = (generation == workerGeneration)
@@ -227,6 +227,6 @@ final class DirectNetworkAdvertiser: NSObject, NetServiceDelegate, @unchecked Se
     }
 
     func netService(_ sender: NetService, didNotPublish errorDict: [String: NSNumber]) {
-        NSLog("TailRemote Bonjour: failed to publish %@", errorDict.description)
+        NSLog("NX Bonjour: failed to publish %@", errorDict.description)
     }
 }

@@ -445,7 +445,7 @@ WakeResult wakeInterfaces(const std::vector<LanInterface>& interfaces, std::stri
         if (i > 0) subnets += ", ";
         subnets += !interfaces[i].subnet.empty() ? interfaces[i].subnet : interfaces[i].ip;
     }
-    return {false, false, {}, {}, "Not on " + subnets + " and no online TailRemote peer on that LAN is available to relay Wake-on-LAN.", 409};
+    return {false, false, {}, {}, "Not on " + subnets + " and no online NX peer on that LAN is available to relay Wake-on-LAN.", 409};
 }
 
 #endif

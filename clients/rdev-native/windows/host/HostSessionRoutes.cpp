@@ -125,7 +125,9 @@ void registerSessionRoutes(http::Server& srv, bool isDirect, HostState& state) {
     srv.Get("/api/control-state", control);
     srv.Post("/api/control-state", control);
     srv.Post("/api/offer", [&, isDirect, ownerOf](const Req& r, Res& res){
-        if (!isDirect && !test && local(r)) return replyError(res, "Open TailRemote from another tailnet device", 403);
+        const bool hostLocal = !isDirect && local(r);
+        const bool nxTunnel = hostLocal && r.get_header_value("X-RDev-Tunnel") == "1";
+        if (!test && hostLocal && !nxTunnel) return replyError(res, "Open NX from another tailnet device", 403);
         if (!test) wakeDisplay();
         auto offerDoc = parseBody(r.body);
         if (!offerDoc) return replyError(res, "Invalid JSON body", 400);
@@ -166,8 +168,8 @@ void registerSessionRoutes(http::Server& srv, bool isDirect, HostState& state) {
         {
             std::lock_guard lock(mutex);
             if (survivingSessions() >= 8) return replyError(res, "Host session limit reached", 429);
-            if (isDirect) {
-                if (!directCfg.enabled || !isDirectCookieValid(r, directCfg.token)) {
+            if (isDirect || nxTunnel) {
+                if (isDirect && (!directCfg.enabled || !isDirectCookieValid(r, directCfg.token))) {
                     return replyError(res, "Authentication required.", 401);
                 }
                 ip = resolveDirectHostIP(r.get_header_value("Host"), owner);
@@ -219,7 +221,7 @@ void registerSessionRoutes(http::Server& srv, bool isDirect, HostState& state) {
             }
             return replyError(res, msg, 400);
         };
-        if (!isDirect && !test && reverseActive(dns, offer.boolean("switchDirection",false))) {
+        if (!isDirect && !nxTunnel && !test && reverseActive(dns, offer.boolean("switchDirection",false))) {
             std::lock_guard lock(mutex);
             sessions.erase(key);
             auto doc = MutJsonDoc::object();
@@ -251,7 +253,7 @@ void registerSessionRoutes(http::Server& srv, bool isDirect, HostState& state) {
         const bool hdr = offer.boolean("hdr", false);
         std::string sdp, ansErr;
         if (!session->answer(offer.str("sdp"), ip, offer.boolean("audio",false), sdp, ansErr,
-                             codec, preferred, isDirect, hevcLevel, maxWidth, maxHeight, hdr)) {
+                             codec, preferred, isDirect || nxTunnel, hevcLevel, maxWidth, maxHeight, hdr)) {
             return failOffer(ansErr.empty() ? "Session offer failed" : ansErr);
         }
         std::vector<std::shared_ptr<Session>> displaced;

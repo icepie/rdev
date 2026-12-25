@@ -92,7 +92,6 @@ printf '\033_Ga=T,f=100,s=10,v=10;%s\033\\\n' \
 
 ![RDev 浏览器远程桌面显示 Linux 设备上的 Blender，视图中打开了示例三维地形](images/remote-desktop.png)
 
-需要外部 VNC Viewer 时，在服务端添加 `--vnc 127.0.0.1:5900`，使用支持 VeNCrypt Plain 的查看器，用户名填设备 ID，密码填设备密码。
 
 ## 使用 Agent 读取构建报告
 

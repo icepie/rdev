@@ -1,33 +1,27 @@
-# rdev-client-nx (Windows adapter)
+# NX on Windows
 
-Windows RDev adapter implemented on top of TailRemote's Windows tree.
+The RDev adapter handles registration, file operations, Windows ConPTY and the QUIC paths. The desktop host captures the interactive session and exposes the local desktop API for the adapter. Both executables run directly from the extracted directory without installation.
 
-Implemented:
+## Build the adapter with MinGW
 
-- RDev device registration, identity persistence and reconnect.
-- `/native-desktop-tunnel` reverse tunnel to TailRemote's local HTTP host.
-- Terminal sessions via ConPTY on Windows (Wine falls back to a pipe-backed PTY because Wine's `CreatePseudoConsole` is a stub).
-- File manager: list, mkdir, create, delete/recursive delete, rename, resumable upload with SHA-256 verification, ranged download.
-
-## Build with MinGW
+Run from the repository root with Go, CMake, Ninja and a MinGW C/C++ toolchain.
 
 ```bash
-cmake -S clients/rdev-native/windows/rdev_nx -B /tmp/rdev-nx-win-build -G Ninja \
+cmake -S clients/rdev-native/windows/rdev_nx -B build/nx-win -G Ninja \
   -DCMAKE_SYSTEM_NAME=Windows \
+  -DCMAKE_C_COMPILER=x86_64-w64-mingw32-gcc \
   -DCMAKE_CXX_COMPILER=x86_64-w64-mingw32-g++ \
   -DCMAKE_BUILD_TYPE=Release
-cmake --build /tmp/rdev-nx-win-build -j 4
+cmake --build build/nx-win --target rdev-client-nx
 ```
 
-## Run under Wine
+## Build and run the desktop host
 
-```bash
-wine /tmp/rdev-nx-win-build/rdev-client-nx.exe \
-  --server ws://127.0.0.1:8080 \
-  --id native-win \
-  --local-addr 127.0.0.1:7442 \
-  --local-key "$TAILREMOTE_LOCAL_KEY"
+From the repository root in a Visual Studio Developer PowerShell, with a Windows SDK and the TailRTC build dependencies, build the host separately.
+
+```powershell
+cmake -S clients/rdev-native/windows/host/nx_host -B build/nx-win-host -A x64
+cmake --build build/nx-win-host --config Release --target rdev-client-nx-host
 ```
 
-The Windows build is CLI-only. GUI, panel, installer and GUI packaging sources have been removed.
-The adapter connects to an existing local TailRemote HTTP host for the native desktop tunnel.
+Run `rdev-client-nx-host.exe` in the signed-in user's desktop session, then start `rdev-client-nx.exe --server wss://rdev.example.com`. Use `RDEV_PASSWORD` for the RDev device password and `NX_LOCAL_KEY` for a configured local host key. The adapter uses `127.0.0.1:17581` by default and accepts a `--local-addr` override. Open the desktop from the RDev dashboard. [Integration specification](../../RDEV_INTEGRATION.md)

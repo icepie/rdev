@@ -1,5 +1,7 @@
 # RDev Remote Desktop Design
 
+This document covers the Go and Rust desktop paths. RDev NX uses the same dashboard entry point and a native viewer, media host and transport described in the [NX integration specification](../clients/rdev-native/RDEV_INTEGRATION.md).
+
 This document describes a cross-platform remote desktop feature for RDev. It is intentionally separate from the existing SSH terminal/file/port-forwarding path so the current remote-debug flow stays stable while GUI streaming evolves.
 
 ## Current status
@@ -30,7 +32,7 @@ This document describes a cross-platform remote desktop feature for RDev. It is 
 - Do not depend on X11/Wayland/macOS/Windows native libraries through cgo in the default client.
 - Do not require external tools such as `ffmpeg`, `gstreamer`, `xwd`, `xdotool`, `grim`, `screencapture`, or PowerShell on the default path.
 - Do not ship a kernel driver, virtual display driver, or privileged helper as part of the first version.
-- Do not replace mature desktop protocols such as RDP, VNC, SPICE, or Sunshine/Moonlight for high-FPS gaming/graphics workloads.
+- Do not replace mature desktop protocols such as RDP, SPICE, or Sunshine/Moonlight for high-FPS gaming/graphics workloads.
 
 ## Proposed architecture
 
@@ -83,7 +85,7 @@ Recommended phases:
 
 1. **MVP MJPEG/JPEG stream**: simple, debuggable, works with pure Go image encoders, and remains the universal fallback.
 2. **Pure-Go H.264 stream**: the Go client converts RGBA capture frames to reusable I420 buffers, obtains SPS/PPS without consuming a picture, encodes Baseline Annex B with `go.264`, and sends every AVCC access unit to browser WebCodecs in arrival order. Periodic IDR frames repeat SPS/PPS for recovery; unchanged frames are still encoded so the prediction chain remains valid.
-3. **Accelerated H.264 stream**: the Rust client owns its native FFmpeg/hardware encoder path for higher-frame-rate use. VNC continues to request MJPEG because its bridge decodes JPEG frames.
+3. **Accelerated H.264 stream**: the Rust client owns its native FFmpeg/hardware encoder path for higher-frame-rate use.
 4. **Tile diffing / dirty regions**: keep JPEG/PNG compatibility while avoiding full-frame uploads when only small regions change.
 5. **WASM codec in browser**: decode optimized delta/tile streams in browser without server CPU cost.
 6. **WebRTC optional path**: implemented as a default-off direct DataChannel for existing encoded streams; decode support is unchanged and the server WebSocket remains the fallback and human-control path.

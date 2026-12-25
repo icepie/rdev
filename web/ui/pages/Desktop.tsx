@@ -96,7 +96,7 @@ import { deviceOsProps } from "../components/os-icon-paths";
 /* Port of web/desktop.html + web/src/desktop.ts (vanilla remote desktop page).
  * Both stream modes are preserved: the legacy JPEG/H264 canvas stream over
  * /desktop and the GPU stream (MSE or WebCodecs) over /gpu-desktop/<id>/ws,
- * including input control, clipboard sync, screenshots and VNC sync.
+ * including input control, clipboard sync and screenshots.
  * localStorage keys (rdevDesktop.* / rdevGpuDesktop.*) are unchanged. */
 
 const P = "rdevDesktop.";
@@ -1292,35 +1292,6 @@ function DesktopSession({
 
   /* ── Actions ── */
 
-  const syncVNCSettings = async () => {
-    if (!deviceRef.current) {
-      setStatus(tRef.current("desktop.selectDeviceFirst"), "warn");
-      return;
-    }
-    saveDesktopSettings();
-    const opts = desktopOptions();
-    try {
-      const r = await apiFetch("/api/vnc/settings", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ device: deviceRef.current, ...opts }),
-      });
-      const data = await r.json().catch(() => ({}));
-      if (!r.ok || !data.ok) throw new Error(data.message || data.error || `HTTP ${r.status}`);
-      const suffix = data.closedSessions
-        ? tRef.current("desktop.vncReconnectSuffix", { n: data.closedSessions })
-        : "";
-      setStatus(
-        data.vncAddr
-          ? `${tRef.current("desktop.vncSynced")}: ${data.vncAddr}${suffix}`
-          : `${tRef.current("desktop.vncSynced")}${suffix}`,
-        "ok",
-      );
-    } catch (e) {
-      setStatus(errMessage(e), "err");
-    }
-  };
-
   const saveScreenshot = () =>
     saveDesktopScreenshot({
       gpu: connModeRef.current === "gpu",
@@ -2104,9 +2075,6 @@ function DesktopSession({
 
         <DesktopScaleControl mode={scaleMode} onChange={handleScaleModeChange} />
 
-        <Button size="sm" variant="outline" className="h-7 text-xs" onClick={syncVNCSettings}>
-          {t("desktop.syncVNC")}
-        </Button>
         <Button size="sm" variant="outline" className="h-7 gap-1 text-xs" onClick={saveScreenshot}>
           <DesktopSvgIcon name="camera" size={13} />
           <span>{t("desktop.screenshot")}</span>

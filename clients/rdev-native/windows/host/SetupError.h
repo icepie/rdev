@@ -58,13 +58,13 @@ inline std::wstring formatSetupError(uint32_t code, bool uninstall = false) {
     case SetupStage::HardenPermissions:
         return L"Could not set up the install folder.";
     case SetupStage::CopyFiles:
-        return L"Could not copy all files. Close TailRemote and try again.";
+        return L"Could not copy all files. Close NX and try again.";
     case SetupStage::ServiceOpenScm:
     case SetupStage::ServiceConfig:
     case SetupStage::ServiceLaunch:
-        return L"TailRemote was installed, but Remote Unlock could not be set up.";
+        return L"NX was installed, but Remote Unlock could not be set up.";
     case SetupStage::ServiceStart:
-        return L"TailRemote was installed, but Remote Unlock could not start.";
+        return L"NX was installed, but Remote Unlock could not start.";
     case SetupStage::ServiceRemove:
         return L"Could not remove Remote Unlock.";
     case SetupStage::Uninstall:

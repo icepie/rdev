@@ -604,7 +604,6 @@ export function initSession({
       }
       if (prefs.audio) pc.addTransceiver('audio', { direction: 'recvonly' });
       const offerMeta = await setViewerOffer(pc, streamGeometry, prefs.fps, effectiveCodec, preferHdr);
-      // The browser connects to the private UDP candidate in the host answer.
       if (generation !== version) return;
       const request = {
         sdp: pc.localDescription.sdp,

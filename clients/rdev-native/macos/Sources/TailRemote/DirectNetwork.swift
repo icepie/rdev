@@ -408,7 +408,7 @@ enum SettingsStore {
             return URL(fileURLWithPath: override)
         }
         let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-        return support.appending(path: "TailRemote/settings.json")
+        return support.appending(path: "NX/settings.json")
     }
 
     static func loadDirectNetwork(
@@ -518,7 +518,7 @@ enum SettingsStore {
 private func posixFlock(_ fd: Int32, _ op: Int32) -> Int32
 
 enum LocalKeyStore {
-    static let headerName = "X-TailRemote-Local"
+    static let headerName = "X-NX-Local"
     static let keyByteCount = 32
     static let keyHexLength = keyByteCount * 2
 

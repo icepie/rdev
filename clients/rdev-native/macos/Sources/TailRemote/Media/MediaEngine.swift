@@ -11,7 +11,7 @@ struct MediaTransportOfferOptions {
     var hevcLevel: Int? = nil
     var audio: Bool = false
     var hostIPs: [String]
-    var direct: Bool = false
+    var allowNonTailnetPeers: Bool = false
     var fixedBenchmarkBitrateBps: Int? = nil
 }
 
@@ -138,7 +138,7 @@ final class MediaEngine {
             if activity == nil {
                 activity = ProcessInfo.processInfo.beginActivity(
                     options: [.userInitiated, .latencyCritical],
-                    reason: "Active TailRemote remote desktop session"
+                    reason: "Active NX remote desktop session"
                 )
             }
         }
@@ -217,7 +217,9 @@ final class MediaEngine {
     }
 
     func answer(sdp: String, displayID: CGDirectDisplayID, fps: Int, maxBitrateMbps: Int? = nil, showCursor: Bool = false, codec: String?,
-                preferredCodec: String? = nil, hevcLevel: Int? = nil, maxCaptureSize: (width: Int, height: Int)? = nil, audio: Bool, hostIPs: [String], viewer: TSAccess.Node?, direct: Bool = false, ownerClientIP: String? = nil, switchDirection: Bool, clientID: String? = nil, trace: Bool = false) async throws -> (sessionID: String, sdp: String) {
+                preferredCodec: String? = nil, hevcLevel: Int? = nil, maxCaptureSize: (width: Int, height: Int)? = nil,
+                audio: Bool, hostIPs: [String], viewer: TSAccess.Node?, direct: Bool = false, rdevTunnel: Bool = false,
+                ownerClientIP: String? = nil, switchDirection: Bool, clientID: String? = nil, trace: Bool = false) async throws -> (sessionID: String, sdp: String) {
         let id = UUID().uuidString
         let transport = try backend.makeSession()
         let capture = MediaCapture(transport: transport)
@@ -269,7 +271,7 @@ final class MediaEngine {
                 hevcLevel: hevcLevel,
                 audio: audio,
                 hostIPs: hostIPs,
-                direct: direct,
+                allowNonTailnetPeers: direct || rdevTunnel,
                 fixedBenchmarkBitrateBps: fixedRateBps
             )
             let result = try await transport.negotiateOffer(options) { limits in

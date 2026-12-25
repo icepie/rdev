@@ -348,7 +348,6 @@ func TestOriginChecksOnMutatingEndpoints(t *testing.T) {
 		path   string
 		handle http.HandlerFunc
 	}{
-		{http.MethodPost, "/api/vnc/settings", srv.HandleVNCSettingsAPI},
 		{http.MethodPost, "/api/browser", srv.HandleBrowserAPI},
 		{http.MethodPost, "/api/schedules", srv.HandleSchedules},
 		{http.MethodPost, "/api/upload", srv.HandleFileUpload},

@@ -568,7 +568,7 @@ final class HubViewController: NSViewController {
             "de": "/de", "fr": "/fr", "es": "/es", "pt": "/pt"
         ]
         let prefix = map[AppLanguage.shared.resolvedCode] ?? ""
-        return URL(string: "https://tailremote.com\(prefix)/docs#troubleshooting")!
+        return URL(string: "https://nx.com\(prefix)/docs#troubleshooting")!
     }
 
     @objc private func toggleRemoteUnlock(_ sender: NSButton) {

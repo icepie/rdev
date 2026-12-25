@@ -38,8 +38,8 @@ mkdir -p "$dist"
 
 ../tailrtc/scripts/build_mbedtls_min.sh
 TAILREMOTE_UI_TEST=0 ./build.sh
-app="$PWD/.build/TailRemote.app"
-base="TailRemote-${version}-${arch}"
+app="$PWD/.build/NX.app"
+base="NX-${version}-${arch}"
 zip_path="$dist/${base}.zip"
 tar_xz_path="$dist/${base}.tar.xz"
 dmg_path="$dist/${base}.dmg"
@@ -77,10 +77,10 @@ verify_codesign_metadata() {
 rm -f "$zip_path" "$tar_xz_path" "$dmg_path"
 rm -rf "$staging"
 mkdir -p "$staging"
-cp -R "$app" "$staging/TailRemote.app"
+cp -R "$app" "$staging/NX.app"
 ln -s /Applications "$staging/Applications"
 
-hdiutil create -volname "TailRemote" -srcfolder "$staging" -fs HFS+ -fsargs "-c c=64,a=16,e=16" -layout NONE -ov -format ULMO "$dmg_path" >/dev/null
+hdiutil create -volname "NX" -srcfolder "$staging" -fs HFS+ -fsargs "-c c=64,a=16,e=16" -layout NONE -ov -format ULMO "$dmg_path" >/dev/null
 rm -rf "$staging"
 
 codesign --force --sign "$SIGN_IDENTITY" --timestamp "$dmg_path"
@@ -110,7 +110,7 @@ else
     ls -lh "$dmg_path" "$zip_path"
 fi
 
-bin_bytes=$(stat -f%z "$app/Contents/MacOS/TailRemote")
+bin_bytes=$(stat -f%z "$app/Contents/MacOS/NX")
 web_bytes=$(find "$app/Contents/Resources/Web" -type f -exec stat -f%z {} + | awk '{s+=$1} END {print s+0}')
 dmg_bytes=$(stat -f%z "$dmg_path")
 xz_bytes=0

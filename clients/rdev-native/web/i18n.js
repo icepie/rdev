@@ -1,3 +1,5 @@
+import { appPath, isNX, viewerName } from './base.js';
+
 export const I18N_VERSION = '7b5fcc04e517';
 
 export const SUPPORTED_LOCALES = [
@@ -13,7 +15,7 @@ export const SUPPORTED_LOCALES = [
 ];
 
 const SUPPORTED_SET = new Set(SUPPORTED_LOCALES);
-const DEFAULT_CDN_BASE = 'https://dl.tailremote.com/i18n';
+const DEFAULT_CDN_BASE = '/i18n';
 const DEFAULT_FETCH_TIMEOUT_MS = 4000;
 const STORAGE_PREFIX = 'tailremote.i18n.';
 
@@ -58,7 +60,7 @@ const EN_DICT = {
   "conn.diagNoVideo": "Connected · waiting for video…",
   "conn.diagDecode": "Connected · starting video…",
   "conn.addVirtual": "Add virtual display",
-  "conn.sameDevice": "This is your own desktop. Choose another desktop from the TailRemote menu.",
+  "conn.sameDevice": "This is your own desktop. Choose another desktop from the NX menu.",
   "conn.displayGone": "This display is no longer connected.",
   "conn.needScreenPerm": "Enable Screen Recording on the host to view its desktop.",
   "conn.noDisplay": "No display connected on this device.",
@@ -106,7 +108,7 @@ const EN_DICT = {
   "panel.off": "Off",
   "panel.on": "On",
   "panel.sendCad": "Send Ctrl+Alt+Del",
-  "sas.requiresUnlock": "Enable Remote Unlock in the Windows TailRemote app to send Ctrl+Alt+Del.",
+  "sas.requiresUnlock": "Enable Remote Unlock in the Windows NX app to send Ctrl+Alt+Del.",
   "panel.advanced": "Advanced & diagnostics",
   "panel.codec": "Codec",
   "panel.hdr": "HDR",
@@ -115,7 +117,7 @@ const EN_DICT = {
   "panel.automaticCodec": "Automatic ({codec})",
   "panel.relayFixAction": "Copy AI fix prompt",
   "panel.relayFixCopied": "Copied",
-  "panel.relayFixPrompt": "Read https://tailremote.com/SKILL.md and diagnose why TailRemote on {host} is relayed via {path}{detail}, then help me switch to a direct P2P connection.",
+  "panel.relayFixPrompt": "Diagnose why NX on {host} is relayed via {path}{detail}, then help me switch to a direct P2P connection.",
   "mode.retina": "Retina",
   "mode.retinaAria": "Retina scaling",
   "mode.retinaNote": "macOS uses 1× or 2× scaling.",
@@ -234,7 +236,7 @@ function resolveBaseUrl() {
   if (typeof custom === 'string' && custom.trim()) {
     return custom.trim().replace(/\/+$/, '');
   }
-  return DEFAULT_CDN_BASE;
+  return isNX ? appPath('/i18n') : DEFAULT_CDN_BASE;
 }
 
 function resolveTimeoutMs() {
@@ -309,6 +311,12 @@ if (currentLang !== 'en') {
 export function t(key, vars) {
   const table = packs[currentLang];
   let text = (table && table[key]) ?? (Object.prototype.hasOwnProperty.call(EN_DICT, key) ? EN_DICT[key] : key);
+  if (isNX && key === 'panel.relayFixPrompt') {
+    text = currentLang.startsWith('zh')
+      ? '请排查 {host} 的 NX 远程桌面为什么通过 {path}{detail} 中继，并检查是否可以直连。'
+      : 'Diagnose why NX Remote Desktop on {host} is relayed via {path}{detail} and check whether a direct connection is available.';
+  }
+  if (isNX) text = text.replaceAll('NX', viewerName);
   if (vars) {
     for (const [k, v] of Object.entries(vars)) {
       text = text.replaceAll('{' + k + '}', String(v));
@@ -425,7 +433,7 @@ export function initLanguage() {
 
 export function localizeError(raw, code, status) {
   if (code === 'vdd-not-installed') {
-    return "Virtual display isn't installed yet. Add it in TailRemote on Windows.";
+    return `Virtual display isn't installed yet. Add it in ${viewerName} on Windows.`;
   }
   if (code === 'reverse-control') {
     return 'Another device is already controlling this host.';

@@ -68,8 +68,6 @@ type desktopRoute struct {
 	id         string
 	clientID   string
 	conn       *desktopBrowserConn
-	vnc        *vncConn
-	stream     *vncDesktopStream
 	rtc        *desktopRTCConn
 }
 
@@ -632,14 +630,10 @@ func (s *Server) handleDesktopMessage(msg *protocol.Message) {
 	route := s.desktops[msg.SessionID]
 	var (
 		automation *automationDesktop
-		vnc        *vncConn
-		stream     *vncDesktopStream
 		conn       *desktopBrowserConn
 	)
 	if route != nil {
 		automation = route.automation
-		vnc = route.vnc
-		stream = route.stream
 		conn = route.conn
 	}
 	s.desktopMu.RUnlock()
@@ -652,14 +646,6 @@ func (s *Server) handleDesktopMessage(msg *protocol.Message) {
 	}
 	switch msg.Type {
 	case protocol.MsgDesktopReady:
-		if vnc != nil {
-			vnc.handleReady(msg)
-			return
-		}
-		if stream != nil {
-			stream.handleReady(msg)
-			return
-		}
 		if conn == nil {
 			return
 		}
@@ -686,14 +672,6 @@ func (s *Server) handleDesktopMessage(msg *protocol.Message) {
 		}
 		conn.writeJSON(desktopMsg{Op: op, Session: msg.SessionID, ClipboardItems: msg.ClipboardItems, Text: msg.Text, Message: msg.Error})
 	case protocol.MsgDesktopClose:
-		if vnc != nil {
-			vnc.handleClose(msg)
-			return
-		}
-		if stream != nil {
-			stream.handleClose(msg)
-			return
-		}
 		if conn == nil {
 			return
 		}
@@ -710,14 +688,10 @@ func (s *Server) handleDesktopFrame(sessionID string, data []byte) {
 	route := s.desktops[sessionID]
 	var (
 		automation *automationDesktop
-		vnc        *vncConn
-		stream     *vncDesktopStream
 		conn       *desktopBrowserConn
 	)
 	if route != nil {
 		automation = route.automation
-		vnc = route.vnc
-		stream = route.stream
 		conn = route.conn
 	}
 	s.desktopMu.RUnlock()
@@ -726,14 +700,6 @@ func (s *Server) handleDesktopFrame(sessionID string, data []byte) {
 	}
 	if automation != nil {
 		automation.frame(data)
-		return
-	}
-	if vnc != nil {
-		vnc.enqueueFrame(data)
-		return
-	}
-	if stream != nil {
-		stream.enqueueFrame(data)
 		return
 	}
 	if conn == nil {
@@ -761,14 +727,6 @@ func (s *Server) closeDesktopForClient(clientID string) {
 		}
 		if route.automation != nil {
 			close(route.automation.done)
-			continue
-		}
-		if route.stream != nil {
-			route.stream.closeDeviceDisconnected()
-			continue
-		}
-		if route.vnc != nil {
-			route.vnc.close()
 			continue
 		}
 		if route.conn != nil {

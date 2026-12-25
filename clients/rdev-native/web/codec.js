@@ -296,6 +296,23 @@ async function applyOfferCandidates(pc, offer, candidates) {
   }
 }
 
+function waitForIceGatheringComplete(pc, timeoutMs = 5000) {
+  if (pc.iceGatheringState === 'complete') return Promise.resolve();
+  return new Promise((resolve) => {
+    const finish = () => {
+      clearTimeout(timer);
+      pc.removeEventListener('icegatheringstatechange', onStateChange);
+      resolve();
+    };
+    const onStateChange = () => {
+      if (pc.iceGatheringState === 'complete') finish();
+    };
+    const timer = setTimeout(finish, timeoutMs);
+    pc.addEventListener('icegatheringstatechange', onStateChange);
+    onStateChange();
+  });
+}
+
 export async function setAudioOffer(pc) {
   const offer = await pc.createOffer();
   await applyOfferCandidates(pc, offer, [applyOpusStereo(offer.sdp), offer.sdp]);
@@ -308,6 +325,7 @@ export async function setViewerOffer(pc, display, fps, codec, preferHdr = false)
   const wantH265 = normalizedCodec === 'AUTO' || normalizedCodec === 'H265' || normalizedCodec === 'HEVC';
   if ((!wantH264 && !wantH265) || !navigator.mediaCapabilities?.decodingInfo) {
     await applyOfferCandidates(pc, offer, [applyOpusStereo(offer.sdp), offer.sdp]);
+    await waitForIceGatheringComplete(pc);
     return { hevcLevel: null };
   }
 
@@ -369,6 +387,7 @@ export async function setViewerOffer(pc, display, fps, codec, preferHdr = false)
     applyOpusStereo(offer.sdp),
     offer.sdp,
   ]);
+  await waitForIceGatheringComplete(pc);
   return { hevcLevel: preferHdr ? (verifiedMain10Level ?? verifiedMainLevel) : verifiedMainLevel };
 }
 

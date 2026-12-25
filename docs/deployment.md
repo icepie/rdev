@@ -12,7 +12,8 @@
 | `--ssh` | `:2222` | SSH、SCP、SFTP、rsync 和端口转发 | TCP 2222 |
 | `--tcp` | `:8081` | 客户端原生 TCP 连接 | 无 |
 | `--kcp` | `:8082` | 客户端 KCP 连接 | 无 |
-| `--vnc`、`--proxy` | 关闭 | VNC 或 HTTP/SOCKS5 代理 | 无 |
+| `--airhand-quic` | `:4433` | NX 桌面隧道和 Native I/O 等 QUIC 流量（UDP） | UDP 4433 |
+| `--proxy` | 关闭 | HTTP/SOCKS5 代理 | 无 |
 
 原生默认地址会监听所有接口。仅用 WebSocket 接入时，可以用 `--tcp "" --kcp ""` 关闭另外两个入口。设备连接的 TCP 端口与调试者登录的 SSH 端口用途不同。
 
@@ -30,6 +31,21 @@
 - 将域名根路径转发到 `127.0.0.1:8080`，保留 WebSocket Upgrade、长连接和 SSE 流式响应。浏览器使用 `https://rdev.example.com`，设备使用 `wss://rdev.example.com`。避免在访问日志中记录带令牌的查询参数。
 - `--public-server`（`RDEV_PUBLIC_SERVER`）指定安装脚本使用的地址，覆盖请求 Host 推导结果。`--tunnel-base`（`RDEV_TUNNEL_BASE`）指定 TCP 隧道回拨入口，主要用于原生 TCP/KCP 接入的设备。通过 WebSocket 注册的设备复用主连接入口。
 - 示例的 SSH 端口仅本机可达。需要从调试电脑直连时，将 `--ssh` 绑定到可信网络接口，并限制可访问的来源。HTTP 反向代理只处理 Web 流量。
+
+## NX 桌面与 QUIC
+
+NX 客户端通过 WSS 注册并获取 QUIC 端点的证书指纹。QUIC 默认连接 WSS 域名的 UDP 4433。服务端通过 `--airhand-quic` 或 `RDEV_AIRHAND_QUIC_ADDR` 设置监听地址。跨公网时需要放行云防火墙和主机防火墙，容器部署还需要映射 UDP 端口。如果 QUIC 与 WSS 使用不同地址或端口，在客户端设置 `RDEV_NX_QUIC_HOST` 和 `RDEV_NX_QUIC_PORT`。
+
+浏览器通过 RDev 网页加载 NX 查看器，使用 WebRTC 连接设备。需要 TURN 时，在服务端设置以下变量。
+
+| 变量 | 用途 |
+| --- | --- |
+| `RDEV_NX_TURN_URL` | 通用 TURN 地址，追加到默认 ICE 配置 |
+| `RDEV_NX_TURN_SHARED_SECRET` | 通用 TURN 的共享密钥 |
+| `RDEV_NX_DEVICE_TURN_URLS` | 设备 ID 到 TURN 地址的 JSON 对象。匹配的设备只使用指定的中继 |
+| `RDEV_NX_DEVICE_TURN_SHARED_SECRET` | 设备级 TURN 的共享密钥，设置设备映射时必填 |
+
+服务端在完成设备鉴权后提供 ICE 配置。生成的 TURN 凭据有效期为 10 分钟。
 
 ## Docker Compose
 

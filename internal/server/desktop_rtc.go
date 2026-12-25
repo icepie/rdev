@@ -249,7 +249,7 @@ func (c *desktopRTCConn) close(notifyDevice bool) {
 		c.srv.desktopMu.Lock()
 		if route := c.srv.desktops[c.session]; route != nil && route.rtc == c {
 			route.rtc = nil
-			if route.conn == nil && route.vnc == nil && route.stream == nil && route.automation == nil {
+			if route.conn == nil && route.automation == nil {
 				delete(c.srv.desktops, c.session)
 			}
 		}

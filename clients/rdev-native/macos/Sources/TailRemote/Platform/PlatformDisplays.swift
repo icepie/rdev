@@ -96,7 +96,7 @@ final class PlatformDisplays {
 
     init(settingsURL: URL? = nil) {
         let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-        file = settingsURL ?? support.appending(path: "TailRemote/settings.json")
+        file = settingsURL ?? support.appending(path: "NX/settings.json")
     }
 
     @inline(never)
@@ -211,7 +211,7 @@ final class PlatformDisplays {
             if let m = CGDisplayCopyDisplayMode(pid) { savedModes[pid] = m }
         }
         let origin = monitor.map { CGDisplayBounds($0.displayID).origin } ?? CGPoint(x: rightEdge, y: 0)
-        guard let display = monitor ?? TVVirtualMonitor(name: "TailRemote Display") else {
+        guard let display = monitor ?? TVVirtualMonitor(name: "NX Display") else {
             throw PlatformError("macOS could not activate the requested virtual display mode.")
         }
         let appliedRefreshRate = try Self.configureVirtualMonitor(
@@ -524,7 +524,7 @@ final class PlatformDisplays {
         let cgMode = CGDisplayCopyDisplayMode(id)
         let swap = cgMode.map { PlatformDisplayMode.swapsAxes(display: id, mode: $0) } ?? false
         var info: [String: Any] = [
-            "id": key, "name": name ?? (virtual ? "TailRemote Display" : "Display"),
+            "id": key, "name": name ?? (virtual ? "NX Display" : "Display"),
             "width": swap ? mode.height : mode.width, "height": swap ? mode.width : mode.height,
             "pixelWidth": swap ? mode.pixelHeight : mode.pixelWidth,
             "pixelHeight": swap ? mode.pixelWidth : mode.pixelHeight, "refreshRate": mode.refreshRate,

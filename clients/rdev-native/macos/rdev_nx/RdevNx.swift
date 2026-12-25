@@ -114,7 +114,6 @@ final class WS: NSObject, URLSessionWebSocketDelegate {
     private let ioLock = NSLock()
     private var io: UInt64 = 0
     weak var client: Client?
-
     func startIO(_ client: Client, _ device: String, _ fingerprint: String, telemetry: Bool) {
         self.client = client
         let ctx = Unmanaged.passUnretained(self).toOpaque()
@@ -352,7 +351,7 @@ final class Client {
     func loadIdentity() -> Bool {
         var id = [CChar](repeating: 0, count: 65)
         var pr = [CChar](repeating: 0, count: 65)
-        let legacy = "tailremote-" + ProcessInfo.processInfo.hostName
+        let legacy = "nx-" + ProcessInfo.processInfo.hostName
         guard let assigned = nx_identity(server, clientID, legacy, &id, &pr) else { return false }
         defer { free(assigned) }
         clientID = String(cString: assigned)
@@ -1175,13 +1174,17 @@ final class Client {
             let lower = line.lowercased()
             if lower.hasPrefix("origin:") { hasOrigin = true }
             if lower.hasPrefix("host:") || lower.hasPrefix("origin:") || lower.hasPrefix("x-forwarded-for:") ||
-               lower.hasPrefix("x-tailremote-local:") || lower.hasPrefix("x-rdev-token:") ||
+               lower.hasPrefix("x-tailremote-local:") || lower.hasPrefix("x-rdev-tunnel:") || lower.hasPrefix("x-rdev-token:") ||
                lower.hasPrefix("authorization:") || lower.hasPrefix("cookie:") { continue }
             out += line + "\r\n"
         }
         out += "Host: \(localAddr)\r\n"
         if hasOrigin { out += "Origin: http://\(localAddr)\r\n" }
-        if !localKey.isEmpty { out += "X-TailRemote-Local: \(localKey)\r\n" }
+        let key = localKey.isEmpty ? readNativeHostKey() : localKey
+        if !key.isEmpty {
+            out += "X-TailRemote-Local: \(key)\r\n"
+            out += "X-RDev-Tunnel: 1\r\n"
+        }
         out += "\r\n"
         return (out, leftover)
     }
@@ -1285,7 +1288,8 @@ final class Client {
             guard let ctrlURL = wsURL("/ws") else { sleep(1); continue }
             let ws = WS(ctrlURL)
             logLine("connecting \(ctrlURL.absoluteString)")
-            let register = "{\"type\":\"register\",\"clientId\":\"\(jsonEscape(clientID))\",\"displayName\":\"\(jsonEscape(displayName))\",\"instanceId\":\"\(instanceID)\",\"deviceIdentity\":\"\(identity)\",\"reconnectProof\":\"\(proof)\",\"clientVersion\":\"nx/\(VERSION)\",\"clientOS\":\"darwin\",\"password\":\"\(jsonEscape(password))\",\"nativeDesktop\":{\"supported\":true,\"backend\":\"tailremote\",\"version\":\"\(VERSION)\",\"platform\":\"darwin\",\"displayServer\":\"macos\"},\"fileOperations\":[\"create\",\"mkdir\",\"delete\",\"rename\",\"rename_directory\"],\"nativeIO\":true,\"nativeTelemetry\":true,\"canSelfUpdate\":true}"
+            let desktopRegistration = "\"nativeDesktop\":{\"supported\":true,\"backend\":\"nx\",\"version\":\"\(VERSION)\",\"platform\":\"darwin\",\"displayServer\":\"macos\"},"
+            let register = "{\"type\":\"register\",\"clientId\":\"\(jsonEscape(clientID))\",\"displayName\":\"\(jsonEscape(displayName))\",\"instanceId\":\"\(instanceID)\",\"deviceIdentity\":\"\(identity)\",\"reconnectProof\":\"\(proof)\",\"clientVersion\":\"nx/\(VERSION)\",\"clientOS\":\"darwin\",\"password\":\"\(jsonEscape(password))\",\(desktopRegistration)\"fileOperations\":[\"create\",\"mkdir\",\"delete\",\"rename\",\"rename_directory\"],\"nativeIO\":true,\"nativeTelemetry\":true,\"canSelfUpdate\":true}"
             ws.sendText(register)
             logLine("register sent")
             var registered = false
@@ -1379,8 +1383,8 @@ Usage: rdev-client-nx [options]
   --display-name NAME        Dashboard display name
   --password, -p PASSWORD    Device/SSH password
   --shell, -S SHELL          Shell for POSIX PTY
-  --local-addr HOST:PORT     TailRemote local HTTP endpoint (default 127.0.0.1:7442)
-  --local-key KEY            TailRemote local key (env TAILREMOTE_LOCAL_KEY)
+  --local-addr HOST:PORT     NX native desktop host endpoint (default 127.0.0.1:17581)
+  --local-key KEY            NX native desktop host authentication key (env NX_LOCAL_KEY)
   --reconnect-min DURATION   Reconnect floor (default 1s)
   --reconnect-max DURATION   Reconnect ceiling (default 30s)
   --version, -v              Print version
@@ -1393,8 +1397,8 @@ var clientID = ""
 var password = ""
 var displayName = ""
 var shell = ""
-var localAddr = "127.0.0.1:7442"
-var localKey = ProcessInfo.processInfo.environment["TAILREMOTE_LOCAL_KEY"] ?? ""
+var localAddr = ""
+var localKey = ProcessInfo.processInfo.environment["NX_LOCAL_KEY"] ?? ProcessInfo.processInfo.environment["TAILREMOTE_LOCAL_KEY"] ?? ""
 var minMs = 1000
 var maxMs = 30000
 var i = 1
@@ -1427,6 +1431,17 @@ if password.isEmpty { password = ProcessInfo.processInfo.environment["RDEV_PASSW
 if shell.isEmpty { shell = ProcessInfo.processInfo.environment["RDEV_SHELL"] ?? "" }
 if maxMs < minMs { maxMs = minMs }
 if server.isEmpty { fputs("Error: --server is required\n", stderr); help(); exit(1) }
+if localAddr.isEmpty { localAddr = "127.0.0.1:17581" }
+func readNativeHostKey() -> String {
+    let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+    let url = support.appending(path: "TailRemote/local.key")
+    let key = (try? String(contentsOf: url, encoding: .utf8)) ?? ""
+    return key.trimmingCharacters(in: .whitespacesAndNewlines)
+}
+if localKey.isEmpty && readNativeHostKey().isEmpty {
+    fputs("Error: the native desktop host must be running with a local key\n", stderr)
+    exit(1)
+}
 if displayName.isEmpty { displayName = ProcessInfo.processInfo.hostName }
 
 let client = Client(server: server, id: clientID, password: password, displayName: displayName, shell: shell, localAddr: localAddr, localKey: localKey, minMs: minMs, maxMs: maxMs)

@@ -59,16 +59,9 @@ func nativeClientVersion(c *ClientConn) string {
 	return c.Version
 }
 
-// NX can render the built-in RDev capture stream in the native viewer.
-func (c *ClientConn) usesRDevViewer() bool {
-	return c.NativeDesktop == nil && c.Desktop != nil && c.Desktop.Supported && strings.HasPrefix(c.Version, "nx/")
-}
-
 func (s *Server) describeDevice(c *ClientConn) deviceInfo {
 	native := cloneNativeDesktopCapabilities(c.NativeDesktop)
-	if c.usesRDevViewer() {
-		native = &protocol.NativeDesktopCapabilities{Supported: true, Backend: "rdev", Platform: c.Desktop.Platform, DisplayServer: c.Desktop.DisplayServer}
-	}
+
 	osName, osID := c.telemetryOSInfo()
 	return deviceInfo{
 		ID:                c.ID,
@@ -152,7 +145,6 @@ func (s *Server) HandleConfigAPI(w http.ResponseWriter, r *http.Request) {
 		"httpHost":           s.HTTPHost,
 		"tcpPort":            s.TCPPort,
 		"kcpPort":            s.KCPPort,
-		"vncAddr":            s.VNCAddr,
 		"proxyAddr":          s.ProxyAddr,
 		"authRequired":       map[bool]string{true: "true", false: "false"}[s.AdminToken != ""],
 		"deviceAuthBypassed": map[bool]string{true: "true", false: "false"}[s.deviceAuthBypassed(r)],

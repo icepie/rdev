@@ -6,6 +6,8 @@
 
 为现代浏览器提供低延迟远程桌面。设备支持时可启用 H.264 硬件编码，网络允许时可通过 WebRTC 直传桌面视频。
 
+NX 提供 Linux、macOS 和 Windows 的原生桌面，并通过 QUIC 接入 RDev 文件、终端和监控。[NX 集成定稿](clients/rdev-native/RDEV_INTEGRATION.md)
+
 [![Build](https://github.com/icepie/rdev/actions/workflows/build.yml/badge.svg?branch=main)](https://github.com/icepie/rdev/actions/workflows/build.yml)
 [![Release](https://img.shields.io/github/v/release/icepie/rdev?label=release)](https://github.com/icepie/rdev/releases)
 [![Go](https://img.shields.io/github/go-mod/go-version/icepie/rdev)](go.mod)

@@ -524,8 +524,11 @@ static void test_http_update_contract(const char *host_bin) {
         setenv("XDG_RUNTIME_DIR", tmpdir, 1);
         unsetenv("WAYLAND_DISPLAY");
         unsetenv("HYPRLAND_INSTANCE_SIGNATURE");
+        /* Exercise the standalone host updater. The NX entry point selects
+         * RDev mode by argv[0] and uses a different update protocol. */
+        unsetenv("RDEV_SERVER");
         char *const argv[] = {
-            (char *)host_bin, "up", "--direct",
+            "local-host", "up", "--direct",
             "--port", port_str, "--token", "TEST12",
             "--no-serve", "--web-dir", web_dir, NULL
         };

@@ -23,7 +23,7 @@ extension HostController {
         switch (req.method, req.path) {
         case ("GET", "/api/device"):
             var devicePayload: [String: Any] = [
-                "service": "tailremote",
+                "service": "nx",
                 "name": deviceName,
                 "deviceType": Self.localDeviceType,
                 "viewing": media.hasViewer(address: req.clientIP),
@@ -73,7 +73,7 @@ extension HostController {
             "direct": directStatusPayload(includeToken: req.local),
             "lan": localLANs.map(\.dictionary)
         ]
-        if !req.direct {
+        if !req.direct && !req.rdevTunnel {
             let wakeable = wakeablePeersPayload(localLANs: localLANs)
             if !wakeable.isEmpty { status["wakeablePeers"] = wakeable }
         }
@@ -203,13 +203,17 @@ extension HostController {
             }
         }
         guard !isSameDeviceRequest(req) else {
-            throw PlatformError("This is your own Mac. Choose another desktop from the TailRemote menu.", status: 409)
+            throw PlatformError("This is your own Mac. Choose another desktop from the NX menu.", status: 409)
         }
         do {
             let parsed = try parseOffer(req)
             let hostIPs: [String]
             let viewer: TSAccess.Node?
-            if req.direct {
+            if req.rdevTunnel {
+                let addresses = (access?.addresses ?? []) + DirectNetwork.interfaces().map(\.address)
+                hostIPs = addresses.isEmpty ? ["127.0.0.1"] : Array(NSOrderedSet(array: addresses)) as? [String] ?? addresses
+                viewer = nil
+            } else if req.direct {
                 guard let hostIP = DirectNetwork.resolveHostIP(hostHeader: req.hostHeader, clientIP: req.clientIP) else {
                     throw PlatformError("No active IPv4 interface available for Direct Network.", status: 500)
                 }
@@ -232,7 +236,7 @@ extension HostController {
                 maxBitrateMbps: parsed.maxBitrateMbps, showCursor: parsed.showCursor,
                 codec: parsed.codec, preferredCodec: parsed.preferredCodec, hevcLevel: parsed.hevcLevel,
                 maxCaptureSize: parsed.maxCaptureSize, audio: parsed.audio,
-                hostIPs: hostIPs, viewer: viewer, direct: req.direct,
+                hostIPs: hostIPs, viewer: viewer, direct: req.direct, rdevTunnel: req.rdevTunnel,
                 ownerClientIP: Self.normalizeClientIP(req.clientIP),
                 switchDirection: parsed.switchDirection, clientID: parsed.clientID, trace: parsed.trace
             )

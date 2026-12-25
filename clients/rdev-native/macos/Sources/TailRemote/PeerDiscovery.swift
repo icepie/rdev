@@ -60,7 +60,7 @@ enum PeerDiscovery {
             guard let data,
                   (response as? HTTPURLResponse)?.statusCode == 200,
                   let dict = try? JSONObject.decode(data),
-                  dict["service"] as? String == "tailremote" else {
+                  dict["service"] as? String == "nx" else {
                 completion(nil)
                 return
             }
@@ -215,7 +215,7 @@ enum PeerDiscovery {
     ) -> DesktopPeer? {
         guard (response as? HTTPURLResponse)?.statusCode == 200,
               let dict = try? JSONObject.decode(data),
-              dict["service"] as? String == "tailremote" else { return nil }
+              dict["service"] as? String == "nx" else { return nil }
         let rawName = dict["name"] as? String ?? ""
         let name = resolvePeerDisplayName(hostName: rawName, dnsName: node.DNSName, tailscaleHostName: node.HostName)
         guard !name.isEmpty else { return nil }

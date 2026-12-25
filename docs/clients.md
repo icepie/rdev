@@ -9,6 +9,9 @@
 | 设备 | 建议入口 |
 | --- | --- |
 | Linux、macOS、Windows | 先试默认 Go 客户端。按操作系统和 CPU 架构下载 `rdev-client-<系统>-<架构>`，Windows 带 `.exe` |
+| 需要 NX 原生桌面和 QUIC | 下载对应的 `rdev-native-*` 资产。macOS 和 Windows 另需原生桌面宿主。[NX 构建与接入](../clients/rdev-native/RDEV_INTEGRATION.md#构建与发布) |
+
+NX 发行资产是免安装的独立文件。解压后直接在终端运行对应的适配器和桌面宿主，不注册系统服务。
 | 需要 GPU 桌面或特定 Rust 功能 | 下载 [Rust 客户端](../clients/rdev-client-rs/README.md)并保留解压后的运行库，或用脚本选择 `--client rs` |
 | Android 交互式终端 | [Termux](android-termux.md) 中使用 Go 或 Rust 命令行客户端 |
 | Android 屏幕和输入控制 | 安装 [Android APK](android-apk.md#run-steps)，按需授予录屏和辅助功能权限 |

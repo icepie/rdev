@@ -36,7 +36,6 @@ func main() {
 		maxSessions          = 0
 		maxForwards          = 0
 		batchConcurrency     = 0
-		vncAddr              = ""
 		proxyAddr            = ""
 		browserEnabled       = parseBoolDefault(os.Getenv("RDEV_BROWSER_ENABLED"), false)
 		webRTCEnabled        = parseBoolDefault(os.Getenv("RDEV_WEBRTC"), false)
@@ -114,11 +113,6 @@ func main() {
 		case "--batch-concurrency":
 			if i+1 < len(os.Args) {
 				fmt.Sscanf(os.Args[i+1], "%d", &batchConcurrency)
-				i++
-			}
-		case "--vnc":
-			if i+1 < len(os.Args) {
-				vncAddr = os.Args[i+1]
 				i++
 			}
 		case "--browser":
@@ -211,7 +205,6 @@ Options:
   --max-sessions     Max concurrent sessions per device (default 256)
   --max-forwards     Max concurrent TCP forwards per device (default 1024)
   --batch-concurrency Max concurrent batch operations (default GOMAXPROCS*8)
-  --vnc             VNC/RFB listen address with username=deviceId auth (optional)
   --browser         Enable server Chrome browser UI and CDP endpoints (default off; env RDEV_BROWSER_ENABLED)
   --webrtc          Enable browser-device desktop, file and terminal WebRTC (default off; env RDEV_WEBRTC)
   --webrtc-ice-servers JSON ICE servers array (default public STUN; [] for host-only; env RDEV_WEBRTC_ICE_SERVERS)
@@ -235,7 +228,6 @@ Features:
   - Public key (authorized_keys) and password authentication
   - Local port forwarding (-L) and remote port forwarding (-R)
   - Web terminal, batch commands, file distribution
-  - Optional VNC/RFB bridge with VeNCrypt username/password device selection
   - Optional HTTP/SOCKS5 proxy port routing traffic through selected devices
   - Web LLM agent with shell/file tools running on devices (requires --agent-api-key)
 
@@ -346,6 +338,11 @@ Examples:
 	defer srv.StopAgentMaintenance()
 	srv.BrowserEnabled = browserEnabled
 	srv.WebRTCEnabled = webRTCEnabled
+	nativeDesktopICE, err := nativeDesktopICEFromEnv()
+	if err != nil {
+		log.Fatal(err)
+	}
+	srv.NativeDesktopICE = nativeDesktopICE
 	if webRTCICEServersSet {
 		srv.WebRTCICEServers = webRTCICEServers
 	}
@@ -401,9 +398,6 @@ Examples:
 	if batchConcurrency > 0 {
 		srv.BatchConcurrency = batchConcurrency
 	}
-	if vncAddr != "" {
-		srv.VNCAddr = vncAddr
-	}
 	if proxyAddr != "" {
 		srv.ProxyAddr = proxyAddr
 	}
@@ -417,14 +411,6 @@ Examples:
 		log.Fatalf("SSH server init error: %v", err)
 	}
 	sshServer.WatchAuthorizedKeys(authorizedKeysPath)
-
-	if vncAddr != "" {
-		vncListener, err := server.StartVNCServer(srv, vncAddr)
-		if err != nil {
-			log.Fatalf("VNC server init error: %v", err)
-		}
-		defer vncListener.Close()
-	}
 
 	if proxyAddr != "" {
 		proxyListener, err := server.StartProxyServer(srv, proxyAddr)
@@ -485,7 +471,6 @@ Examples:
 	mux.HandleFunc("/api/config", srv.HandleConfigAPI)
 	mux.HandleFunc("/api/release/latest", srv.HandleReleaseLatestAPI)
 	mux.HandleFunc("/api/client-downloads", srv.HandleClientDownloadsAPI)
-	mux.HandleFunc("/api/vnc/settings", srv.HandleVNCSettingsAPI)
 	mux.HandleFunc("/api/upload", srv.HandleFileUpload)
 	mux.HandleFunc("/download-release", srv.HandleReleaseDownload)
 	mux.HandleFunc("/download-release-proxy", srv.HandleReleaseDownloadProxy)
@@ -540,9 +525,6 @@ Examples:
 	if adminToken != "" {
 		fmt.Println("  ║  WebAuth: enabled                              ║")
 	}
-	if vncAddr != "" {
-		fmt.Printf("  ║  VNC:    %-37s║\n", vncAddr)
-	}
 	fmt.Println("  ╚════════════════════════════════════════════════╝")
 
 	// Start HTTP listener before printing info, so we know it's bound
@@ -564,9 +546,6 @@ Examples:
 	fmt.Printf("  Multi:    ./rdev-client -s tcp://%s:%s,kcp://%s:%s,ws://%s:%s -i <device-id>\n", outboundIP, tcpPort, outboundIP, kcpPort, outboundIP, httpPort)
 	fmt.Printf("  SSH:      ssh <device-id>@%s -p %s\n", outboundIP, sshPort)
 	fmt.Printf("  Dashboard: http://%s:%s\n", outboundIP, httpPort)
-	if vncAddr != "" {
-		fmt.Printf("  VNC:      vncviewer %s  (username=device-id)\n", vncAddr)
-	}
 	fmt.Println("  ────────────────────────────────────────────────")
 	fmt.Println()
 	fmt.Printf("  Host key:     %s\n", hostKeyPath)

@@ -116,7 +116,7 @@ final class TailRTCSession {
         var pacerActive = false
     }
 
-    private static let logger = Logger(subsystem: "com.reddawn.tailremote", category: "TailRTC")
+    private static let logger = Logger(subsystem: "com.reddawn.nx", category: "TailRTC")
     private static let maxPendingInboundDCBytes = 4 * 1024 * 1024
     private static let maxPendingInboundDCItems: Int = 256
     private static let livenessPollIntervalNs: UInt64 = 1_000_000_000
@@ -482,7 +482,7 @@ final class TailRTCSession {
         }
 
         tailrtc_set_preferred_codec(rtc, wantHEVC ? "H265" : "H264")
-        tailrtc_set_tailscale_only(rtc, options.direct ? 0 : 1)
+        tailrtc_set_tailscale_only(rtc, options.allowNonTailnetPeers ? 0 : 1)
         if let fixedBps {
             tailrtc_set_bitrate_limits(rtc, UInt32(fixedBps), UInt32(fixedBps))
         } else {

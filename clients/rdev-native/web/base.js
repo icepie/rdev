@@ -1,5 +1,8 @@
-// RDev mounts the native viewer under /native-desktop/<device>/.
-// __trBasePath is injected by the RDev proxy; standalone TailRemote leaves it unset.
+// RDev mounts the NX viewer under /native-desktop/<device>/.
+// The same assets also run directly from a native host.
+export const isNX = true;
+export const viewerName = 'NX';
+
 function basePath() {
   return String(globalThis.__trBasePath || '').replace(/\/+$/, '');
 }

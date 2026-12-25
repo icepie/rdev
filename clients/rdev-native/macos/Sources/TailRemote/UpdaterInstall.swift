@@ -21,7 +21,7 @@ extension AppUpdater {
             } else if let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode), let data {
                 result = Result { try UpdateManifest(data: data) }
             } else {
-                result = .failure(NSError(domain: "TailRemoteUpdater", code: 1, userInfo: [
+                result = .failure(NSError(domain: "NXUpdater", code: 1, userInfo: [
                     NSLocalizedDescriptionKey: "Update server returned an unexpected response."
                 ]))
             }
@@ -47,7 +47,7 @@ extension AppUpdater {
             return
         }
         guard index < urls.count else {
-            let err = lastError ?? NSError(domain: "TailRemoteUpdater", code: 2, userInfo: [
+            let err = lastError ?? NSError(domain: "NXUpdater", code: 2, userInfo: [
                 NSLocalizedDescriptionKey: "No download URL available."
             ])
             completion(.failure(err))
@@ -67,7 +67,7 @@ extension AppUpdater {
                     completion(.failure(urlError))
                     return
                 }
-                NSLog("TailRemote updater: download failed from %@ (%@), trying fallback…",
+                NSLog("NX updater: download failed from %@ (%@), trying fallback…",
                       url.absoluteString, error.localizedDescription)
                 self.downloadWithFallback(
                     urls: urls,
@@ -107,13 +107,13 @@ extension AppUpdater {
             if let error {
                 result = .failure(error)
             } else if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
-                result = .failure(NSError(domain: "TailRemoteUpdater", code: 3, userInfo: [
+                result = .failure(NSError(domain: "NXUpdater", code: 3, userInfo: [
                     NSLocalizedDescriptionKey: "Download failed with HTTP status \(http.statusCode)."
                 ]))
             } else if let location {
                 let ext = url.lastPathComponent.hasSuffix(".tar.xz") ? "tar.xz" : "zip"
                 let dest = FileManager.default.temporaryDirectory
-                    .appendingPathComponent("TailRemote-download-\(UUID().uuidString).\(ext)")
+                    .appendingPathComponent("NX-download-\(UUID().uuidString).\(ext)")
                 do {
                     try FileManager.default.moveItem(at: location, to: dest)
                     onProgress(1.0)
@@ -122,7 +122,7 @@ extension AppUpdater {
                     result = .failure(error)
                 }
             } else {
-                result = .failure(NSError(domain: "TailRemoteUpdater", code: 3, userInfo: [
+                result = .failure(NSError(domain: "NXUpdater", code: 3, userInfo: [
                     NSLocalizedDescriptionKey: "Download did not produce a file."
                 ]))
             }
@@ -154,7 +154,7 @@ extension AppUpdater {
     ) throws -> (stageDir: URL, extractedApp: URL) {
         try verifySHA256(fileURL: zipURL, expectedHex: expectedHex)
         let stageDir = FileManager.default.temporaryDirectory
-            .appendingPathComponent("TailRemote-Update-\(UUID().uuidString)", isDirectory: true)
+            .appendingPathComponent("NX-Update-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: stageDir, withIntermediateDirectories: true)
         do {
             let extractedApp = try extractAndVerifyApp(zipURL: zipURL, into: stageDir, installedApp: installedApp)
@@ -184,7 +184,7 @@ extension AppUpdater {
         CC_SHA256_Final(&digest, &ctx)
         let actual = digest.map { String(format: "%02x", $0) }.joined()
         guard actual.caseInsensitiveCompare(expectedHex) == .orderedSame else {
-            throw NSError(domain: "TailRemoteUpdater", code: 4, userInfo: [
+            throw NSError(domain: "NXUpdater", code: 4, userInfo: [
                 NSLocalizedDescriptionKey: "Downloaded update failed SHA-256 integrity check."
             ])
         }
@@ -204,24 +204,24 @@ extension AppUpdater {
         try unzip.run()
         unzip.waitUntilExit()
         guard unzip.terminationStatus == 0 else {
-            throw NSError(domain: "TailRemoteUpdater", code: 5, userInfo: [
+            throw NSError(domain: "NXUpdater", code: 5, userInfo: [
                 NSLocalizedDescriptionKey: "Could not extract update archive."
             ])
         }
 
         let items = try FileManager.default.contentsOfDirectory(at: stageDir, includingPropertiesForKeys: nil)
         guard let newApp = items.first(where: { $0.pathExtension == "app" }) else {
-            throw NSError(domain: "TailRemoteUpdater", code: 6, userInfo: [
-                NSLocalizedDescriptionKey: "Update archive did not contain TailRemote.app."
+            throw NSError(domain: "NXUpdater", code: 6, userInfo: [
+                NSLocalizedDescriptionKey: "Update archive did not contain NX.app."
             ])
         }
         guard let stagedBundle = InstalledAppBundle.validate(appBundleURL: newApp) else {
-            throw NSError(domain: "TailRemoteUpdater", code: 6, userInfo: [
-                NSLocalizedDescriptionKey: "Update archive did not contain a valid TailRemote.app bundle."
+            throw NSError(domain: "NXUpdater", code: 6, userInfo: [
+                NSLocalizedDescriptionKey: "Update archive did not contain a valid NX.app bundle."
             ])
         }
         guard SemVer.isNewer(stagedBundle.version, than: installedApp.version) else {
-            throw NSError(domain: "TailRemoteUpdater", code: 6, userInfo: [
+            throw NSError(domain: "NXUpdater", code: 6, userInfo: [
                 NSLocalizedDescriptionKey: "Update archive version \(stagedBundle.version) is not newer than installed version \(installedApp.version)."
             ])
         }
@@ -232,7 +232,7 @@ extension AppUpdater {
         try verify.run()
         verify.waitUntilExit()
         guard verify.terminationStatus == 0 else {
-            throw NSError(domain: "TailRemoteUpdater", code: 7, userInfo: [
+            throw NSError(domain: "NXUpdater", code: 7, userInfo: [
                 NSLocalizedDescriptionKey: "Update package failed macOS code signature verification."
             ])
         }
@@ -241,7 +241,7 @@ extension AppUpdater {
         if let currentTeam = codeSigningTeamID(for: installedApp.bundleURL), !currentTeam.isEmpty {
             let nextTeam = codeSigningTeamID(for: newApp)
             guard nextTeam == currentTeam else {
-                throw NSError(domain: "TailRemoteUpdater", code: 8, userInfo: [
+                throw NSError(domain: "NXUpdater", code: 8, userInfo: [
                     NSLocalizedDescriptionKey: "Update signature Team ID does not match the installed app."
                 ])
             }
@@ -276,8 +276,8 @@ extension AppUpdater {
         let parentDir = targetApp.deletingLastPathComponent()
         let fm = FileManager.default
         guard fm.isWritableFile(atPath: parentDir.path) && fm.isWritableFile(atPath: targetApp.path) else {
-            throw NSError(domain: "TailRemoteUpdater", code: 9, userInfo: [
-                NSLocalizedDescriptionKey: "Cannot update \(targetApp.lastPathComponent) in \(parentDir.path) without write permission. Move TailRemote.app to ~/Applications or install the update manually."
+            throw NSError(domain: "NXUpdater", code: 9, userInfo: [
+                NSLocalizedDescriptionKey: "Cannot update \(targetApp.lastPathComponent) in \(parentDir.path) without write permission. Move NX.app to ~/Applications or install the update manually."
             ])
         }
     }
@@ -295,7 +295,7 @@ extension AppUpdater {
         cleanup_stage(){
         case "$STAGE_DIR" in /*)
         base=$(/usr/bin/basename -- "$STAGE_DIR" 2>/dev/null || true)
-        case "$base" in TailRemote-Update-*)
+        case "$base" in NX-Update-*)
         [ "$STAGE_DIR" != "/" ] && [ "$STAGE_DIR" != "$TARGET_APP" ] && [ -d "$STAGE_DIR" ] && [ ! -L "$STAGE_DIR" ] && /bin/rm -rf -- "$STAGE_DIR" 2>/dev/null || true
         ;;esac;;esac
         }
@@ -310,7 +310,7 @@ extension AppUpdater {
         plist="$app/Contents/Info.plist"
         [ -f "$plist" ] && [ ! -L "$plist" ] || return 1
         bid=$(/usr/libexec/PlistBuddy -c "Print :CFBundleIdentifier" "$plist" 2>/dev/null) || return 1
-        [ "$bid" = "com.reddawn.tailremote" ] || return 1
+        [ "$bid" = "com.reddawn.nx" ] || return 1
         ptype=$(/usr/libexec/PlistBuddy -c "Print :CFBundlePackageType" "$plist" 2>/dev/null) || return 1
         [ "$ptype" = "APPL" ] || return 1
         exec_name=$(/usr/libexec/PlistBuddy -c "Print :CFBundleExecutable" "$plist" 2>/dev/null) || return 1
@@ -348,7 +348,7 @@ extension AppUpdater {
         let proc = Process()
         proc.executableURL = URL(fileURLWithPath: "/bin/sh")
         proc.arguments = [
-            "-c", script, "tailremote-updater",
+            "-c", script, "nx-updater",
             String(pid), newAppURL.path, targetAppURL.path, stageDir.path, relaunchExecutable
         ]
         try proc.run()

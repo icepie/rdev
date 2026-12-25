@@ -234,7 +234,6 @@ static bool parse_ws_url(const std::string& url, bool& secure, std::wstring& hos
 class Ws {
 public:
     std::atomic<uint64_t> io{0};
-    uintptr_t desktop = 0;
     ~Ws() { close(); }
     bool open(const std::string& url, std::string& err) {
         bool secure = false;
@@ -370,6 +369,7 @@ struct Runtime {
     std::string server, client_id, password, display_name, identity, proof, instance_id;
     uint64_t telemetry_collector = 0;
     std::string shell, local_addr, local_key;
+    bool local_host_available = false;
     int reconnect_min_ms = 1000;
     int reconnect_max_ms = 30000;
     std::atomic<bool> stop{false};
@@ -1103,6 +1103,7 @@ static std::string rewrite_local_request(const std::string& raw_header, size_t h
             if (!lines.empty() && header_name_eq(line, "Origin")) has_origin = true;
             bool skip = header_name_eq(line, "Host") || header_name_eq(line, "Origin") ||
                         header_name_eq(line, "X-Forwarded-For") || header_name_eq(line, "X-TailRemote-Local") ||
+                        header_name_eq(line, "X-RDev-Tunnel") ||
                         header_name_eq(line, "X-RDev-Token") || header_name_eq(line, "Authorization") ||
                         header_name_eq(line, "Cookie");
             if (!skip) lines.push_back(line);
@@ -1116,7 +1117,10 @@ static std::string rewrite_local_request(const std::string& raw_header, size_t h
     }
     out += "Host: " + addr + "\r\n";
     if (has_origin) out += "Origin: http://" + addr + "\r\n";
-    if (!key.empty()) out += "X-TailRemote-Local: " + key + "\r\n";
+    if (!key.empty()) {
+        out += "X-TailRemote-Local: " + key + "\r\n";
+        out += "X-RDev-Tunnel: 1\r\n";
+    }
     out += "\r\n";
     return out;
 }
@@ -1852,9 +1856,7 @@ static void handle_control_text(Runtime& rt, Ws* ws, const std::string& text, bo
     if (!doc) return;
     auto root = doc.root();
     std::string type = root.str("type");
-    if (ws->desktop && type.rfind("desktop_", 0) == 0) {
-        nx_desktop_handle(ws->desktop, text.data(), text.size());
-    } else if (type == "new_session") {
+    if (type == "new_session") {
         start_terminal(rt, ws, root);
     } else if (type == "resize") {
         terminal_resize(rt, root.str("sessionId"), (int)root.i64("rows", 24), (int)root.i64("cols", 80));
@@ -1958,13 +1960,13 @@ static std::string default_client_id() {
     char host[128] = {0};
     DWORD n = sizeof(host);
     if (!GetComputerNameA(host, &n)) host[0] = '\0';
-    std::string out = "tailremote-";
+    std::string out = "nx-";
     for (size_t i = 0; host[i] && out.size() < 64; ++i) {
         char c = host[i];
         if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') ||
             c == '.' || c == '_' || c == '-') out.push_back(c);
     }
-    if (out == "tailremote-") out += "windows";
+    if (out == "nx-") out += "windows";
     return out;
 }
 
@@ -2010,8 +2012,8 @@ static void print_help() {
         "  --display-name NAME        Dashboard display name\n"
         "  --password, -p PASSWORD    Device/SSH password\n"
         "  --shell, -S SHELL          Shell for ConPTY (default: %%COMSPEC%%)\n"
-        "  --local-addr HOST:PORT     Optional external TailRemote host (default: built-in RDev desktop)\n"
-        "  --local-key KEY            TailRemote local key (env TAILREMOTE_LOCAL_KEY)\n"
+        "  --local-addr HOST:PORT     NX native desktop host endpoint\n"
+        "  --local-key KEY            NX native desktop host authentication key (env NX_LOCAL_KEY)\n"
         "  --reconnect-min DURATION   Reconnect floor (default 1s)\n"
         "  --reconnect-max DURATION   Reconnect ceiling (default 30s)\n"
         "  --reconnect-delay DURATION Alias for --reconnect-min\n"
@@ -2020,23 +2022,14 @@ static void print_help() {
         "  --version, -v              Print version\n"
         "  --help, -h                 Show help\n\n"
         "Environment: RDEV_SERVER, RDEV_ID, RDEV_DISPLAY_NAME, RDEV_PASSWORD,\n"
-        "  RDEV_RECONNECT_MIN, RDEV_RECONNECT_MAX, TAILREMOTE_LOCAL_KEY\n");
+        "  RDEV_RECONNECT_MIN, RDEV_RECONNECT_MAX, NX_LOCAL_KEY\n");
 }
 
 static std::atomic<bool> g_stop{false};
 static BOOL WINAPI on_console_ctrl(DWORD) { g_stop.store(true); return TRUE; }
 
 static std::string register_json(const Runtime& rt) {
-    std::string desktop;
-    if (rt.local_addr.empty()) {
-        char* caps = nx_desktop_capabilities();
-        desktop = std::string("\"desktop\":") + caps + ",";
-        free(caps);
-    } else {
-        desktop = "\"nativeDesktop\":{\"supported\":true,\"backend\":\"tailremote\","
-           "\"version\":\"" TAILREMOTE_VERSION "\",\"platform\":\"windows\","
-           "\"displayServer\":\"windows\"},";
-    }
+    const std::string desktop = "\"nativeDesktop\":{\"supported\":true,\"backend\":\"nx\",\"version\":\"" TAILREMOTE_VERSION "\",\"platform\":\"windows\",\"displayServer\":\"windows\"},";
     return "{\"type\":\"register\",\"clientId\":\"" + json_escape(rt.client_id) +
            "\",\"displayName\":\"" + json_escape(rt.display_name) +
            "\",\"instanceId\":\"" + rt.instance_id +
@@ -2093,7 +2086,9 @@ int main(int argc, char** argv) {
     if (!shell_arg.empty()) rt.shell = shell_arg;
     else rt.shell = env_str("RDEV_SHELL");
 
-    if (rt.local_key.empty()) rt.local_key = env_str("TAILREMOTE_LOCAL_KEY");
+    if (rt.local_key.empty()) rt.local_key = env_str("NX_LOCAL_KEY").empty() ? env_str("TAILREMOTE_LOCAL_KEY") : env_str("NX_LOCAL_KEY");
+    if (rt.local_addr.empty()) rt.local_addr = "127.0.0.1:17581";
+    if (rt.local_key.empty()) { std::fprintf(stderr, "Error: an NX native desktop host and local key are required\n"); return 1; }
     if (!min_set) { int ms = parse_duration_ms(env_str("RDEV_RECONNECT_MIN")); if (ms <= 0) ms = parse_duration_ms(env_str("RDEV_RECONNECT_DELAY")); if (ms > 0) rt.reconnect_min_ms = ms; }
     if (!max_set) { int ms = parse_duration_ms(env_str("RDEV_RECONNECT_MAX")); if (ms > 0) rt.reconnect_max_ms = ms; }
     if (rt.reconnect_max_ms < rt.reconnect_min_ms) rt.reconnect_max_ms = rt.reconnect_min_ms;
@@ -2187,7 +2182,7 @@ int main(int argc, char** argv) {
             }
         });
         std::atomic<bool> tunnel_stop{false};
-        std::thread tt;
+        std::thread desktop_tunnel(tunnel_thread, std::ref(rt), &tunnel_stop, assigned, fingerprint);
         struct IOContext { Runtime& rt; Ws& ws; } context{rt, ws};
         if (native_io) {
             ws.io = nx_io_start(rt.server.c_str(), fingerprint.c_str(), assigned.c_str(),
@@ -2197,15 +2192,6 @@ int main(int argc, char** argv) {
                 std::string msg(static_cast<const char*>(data), len);
                 if (binary) handle_binary(io.rt, &io.ws, msg);
                 else handle_control_text(io.rt, &io.ws, msg, true);
-            });
-        }
-        if (rt.local_addr.empty()) {
-            ws.desktop = nx_desktop_open(&ws, [](void* ctx, const void* data, size_t len, int binary) -> int {
-                return static_cast<Ws*>(ctx)->send(data, len, binary != 0);
-            });
-        } else {
-            tt = std::thread([&rt, &tunnel_stop, assigned, fingerprint]() {
-                tunnel_thread(rt, &tunnel_stop, assigned, fingerprint);
             });
         }
         while (!g_stop.load()) {
@@ -2219,9 +2205,8 @@ int main(int argc, char** argv) {
         telemetry_stop.store(true);
         telemetry_thread.join();
         tunnel_stop.store(true);
-        if (tt.joinable()) tt.join();
+        desktop_tunnel.join();
         nx_io_stop(ws.io.load());
-        if (ws.desktop) nx_desktop_close(ws.desktop);
         runtime_cleanup(rt);
         ws.close();
         if (g_stop.load()) break;

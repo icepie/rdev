@@ -76,7 +76,6 @@ interface ServerConfig {
   sshPort?: string;
   tcpPort?: string;
   kcpPort?: string;
-  vncAddr?: string;
   proxyAddr?: string;
 }
 
@@ -92,15 +91,6 @@ function shellQuote(value: string): string {
 
 function clientFlavorFromVersion(version?: string): ClientFlavor {
   return version?.trim().toLowerCase().startsWith("rs/") ? "rs" : "go";
-}
-
-function vncDisplayAddr(addr: string): string {
-  if (!addr) return "";
-  const host = location.hostname || H.split(":")[0];
-  if (addr.startsWith("0.0.0.0:") || addr.startsWith(":"))
-    return host + ":" + addr.split(":").pop();
-  if (addr.startsWith("[::]:")) return host + ":" + addr.slice(5);
-  return addr;
 }
 
 function randomPassword(): string {
@@ -241,7 +231,6 @@ export function DashboardPage() {
     sshPort: "2222",
     tcpPort: "8081",
     kcpPort: "8082",
-    vncAddr: "",
     proxyAddr: "",
   });
   const [flavor, setFlavor] = useState<ClientFlavor>("go");
@@ -303,7 +292,7 @@ export function DashboardPage() {
     return () => window.clearTimeout(timer);
   }, [androidTrying]);
 
-  /* Server config (ports / VNC address) */
+  /* Server config */
   useEffect(() => {
     apiJSON<ServerConfig>("/api/config")
       .then((c) => {
@@ -311,15 +300,13 @@ export function DashboardPage() {
           sshPort: c.sshPort ?? prev.sshPort,
           tcpPort: c.tcpPort ?? prev.tcpPort,
           kcpPort: c.kcpPort ?? prev.kcpPort,
-          vncAddr: c.vncAddr === undefined ? prev.vncAddr : vncDisplayAddr(c.vncAddr),
-          proxyAddr: c.proxyAddr === undefined ? prev.proxyAddr : vncDisplayAddr(c.proxyAddr),
+          proxyAddr: c.proxyAddr === undefined ? prev.proxyAddr : c.proxyAddr,
         }));
       })
       .catch((error: unknown) => setConfigError(String(error)));
   }, []);
 
   const SP = cfg.sshPort;
-  const VP = cfg.vncAddr;
   const PP = cfg.proxyAddr;
 
   const serverList = useCallback((): string => {
@@ -402,7 +389,6 @@ export function DashboardPage() {
         `SCP: scp -P ${SP} file ${shellQuote(`${d.id}@${sshHost}:~/`)}`,
         `Desktop: ${desktopURL}`,
       ];
-      if (VP) lines.push(`VNC: vncviewer ${VP} (username=${d.id})`);
       if (PP)
         lines.push(
           `Proxy: curl -x ${shellQuote(`http://${encodeURIComponent(d.id)}:${encodeURIComponent(d.hasPassword ? pw : "")}@${PP}`)} https://example.com`,
@@ -416,7 +402,7 @@ export function DashboardPage() {
       );
       return { ssh, client, desktop: desktopURL, full: lines.join("\n") };
     },
-    [serverList, SP, VP, PP, t],
+    [serverList, SP, PP, t],
   );
 
   const copyDeviceConnection = useCallback(
@@ -1367,19 +1353,12 @@ export function DashboardPage() {
                   label: "URL",
                   cmd: `open '${HTTP}${H}/remote-desktop?device=<deviceID>'`,
                 },
-                VP ? { label: "VNC", cmd: `vncviewer ${VP}` } : null,
-              ].filter((x): x is { label: string; cmd: string } => x !== null),
+              ],
             )}
           >
             <HintCode
               cmd={`open '${HTTP}${H}/remote-desktop?device=<deviceID>'`}
             />
-            {VP && (
-              <>
-                <HintCode cmd={`vncviewer ${VP}`} />
-                <HintComment text={t("index.vncAuthComment")} />
-              </>
-            )}
           </HintSection>
 
           {PP && (

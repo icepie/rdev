@@ -10,7 +10,7 @@ final class FrameTrace {
         URL(fileURLWithPath: $0, isDirectory: true)
     }
 
-    private let writer = DispatchQueue(label: "TailRemote.frameTrace")
+    private let writer = DispatchQueue(label: "NX.frameTrace")
     private let handle: FileHandle
     private let lock = NSLock()
     private var pending: String

@@ -376,7 +376,7 @@ enum WakeOnLAN {
         }
         if let lastRelayError { throw lastRelayError }
         let subnets = interfaces.map { $0.subnet.isEmpty ? $0.ip : $0.subnet }.joined(separator: ", ")
-        throw PlatformError("Not on \(subnets) and no online TailRemote peer on that LAN is available to relay Wake-on-LAN.", status: 409)
+        throw PlatformError("Not on \(subnets) and no online NX peer on that LAN is available to relay Wake-on-LAN.", status: 409)
     }
 
     static func resolveInterfaces(for query: String, cached: CachedPeerWOL?) -> [LANInterface] {

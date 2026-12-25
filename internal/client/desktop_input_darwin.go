@@ -436,7 +436,7 @@ func (d *darwinDesktopInput) dispatchPenAction(action macPenAction, flags uint64
 }
 
 // IOLLEvent.h: NX_DEVICE*KEYMASK. Tracking both sides avoids releasing Shift,
-// for example, when only one of two held Shift keys goes up. VNC sends key
+// for example, when only one of two held Shift keys goes up. Remote clients send key
 // transitions without aggregate flags; a browser can also send flags alone.
 const (
 	leftControl  = 0x0001

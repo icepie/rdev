@@ -2,20 +2,14 @@
 
 Native C11 Wayland host with PipeWire audio, Wayland/portal capture and input, hardware HEVC/H.264 encoding (NVENC, VA-API, and x264/OpenH264 software fallback), native Wayland Hub UI, clipboard sync (`wl-clipboard`), sleep inhibit, Wake-on-LAN, and in-app updates.
 
-## Install
+## Portable terminal run
 
-- **Arch Linux / Omarchy (x86_64):**
-  ```sh
-  sudo pacman -U tailremote-*.pkg.tar.zst
-  systemctl --user enable --now tailremote-host.service
-  ```
-- **Ubuntu 24.04+ / Debian (amd64 / arm64):**
-  ```sh
-  sudo apt install ./tailremote*amd64.deb   # or tailremote*arm64.deb
-  systemctl --user enable --now tailremote-host.service
-  ```
+NX is distributed as a standalone executable. Extract the release archive and run it from the current terminal. No package manager or service registration is required.
 
-Enable HTTPS Certificates in your [Tailscale Admin Console](https://login.tailscale.com/admin/dns) (or switch TailRemote to **LAN / VPN** mode), then run `tailremote status` or open the Hub UI (`tailremote`) to connect.
+```sh
+chmod +x ./rdev-client-nx
+RDEV_PASSWORD='device-password' ./rdev-client-nx --server wss://rdev.example.com --id linux-workstation
+```
 
 ## Support Matrix
 
@@ -57,11 +51,11 @@ backends even when Xwayland exports `DISPLAY`.
 X11 is enabled by default. On Debian and Ubuntu, install `libx11-dev`,
 `libxext-dev`, `libxtst-dev`, `libxrandr-dev`, `libxfixes-dev` and
 `libxdamage-dev`. For a Wayland-only build, configure CMake with
-`-DTAILREMOTE_ENABLE_X11=OFF`.
+通过 CMake 关闭 X11 目标即可构建 Wayland-only 版本。
 
 ## Requesting New Distros or Compositors
 
-To keep issues organized, please upvote or comment on the pinned **[Linux Support Tracking Issue (#1)](https://github.com/LewisOrton/tailremote/issues/1)** for additional distributions, package formats (`.rpm`, Nix, Flatpak), Wayland compositors, or architectures. Open a separate issue only for concrete bugs on **Tested & Supported** setups above.
+For additional distributions, Wayland compositors, or architectures, record the platform and capture/input backend when reporting an issue.
 
 ## Build from source
 
@@ -69,7 +63,8 @@ Requires CMake 3.20+, Ninja, pkg-config, a C11 compiler, Wayland development hea
 
 ```sh
 cmake -S linux -B linux/build -G Ninja -DCMAKE_BUILD_TYPE=Release
-cmake --build linux/build
+cmake --build linux/build --target rdev-client-nx
+./linux/build/rdev-client-nx --server wss://rdev.example.com
 ```
 
 Run the C contract test suite with:

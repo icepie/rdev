@@ -7,6 +7,7 @@ struct HostRequest: Sendable {
     let method: String
     let path: String
     let body: Data
+    let rdevTunnel: Bool
     let local: Bool
     let direct: Bool
     let directToken: String?
@@ -23,11 +24,13 @@ struct HostRequest: Sendable {
         directToken: String?,
         clientIP: String?,
         hostHeader: String?,
+        rdevTunnel: Bool = false,
         query: [String: String] = [:]
     ) {
         self.method = method
         self.path = path
         self.body = body
+        self.rdevTunnel = rdevTunnel
         self.local = local
         self.direct = direct
         self.directToken = directToken
@@ -104,13 +107,14 @@ actor HostHTTPServer {
     private let tailscaleProxyVerifier: TailscaleProxyVerifier
     nonisolated let localKey: String
     private let localKeyURL: URL?
+    private let rdevMode: Bool
     private var persistedLocalKey = false
     private var remoteOrigin: String?
     private var remoteAvailable = false
 
-    /// Thread-safe lazily-cached 180×180 PNG rendered once from `TailRemote.icns` in the app bundle.
+    /// Thread-safe lazily-cached 180×180 PNG rendered once from `NX.icns` in the app bundle.
     static let cachedAppleTouchIconPNG: Data? = {
-        guard let url = Bundle.main.url(forResource: "TailRemote", withExtension: "icns") else {
+        guard let url = Bundle.main.url(forResource: "NX", withExtension: "icns") else {
             return nil
         }
         return renderAppleTouchIconPNG(from: url)
@@ -157,7 +161,8 @@ actor HostHTTPServer {
             TailscaleProxyPeer.isTrustedLoopbackProxy(clientIP: $0, clientPort: $1, serverPort: $2)
         },
         localKey: String = LocalKeyStore.generateKey(),
-        localKeyURL: URL? = nil
+        localKeyURL: URL? = nil,
+        rdevMode: Bool = false
     ) {
         self.pacer = pacer
         self.listener = TailHTTPServer(host: "127.0.0.1", port: port, pacer: pacer)
@@ -169,6 +174,7 @@ actor HostHTTPServer {
         self.tailscaleProxyVerifier = tailscaleProxyVerifier
         self.localKey = localKey
         self.localKeyURL = localKeyURL
+        self.rdevMode = rdevMode
     }
 
     func setRemoteURL(_ url: URL?) {
@@ -258,7 +264,7 @@ actor HostHTTPServer {
             do { try await newServer.run { request in await self.httpResponseDirect(to: request) } }
             catch is CancellationError { }
             catch {
-                NSLog("TailRemote Direct HTTP: %@", error.localizedDescription)
+                NSLog("NX Direct HTTP: %@", error.localizedDescription)
             }
         }
         do {
@@ -316,20 +322,24 @@ actor HostHTTPServer {
         let boundPort = await listeningPort
         let localAuthority = boundPort.map { "127.0.0.1:\($0)" }
         let localSecretOk = !localKey.isEmpty
-            && headers["x-tailremote-local"].map { DirectNetworkConfig.constantTimeEqual($0, localKey) } == true
-        let local = host == localAuthority && headers["x-forwarded-for"] == nil && localSecretOk
-        let origin = (local ? "http://" : "https://") + host
-        let isVerifiedRemote = !local
+            && headers["x-nx-local"].map { DirectNetworkConfig.constantTimeEqual($0, localKey) } == true
+        let localAuthenticated = host == localAuthority && request.clientIP == "127.0.0.1"
+            && headers["x-forwarded-for"] == nil && localSecretOk
+        let marker = headers["x-rdev-tunnel"] == "1"
+        let rdevTunnel = rdevMode && marker && localAuthenticated
+        let local = localAuthenticated && !marker
+        let origin = ((local || rdevTunnel) ? "http://" : "https://") + host
+        let isVerifiedRemote = !marker && !local
             && origin == remoteOrigin
             && headers["x-forwarded-for"] != nil
             && boundPort.map { tailscaleProxyVerifier(request.clientIP, request.clientPort, $0) } == true
-        guard local || isVerifiedRemote else {
+        guard local || rdevTunnel || isVerifiedRemote else {
             return .error("Unknown host.", status: 403)
         }
-        if !local && !remoteAvailable {
+        if isVerifiedRemote && !remoteAvailable {
             if request.path.hasPrefix("/api/") && request.method != "GET",
                !originMatches(headers["origin"], expected: origin) {
-                return .error("Open this action from TailRemote.", status: 403)
+                return .error("Open this action from NX.", status: 403)
             }
             return .error(
                 TSAccess.AccessError.reconnecting.errorDescription ?? "Tailscale is reconnecting...",
@@ -340,7 +350,8 @@ actor HostHTTPServer {
 
         let clientIP = headers["x-forwarded-for"]?.split(separator: ",").last?
             .trimmingCharacters(in: .whitespaces)
-        return await response(to: request, local: local, direct: false, origin: origin, clientIP: clientIP, hostHeader: host)
+        return await response(to: request, local: local, direct: false, origin: origin,
+                              clientIP: rdevTunnel ? request.clientIP : clientIP, hostHeader: host, rdevTunnel: rdevTunnel)
     }
 
     func originMatches(_ actual: String?, expected: String) -> Bool {
@@ -480,10 +491,10 @@ actor HostHTTPServer {
         return inlined.data(using: .utf8)!
     }
 
-    func response(to request: HTTPRequest, local: Bool, direct: Bool, origin: String, clientIP: String?, hostHeader: String?, inlineStatus: Bool = true) async -> HostResponse {
+    func response(to request: HTTPRequest, local: Bool, direct: Bool, origin: String, clientIP: String?, hostHeader: String?, inlineStatus: Bool = true, rdevTunnel: Bool = false) async -> HostResponse {
         if request.path == "/api/files/upload" && request.method == "POST" {
             guard originMatches(request.headers["origin"], expected: origin) else {
-                return .error("Open this action from TailRemote.", status: 403)
+                return .error("Open this action from NX.", status: 403)
             }
             return await handleFileUpload(request)
         }
@@ -492,7 +503,7 @@ actor HostHTTPServer {
         }
         if request.path.hasPrefix("/api/") {
             if request.method != "GET" && !originMatches(request.headers["origin"], expected: origin) {
-                return .error("Open this action from TailRemote.", status: 403)
+                return .error("Open this action from NX.", status: 403)
             }
             // JSON can encode each clipboard byte as a six-byte Unicode escape.
             let maxBytes = request.path == "/api/clipboard" ? (12 * 1024 * 1024 + 4096) : (512 * 1024)
@@ -507,6 +518,7 @@ actor HostHTTPServer {
                     directToken: token,
                     clientIP: clientIP,
                     hostHeader: hostHeader,
+                    rdevTunnel: rdevTunnel,
                     query: request.query
                 )
                 return try await handler(input)

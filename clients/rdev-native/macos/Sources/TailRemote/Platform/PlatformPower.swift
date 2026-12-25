@@ -36,13 +36,13 @@ final class PlatformPower {
 
     init(
         declareUserActivity: @escaping (IOPMUserActiveType, inout IOPMAssertionID) -> IOReturn = { userType, assertionID in
-            IOPMAssertionDeclareUserActivity("TailRemote remote desktop session" as CFString, userType, &assertionID)
+            IOPMAssertionDeclareUserActivity("NX remote desktop session" as CFString, userType, &assertionID)
         },
         createDisplaySleepAssertion: @escaping (inout IOPMAssertionID) -> IOReturn = { assertionID in
             IOPMAssertionCreateWithName(
                 kIOPMAssertionTypePreventUserIdleDisplaySleep as CFString,
                 IOPMAssertionLevel(kIOPMAssertionLevelOn),
-                "Active TailRemote remote desktop session" as CFString,
+                "Active NX remote desktop session" as CFString,
                 &assertionID
             )
         },

@@ -52,8 +52,8 @@ static void resolve_default_web_dir(char *out, size_t cap) {
     const char *candidates[] = {
         "web",
         "../web",
-        "/usr/share/tailremote/web",
-        "/usr/local/share/tailremote/web",
+        "/usr/share/nx/web",
+        "/usr/local/share/nx/web",
     };
     for (size_t i = 0; i < sizeof(candidates) / sizeof(candidates[0]); ++i) {
         if (dir_has_index(candidates[i])) {
@@ -66,15 +66,15 @@ static void resolve_default_web_dir(char *out, size_t cap) {
 
 static void print_help(void) {
     printf(
-        "TailRemote %s (Linux / Omarchy native host)\n\n"
+        "NX %s (Linux native host)\n\n"
         "Usage:\n"
-        "  tailremote                  Open the native Wayland Hub UI (or 'up' when headless)\n"
-        "  tailremote panel [options]  Open the native Wayland / Omarchy Hub UI\n"
-        "  tailremote up [options]     Start the TailRemote host server\n"
-        "  tailremote rdev [options]   Start host and connect it to an RDev server\n"
-        "  tailremote status           Show Tailscale, display, encoder, and Omarchy status\n"
-        "  tailremote --version, -v    Print version\n"
-        "  tailremote --help, -h       Show this help\n\n"
+        "  rdev-client-nx                  Open the native Wayland Hub UI (or 'up' when headless)\n"
+        "  rdev-client-nx panel [options]  Open the native Wayland / Omarchy Hub UI\n"
+        "  rdev-client-nx up [options]     Start the NX host server\n"
+        "  rdev-client-nx rdev [options]   Start host and connect it to an RDev server\n"
+        "  rdev-client-nx status           Show Tailscale, display, encoder, and Omarchy status\n"
+        "  rdev-client-nx --version, -v    Print version\n"
+        "  rdev-client-nx --help, -h       Show this help\n\n"
         "Options for 'panel':\n"
         "  --port <N>                  Local host HTTP port to query (default: 7442)\n"
         "  --theme <colors.toml>       Override Omarchy theme palette file\n"
@@ -93,16 +93,15 @@ static void print_help(void) {
         "  --rdev-id <ID>              RDev device ID (default: persistent RDev ID)\n"
         "  --rdev-password <PWD>       RDev device/SSH password\n"
         "  --rdev-display-name <NAME>  RDev dashboard display name\n"
-        "For 'tailremote rdev', --server/-s, --id/-i, --password/-p and\n"
+        "For 'rdev-client-nx rdev', --server/-s, --id/-i, --password/-p and\n"
         "--display-name are accepted as aliases for the --rdev-* options.\n",
         TAILREMOTE_VERSION);
 }
 
 static void print_rdev_help(void) {
     printf(
-        "Usage: rdev-client-nx [options]\n"
-        "       tailremote rdev [options]\n\n"
-        "Connect this TailRemote native host to an RDev server.\n\n"
+        "Usage: rdev-client-nx [options]\n\n"
+        "Connect the NX native host to an RDev server.\n\n"
         "Options:\n"
         "  --server, -s URL           RDev server URL(s), comma-separated\n"
         "  --id, -i ID                Device ID (default: persistent RDev ID)\n"
@@ -122,7 +121,7 @@ static void print_rdev_help(void) {
         "Host options:\n"
         "  --port PORT                Local HTTP port (default: 7442)\n"
         "  --web-dir DIR              Path to web viewer assets\n"
-        "  --headless                 Ask TailRemote for a headless output\n"
+        "  --headless                 Request a headless display output\n"
         "  --no-serve                 Do not run tailscale serve\n"
         "  --allow-local              Allow local WebRTC offers\n\n"
         "Environment:\n"
@@ -339,7 +338,7 @@ static void print_local_diagnostics(void) {
     const char *portal_state = tr_diag_probe_portal();
     printf("Subsystems: pipewire=%s, portal=%s, wl-clipboard=%s\n",
            pw_state, portal_state, has_wl_clip ? "ok" : "missing");
-    printf("Logs:       journalctl --user -u tailremote-host.service -n 50 --no-pager\n");
+    printf("Logs:       journalctl --user -u rdev-client-nx in the current terminal -n 50 --no-pager\n");
 }
 
 static void append_meta(char *buf, size_t cap, size_t *len, const char *part) {
@@ -388,11 +387,11 @@ static int cmd_status(int argc, char **argv) {
     status_query_err_t qerr = STATUS_Q_OK;
     tr_jv_t *root = query_local_status(port, &qerr);
 
-    printf("TailRemote %s (%s)\n", TAILREMOTE_VERSION, detect_platform_tag(root));
+    printf("NX %s (%s)\n", TAILREMOTE_VERSION, detect_platform_tag(root));
 
     if (!root) {
         if (qerr == STATUS_Q_NOT_RUNNING) {
-            printf("Status:     Not running (start with: systemctl --user start tailremote-host.service)\n");
+            printf("Status:     Not running (start with: systemctl --user start rdev-client-nx in the current terminal)\n");
         } else if (qerr == STATUS_Q_TIMEOUT) {
             printf("Status:     Unresponsive (timed out querying 127.0.0.1:%u/api/status)\n", (unsigned)port);
         } else {
@@ -703,8 +702,7 @@ static int cmd_up(int argc, char **argv, bool rdev_command) {
                 reconnect_min_set = true;
             }
         } else if (strcmp(argv[i], "--version") == 0 || strcmp(argv[i], "-v") == 0) {
-            printf("%s %s (%s)\n", rdev_command ? "rdev-client-nx" : "tailremote",
-                   TAILREMOTE_VERSION, detect_platform_tag(NULL));
+            printf("rdev-client-nx %s (%s)\n", TAILREMOTE_VERSION, detect_platform_tag(NULL));
             return 0;
         } else if (strcmp(argv[i], "--help") == 0 || strcmp(argv[i], "-h") == 0) {
             if (rdev_command) print_rdev_help();
@@ -763,7 +761,7 @@ static int cmd_up(int argc, char **argv, bool rdev_command) {
 
     tr_host_t *host = tr_host_create(&cfg);
     if (!host) {
-        fprintf(stderr, "Failed to initialize TailRemote host\n");
+        fprintf(stderr, "Failed to initialize %s host\n", "NX");
         return 1;
     }
     if (tr_host_start(host) != 0) {
@@ -772,7 +770,7 @@ static int cmd_up(int argc, char **argv, bool rdev_command) {
         return 1;
     }
 
-    printf("TailRemote %s running\n", TAILREMOTE_VERSION);
+    printf("%s %s running\n", "NX", TAILREMOTE_VERSION);
     printf("  Local HTTP: http://%s:%u\n",
            cfg.direct_mode ? "0.0.0.0" : "127.0.0.1",
            (unsigned)tr_host_http_port(host));
@@ -806,7 +804,7 @@ static int cmd_up(int argc, char **argv, bool rdev_command) {
         nanosleep(&ts, NULL);
     }
 
-    printf("\nShutting down TailRemote...\n");
+    printf("\nShutting down NX...\n");
     tr_rdev_stop(rdev);
     tr_host_destroy(host);
     return 0;
@@ -903,7 +901,7 @@ int main(int argc, char **argv) {
         return cmd_up(0, NULL, false);
     }
     if (strcmp(argv[1], "--version") == 0 || strcmp(argv[1], "-v") == 0) {
-        printf("tailremote %s (%s)\n", TAILREMOTE_VERSION, detect_platform_tag(NULL));
+        printf("nx/%s (%s)\n", TAILREMOTE_VERSION, detect_platform_tag(NULL));
         return 0;
     }
     if (strcmp(argv[1], "--help") == 0 || strcmp(argv[1], "-h") == 0) {

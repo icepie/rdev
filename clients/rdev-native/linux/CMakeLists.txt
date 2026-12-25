@@ -202,29 +202,24 @@ set(TR_LINUX_SOURCES
   ${TR_WL_GENERATED_HDRS}
 )
 
-add_executable(tailremote ${TR_LINUX_SOURCES})
-set_target_properties(tailremote PROPERTIES OUTPUT_NAME rdev-client-nx)
-add_custom_command(TARGET tailremote POST_BUILD
-  COMMAND ${CMAKE_COMMAND} -E rm -f "$<TARGET_FILE_DIR:tailremote>/tailremote"
-  COMMAND ${CMAKE_COMMAND} -E create_symlink "$<TARGET_FILE_NAME:tailremote>" "$<TARGET_FILE_DIR:tailremote>/tailremote"
-)
-target_include_directories(tailremote PRIVATE
+add_executable(rdev-client-nx ${TR_LINUX_SOURCES})
+target_include_directories(rdev-client-nx PRIVATE
   "${CMAKE_CURRENT_SOURCE_DIR}/include"
   "${CMAKE_CURRENT_SOURCE_DIR}/src"
   "${TR_SHARED_DIR}"
   "${CMAKE_CURRENT_BINARY_DIR}"
 )
 include(../quic/nx.cmake)
-nx_link_quic(tailremote)
+nx_link_quic(rdev-client-nx)
 if(NOT DEFINED TAILREMOTE_VERSION)
   set(TAILREMOTE_VERSION "${RDEV_VERSION}")
 endif()
-target_compile_definitions(tailremote PRIVATE
+target_compile_definitions(rdev-client-nx PRIVATE
   TAILREMOTE_VERSION="${TAILREMOTE_VERSION}"
   TAILREMOTE_HAS_VAAPI=1
   _GNU_SOURCE
 )
-target_compile_options(tailremote PRIVATE
+target_compile_options(rdev-client-nx PRIVATE
   -Wall -Wextra -Werror
   $<$<C_COMPILER_ID:GNU>:-Wno-format-truncation>
   $<$<CONFIG:Release>:${TR_RELEASE_OPT_FLAG} -ffunction-sections -fdata-sections -fvisibility=hidden -fno-exceptions -fno-unwind-tables -fno-asynchronous-unwind-tables -fomit-frame-pointer -fno-ident -fmerge-all-constants>
@@ -235,12 +230,12 @@ set_source_files_properties(src/encoder/tr_sw_csc.c PROPERTIES
 )
 set_source_files_properties(${TR_WL_GENERATED_SRCS} PROPERTIES COMPILE_OPTIONS "-Wno-unused-parameter")
 
-target_link_options(tailremote PRIVATE
+target_link_options(rdev-client-nx PRIVATE
   $<$<CONFIG:Release>:-Wl,--gc-sections -Wl,--as-needed -Wl,--build-id=none>
   $<$<AND:$<CONFIG:Release>,$<BOOL:${TR_HAVE_LD_PACK_REL}>>:-Wl,-z,pack-relative-relocs>
   $<$<AND:$<CONFIG:Release>,$<C_COMPILER_ID:GNU>>:-flto=auto>
 )
-target_link_libraries(tailremote PRIVATE
+target_link_libraries(rdev-client-nx PRIVATE
   tailrtc
   tailopus
   tailhttp
@@ -251,26 +246,26 @@ target_link_libraries(tailremote PRIVATE
   m
 )
 if(TAILREMOTE_ENABLE_X11)
-  target_sources(tailremote PRIVATE
+  target_sources(rdev-client-nx PRIVATE
     src/x11/tr_x11.c
     src/x11/tr_x11_util.c
     src/x11/tr_clipboard_x11.c
     src/capture/tr_capture_x11.c
     src/input/tr_input_x11.c
   )
-  target_compile_definitions(tailremote PRIVATE TAILREMOTE_HAS_X11=1)
-  target_link_libraries(tailremote PRIVATE PkgConfig::X11DEPS)
+  target_compile_definitions(rdev-client-nx PRIVATE TAILREMOTE_HAS_X11=1)
+  target_link_libraries(rdev-client-nx PRIVATE PkgConfig::X11DEPS)
 endif()
 if(PIPEWIRE_FOUND)
-  target_compile_definitions(tailremote PRIVATE TAILREMOTE_HAS_PIPEWIRE=1)
-  target_link_libraries(tailremote PRIVATE PkgConfig::PIPEWIRE)
+  target_compile_definitions(rdev-client-nx PRIVATE TAILREMOTE_HAS_PIPEWIRE=1)
+  target_link_libraries(rdev-client-nx PRIVATE PkgConfig::PIPEWIRE)
 endif()
 if(SYSTEMD_FOUND)
-  target_compile_definitions(tailremote PRIVATE TAILREMOTE_HAS_SDBUS=1)
-  target_link_libraries(tailremote PRIVATE PkgConfig::SYSTEMD)
+  target_compile_definitions(rdev-client-nx PRIVATE TAILREMOTE_HAS_SDBUS=1)
+  target_link_libraries(rdev-client-nx PRIVATE PkgConfig::SYSTEMD)
 endif()
 if(TR_HAS_FRACTIONAL_SCALE)
-  target_compile_definitions(tailremote PRIVATE TAILREMOTE_HAS_FRACTIONAL_SCALE=1)
+  target_compile_definitions(rdev-client-nx PRIVATE TAILREMOTE_HAS_FRACTIONAL_SCALE=1)
 endif()
 
 include(CTest)
@@ -333,7 +328,7 @@ if(BUILD_TESTING)
     $<$<C_COMPILER_ID:GNU>:-Wno-format-truncation>
   )
   target_link_libraries(test_update_check PRIVATE pthread m)
-  add_test(NAME test_update_check COMMAND test_update_check $<TARGET_FILE:tailremote>)
+  add_test(NAME test_update_check COMMAND test_update_check $<TARGET_FILE:rdev-client-nx>)
 
   add_executable(test_wol
     tests/test_wol.c
@@ -627,7 +622,7 @@ if(BUILD_TESTING)
 endif()
 
 if(LIBEI_FOUND AND SYSTEMD_FOUND)
-  foreach(target tailremote test_portal_pipewire)
+  foreach(target rdev-client-nx test_portal_pipewire)
     if(TARGET ${target})
       target_compile_definitions(${target} PRIVATE TAILREMOTE_HAS_LIBEI=1)
       target_link_libraries(${target} PRIVATE PkgConfig::LIBEI)

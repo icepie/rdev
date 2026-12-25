@@ -2,10 +2,12 @@ package server
 
 import (
 	"context"
+	"encoding/json"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -220,6 +222,69 @@ func TestNativeDesktopViewerFromServer(t *testing.T) {
 	s.HandleNativeDesktopProxy(rec, req)
 	if rec.Code != http.StatusUnauthorized {
 		t.Fatal("stale viewer grant accepted")
+	}
+}
+
+func TestNativeDesktopICERequiresAuthAndSelectsDeviceTURN(t *testing.T) {
+	s := NewServer()
+	s.NativeDesktopICE = NativeDesktopICEConfig{
+		TurnURL:          "turn:global.example.com",
+		TurnSharedSecret: "global-test-secret",
+		DeviceTurnURLs:   map[string]string{"relay": "turn:relay.example.com"},
+		DeviceTurnSecret: "device-test-secret",
+	}
+	s.WebRTCICEServers = []protocol.IceServer{{URLs: []string{"stun:default.example.com"}}}
+	for _, tc := range []struct {
+		deviceID string
+		policy   string
+		urls     []string
+	}{
+		{"relay", "relay", []string{"turn:relay.example.com"}},
+		{"global", "", []string{"stun:default.example.com", "turn:global.example.com"}},
+	} {
+		t.Run(tc.deviceID, func(t *testing.T) {
+			s.clients[tc.deviceID] = &ClientConn{
+				ID: tc.deviceID, Password: "test-password",
+				NativeDesktop: &protocol.NativeDesktopCapabilities{Supported: true},
+			}
+			path := nativeDesktopPathPrefix(tc.deviceID) + "api/webrtc-config"
+			rec := httptest.NewRecorder()
+			s.HandleNativeDesktopProxy(rec, httptest.NewRequest(http.MethodGet, path, nil))
+			if rec.Code != http.StatusUnauthorized {
+				t.Fatalf("unauthenticated ICE response: %d", rec.Code)
+			}
+
+			req := httptest.NewRequest(http.MethodGet, path+"?password=test-password", nil)
+			req.RemoteAddr = "192.0.2.2:1234"
+			rec = httptest.NewRecorder()
+			earliestExpiry := time.Now().Add(10 * time.Minute).Unix()
+			s.HandleNativeDesktopProxy(rec, req)
+			if rec.Code != http.StatusOK || rec.Header().Get("Cache-Control") != "no-store" {
+				t.Fatalf("ICE response: status=%d cache=%q", rec.Code, rec.Header().Get("Cache-Control"))
+			}
+			var config struct {
+				IceServers         []protocol.IceServer
+				ICETransportPolicy string
+			}
+			if err := json.Unmarshal(rec.Body.Bytes(), &config); err != nil {
+				t.Fatal(err)
+			}
+			if config.ICETransportPolicy != tc.policy || len(config.IceServers) != len(tc.urls) {
+				t.Fatalf("ICE response: policy=%q servers=%d", config.ICETransportPolicy, len(config.IceServers))
+			}
+			for i, want := range tc.urls {
+				if urls := config.IceServers[i].URLs; len(urls) != 1 || urls[0] != want {
+					t.Fatalf("ICE server %d URLs = %v, want [%s]", i, urls, want)
+				}
+			}
+			turn := config.IceServers[len(config.IceServers)-1]
+			expiry, label, _ := strings.Cut(turn.Username, ":")
+			expires, err := strconv.ParseInt(expiry, 10, 64)
+			if err != nil || expires < earliestExpiry || expires > time.Now().Add(10*time.Minute).Unix() ||
+				label != "rdev-nx" || turn.Credential == "" {
+				t.Fatal("missing or invalid short-lived TURN credentials")
+			}
+		})
 	}
 }
 

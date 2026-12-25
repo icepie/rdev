@@ -3170,7 +3170,7 @@ static char *rd_register_json(const tr_rdev_t *rdev) {
                      "{\"type\":\"register\",\"clientId\":\"%s\",\"displayName\":\"%s\","
                      "\"instanceId\":\"%s\",\"deviceIdentity\":\"%s\",\"reconnectProof\":\"%s\","
                      "\"clientVersion\":\"nx/%s\",\"clientOS\":\"linux\",\"password\":\"%s\","
-                     "\"nativeDesktop\":{\"supported\":true,\"backend\":\"tailremote\","
+                     "\"nativeDesktop\":{\"supported\":true,\"backend\":\"nx\","
                      "\"version\":\"%s\",\"platform\":\"linux\",\"displayServer\":\"%s\"},"
                      "\"fileOperations\":[\"create\",\"mkdir\",\"delete\",\"rename\",\"rename_directory\"],"
                      "\"nativeIO\":true,\"nativeTelemetry\":true,\"canSelfUpdate\":true}",

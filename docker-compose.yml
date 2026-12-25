@@ -6,11 +6,14 @@ services:
     ports:
       - "${RDEV_HTTP_PORT:-8080}:8080"
       - "${RDEV_SSH_PORT:-2222}:2222"
-      # Enable this mapping if you set RDEV_VNC_ADDR=:15900 below.
-      # - "${RDEV_VNC_PORT:-15900}:15900"
+      - "${RDEV_QUIC_PORT:-4433}:4433/udp"
     environment:
       RDEV_ADMIN_TOKEN: "${RDEV_ADMIN_TOKEN:-}"
       RDEV_AUTO_UPDATE: "false"
+      RDEV_NX_TURN_URL: "${RDEV_NX_TURN_URL:-}"
+      RDEV_NX_TURN_SHARED_SECRET: "${RDEV_NX_TURN_SHARED_SECRET:-}"
+      RDEV_NX_DEVICE_TURN_URLS: "${RDEV_NX_DEVICE_TURN_URLS:-}"
+      RDEV_NX_DEVICE_TURN_SHARED_SECRET: "${RDEV_NX_DEVICE_TURN_SHARED_SECRET:-}"
     volumes:
       - rdev-data:/data
     command:
@@ -21,9 +24,8 @@ services:
       - --data
       - /data
       - --no-auto-update
-      # Uncomment these two lines together to expose the optional VNC/RFB bridge.
-      # - --vnc
-      # - "${RDEV_VNC_ADDR:-:15900}"
+      - --airhand-quic
+      - :4433
 
 volumes:
   rdev-data:

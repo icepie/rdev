@@ -142,6 +142,7 @@ type Server struct {
 	BrowserEnabled          bool                 // explicit opt-in for server-hosted Chrome
 	WebRTCEnabled           bool                 // explicit opt-in for browser-device desktop WebRTC
 	WebRTCICEServers        []protocol.IceServer // nil uses legacy STUN; empty explicitly uses host candidates only
+	NativeDesktopICE        NativeDesktopICEConfig
 	browserMu               sync.Mutex
 	browsers                map[string]*browserSession
 	clients                 map[string]*ClientConn
@@ -169,9 +170,6 @@ type Server struct {
 	agentFileMu             sync.Mutex
 	desktops                map[string]*desktopRoute
 	desktopMu               sync.RWMutex
-	vncMu                   sync.RWMutex
-	vncSettings             map[string]protocol.Message
-	vncStreams              map[string]*vncDesktopStream
 	gpuDesktopMu            sync.RWMutex
 	gpuDesktopTunnels       map[string]*gpuDesktopTunnel
 	nativeDesktopMu         sync.RWMutex
@@ -212,7 +210,6 @@ type Server struct {
 	TCPPort          string
 	KCPPort          string
 	AdminToken       string // optional token for web APIs and browser WebSockets
-	VNCAddr          string // optional VNC/RFB listen address
 	ProxyAddr        string // optional HTTP/SOCKS5 proxy listen address
 	MaxSessions      int    // maximum concurrent sessions per device
 	MaxForwards      int    // maximum concurrent forwards per device
@@ -264,8 +261,6 @@ func NewServer() *Server {
 		agentFileReqs:        make(map[string]chan *protocol.Message),
 		agentFileTasks:       make(map[string]*agentFileTask),
 		desktops:             make(map[string]*desktopRoute),
-		vncSettings:          make(map[string]protocol.Message),
-		vncStreams:           make(map[string]*vncDesktopStream),
 		gpuDesktopTunnels:    make(map[string]*gpuDesktopTunnel),
 		nativeDesktopTunnels: make(map[string]*gpuDesktopTunnel),
 		airhandQUIC:          make(map[string]*airhandQUICPeer),

@@ -312,15 +312,6 @@ func TestDesktopAuthPreservesAdaptiveRequest(t *testing.T) {
 	}
 }
 
-func TestVNCDesktopRequestForcesMJPEG(t *testing.T) {
-	s := NewServer()
-	s.vncSettings["device"] = protocol.Message{Format: "h264", FPS: 8, Quality: 60, Width: 1280, Height: 720}
-	request := s.vncDesktopRequest("device")
-	if request.Format != "mjpeg" {
-		t.Fatalf("VNC request format = %q, want mjpeg", request.Format)
-	}
-}
-
 func TestDesktopH264QueueRetainsDependentFrames(t *testing.T) {
 	bc := &desktopBrowserConn{request: protocol.Message{Format: "h264"}, frameCh: make(chan []byte, 4), done: make(chan struct{})}
 	bc.enqueueFrame([]byte{1})

@@ -1,7 +1,7 @@
 {
   "id": "./",
-  "name": "TailRemote",
-  "short_name": "TailRemote",
+  "name": "NX",
+  "short_name": "NX",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",

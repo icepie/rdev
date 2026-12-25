@@ -1,5 +1,5 @@
 import { api } from './api.js';
-import { appPath, appRoute } from './base.js';
+import { appPath, appRoute, viewerName } from './base.js';
 import { setAudioOffer } from './codec.js';
 import { resolveOfferMaxSize, sameOfferMaxSize, viewerMatchTarget } from './display-mode.js';
 import { installDisplaySwitcher } from './display-switcher.js';
@@ -309,23 +309,6 @@ async function startViewer() {
   }
   refreshPin();
 
-  if (window.__trRdev) {
-    const zoom = touchViewer ? createZoom(stage, video) : createDesktopView(stage, video, $('desktopExtent'), () => 1);
-    const { connectRDev } = await import('./rdev-desktop.js');
-    input = connectRDev({
-      stage, video, zoom, touchViewer, restoreStageFocus,
-      onPicture() {
-        hasPlayedFirstFrame = true;
-        reveal(2800);
-      },
-    });
-    toolbar.onpointerenter = () => clearTimeout(hideTimer);
-    toolbar.onpointerleave = () => scheduleHide();
-    stage.addEventListener('pointerdown', collapse);
-    $('revealBar').onclick = () => reveal();
-    return;
-  }
-
   async function load() {
     const generation = beginSelection();
     panels?.closePanel();
@@ -427,8 +410,8 @@ async function startViewer() {
     else if (location.pathname !== path) history.replaceState(null, '', path);
     document.title =
       host.displays.length > 1
-        ? host.name + ' · ' + display.name + ' · TailRemote'
-        : host.name + ' · TailRemote';
+        ? host.name + ' · ' + display.name + ' · ' + viewerName
+        : host.name + ' · ' + viewerName;
     if (!touchViewer) zoom.setViewMode(prefs.view);
     setLabel('displayButton', display.name);
     $('displayButton').title = t('toolbar.displayTitle');

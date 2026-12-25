@@ -16,7 +16,7 @@ final class PlatformStatusCache: @unchecked Sendable {
     }
 
     private let lock = NSLock()
-    private let queue = DispatchQueue(label: "com.tailremote.system-status", qos: .utility)
+    private let queue = DispatchQueue(label: "com.nx.system-status", qos: .utility)
     private let load: @Sendable () -> Snapshot
     private let ttlNs: UInt64
     private var cached: Snapshot?
