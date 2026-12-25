@@ -102,8 +102,10 @@ func TestDefaultClientIDPersistsAcrossInitialization(t *testing.T) {
 		t.Fatalf("default ID = %q, seed = %#v, err = %v", id, seed, err)
 	}
 	first, _, err := Load(server, id)
-    if err != nil { t.Fatal(err) }
-    credentialPath, err := clientIdentityPath(server, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	credentialPath, err := clientIdentityPath(server, id)
 	if err != nil || credentialPath == seedPath {
 		t.Fatalf("enrollment must use the derived ID scope: %q, %v", credentialPath, err)
 	}
@@ -113,8 +115,8 @@ func TestDefaultClientIDPersistsAcrossInitialization(t *testing.T) {
 			t.Fatalf("reloaded ID = %q, want %q: %v", reloadedID, id, err)
 		}
 		reloaded, _, err := Load(server, reloadedID)
-        if err != nil || reloaded != first {
-            t.Fatalf("reinitialization changed enrollment: %v", err)
+		if err != nil || reloaded != first {
+			t.Fatalf("reinitialization changed enrollment: %v", err)
 		}
 	}
 }
@@ -179,10 +181,12 @@ func TestDefaultClientIDRejectsCorruptStorage(t *testing.T) {
 	// Explicit IDs never consult the default scope, even when it is corrupt.
 	const explicitID = "configured-device"
 	first, _, err := Load(server, explicitID)
-    if err != nil { t.Fatal(err) }
-    second, _, err := Load(server, explicitID)
-    if err != nil || first != second {
-        t.Fatal("explicit ID or credentials changed")
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, _, err := Load(server, explicitID)
+	if err != nil || first != second {
+		t.Fatal("explicit ID or credentials changed")
 	}
 }
 
@@ -219,12 +223,20 @@ func TestDefaultClientIDConcurrentInitialization(t *testing.T) {
 }
 
 func TestNativeDefaultID(t *testing.T) {
-    t.Setenv("RDEV_IDENTITY_DIR", t.TempDir())
-    const server = "wss://example.test"
-    const legacy = "tailremote-old"
-    if _, _, err := Load(server,legacy); err != nil { t.Fatal(err) }
-    if id,err := NativeDefaultID(server,legacy); err != nil || id != legacy { t.Fatalf("legacy: %q %v",id,err) }
-    id,err := DefaultClientID(server)
-    if err != nil { t.Fatal(err) }
-    if got,err := NativeDefaultID("wss://EXAMPLE.test:443/",legacy); err != nil || got != id { t.Fatalf("shared seed: %q %v",got,err) }
+	t.Setenv("RDEV_IDENTITY_DIR", t.TempDir())
+	const server = "wss://example.test"
+	const legacy = "tailremote-old"
+	if _, _, err := Load(server, legacy); err != nil {
+		t.Fatal(err)
+	}
+	if id, err := NativeDefaultID(server, legacy); err != nil || id != legacy {
+		t.Fatalf("legacy: %q %v", id, err)
+	}
+	id, err := DefaultClientID(server)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := NativeDefaultID("wss://EXAMPLE.test:443/", legacy); err != nil || got != id {
+		t.Fatalf("shared seed: %q %v", got, err)
+	}
 }
