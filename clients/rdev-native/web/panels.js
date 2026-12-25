@@ -76,63 +76,14 @@ export function installPanels({
 
   let update = null;
   const updateButton = $('updateButton');
-  const busyUpdate = () => ['downloading', 'verifying', 'installing'].includes(update?.state);
 
   function refreshUpdate(next) {
     update = next;
-    const state = update?.state || 'available';
-    updateButton.hidden = !update || !(update.available || ['available', 'downloading', 'verifying', 'installing', 'error'].includes(state));
-    updateButton.dataset.state = state;
-    const pct = Math.round(Math.min(1, Math.max(0, Number(update?.progress) || 0)) * 100);
-    updateButton.style.setProperty('--update-progress', state === 'downloading' ? pct : 30);
-    updateButton.title = t('update.buttonTitle', { version: update?.available || '' });
-    if (panel.open && activeTrigger === updateButton) {
-      if (update) renderUpdate();
-      else closePanel();
+    if (updateButton) {
+      updateButton.hidden = true;
+      updateButton.onclick = null;
     }
   }
-
-  function renderUpdate() {
-    if (!update) return;
-    content.replaceChildren();
-    const card = el('div', null, 'updateCard');
-    const header = el('div', null, 'updateHeader');
-    header.append(el('span', t('update.panelTitle'), 'updateTitle'),
-      el('span', update.available ? `v${update.available}` : '', 'updateVersion'));
-    card.append(header);
-    if (update.notes) card.append(el('div', update.notes, 'updateNotes'));
-    if (busyUpdate()) {
-      const wrap = el('div', null, 'updateProgressWrap');
-      const track = el('div', null, 'updateProgressTrack');
-      const fill = el('div', null, 'updateProgressFill');
-      const pct = Math.round(Math.min(1, Math.max(0, Number(update.progress) || 0)) * 100);
-      if (update.state === 'downloading') fill.style.transform = `scaleX(${pct / 100})`;
-      else fill.classList.add('indeterminate');
-      track.append(fill);
-      wrap.append(track, el('div', t('update.' + update.state, { version: update.available, pct }), 'updateStatus'));
-      card.append(wrap);
-    }
-    if (update.state === 'error') card.append(el('div', update.error ? localizeError(update.error) : t('update.failed'), 'updateError'));
-    if (!busyUpdate()) {
-      const button = el('button', t('update.action'), 'updatePrimary');
-      button.onclick = async () => {
-        button.disabled = true;
-        try {
-          const result = await api('/api/update/install', 'POST');
-          onHostUpdate(result.update);
-          if (result?.ok && result.update?.state === 'available') closePanel();
-        } catch (error) {
-          onHostUpdate({ ...update, state: 'error', error: error.detail || error.message });
-        }
-      };
-      card.append(button);
-    }
-    content.append(card);
-  }
-
-  updateButton.onclick = () => {
-    if (update && openPanel(t('update.panelTitle'), updateButton)) renderUpdate();
-  };
 
   function closePanel() {
     if (!panel.open) return;

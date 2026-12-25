@@ -138,16 +138,5 @@
   "transfer.etaSeconds": "剩余 {s} 秒",
   "transfer.etaMinutes": "剩余 {m} 分 {s} 秒",
   "transfer.folderProgress": "{name}/（{done}/{total} 个文件）",
-  "transfer.multiProgress": "{count} 项（{done}/{total} 个文件）",
-  "update.buttonAria": "更新主机",
-  "update.buttonTitle": "将主机更新至 v{version}",
-  "update.panelTitle": "发现新版本",
-  "update.action": "更新主机",
-  "update.downloading": "正在下载 v{version}… {pct}%",
-  "update.verifying": "正在校验更新…",
-  "update.installing": "正在安装并重启…",
-  "update.reconnectingTitle": "正在将主机更新至 v{version}…",
-  "update.reconnectingSub": "主机重启完成后将自动重连。",
-  "update.completedToast": "主机已更新至 v{version}",
-  "update.failed": "主机更新失败。"
+  "transfer.multiProgress": "{count} 项（{done}/{total} 个文件）"
 }

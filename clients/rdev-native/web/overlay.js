@@ -187,8 +187,7 @@ export function initOverlay({
   load,
 } = {}) {
   let hostUpdating = false;
-  let completedUpdateVersion = sessionStorage.getItem('tailremote-updated-version');
-  sessionStorage.removeItem('tailremote-updated-version');
+  let completedUpdateVersion = null;
   let updatePollTimer;
   let updatePollGeneration = 0;
   let hudTimer;
@@ -251,66 +250,9 @@ export function initOverlay({
     }
   };
 
-  const receiveHostUpdate = (update) => {
-    const panels = getPanels();
-    panels.refreshUpdate(update);
-    if (hostUpdating && ['error', 'available', 'idle'].includes(update?.state)) {
-      hostUpdating = false;
-      ++updatePollGeneration;
-      clearTimeout(updatePollTimer);
-      sessionStorage.removeItem('tailremote-updated-version');
-      completedUpdateVersion = null;
-      const session = getCurrent();
-      if (session?.pc.connectionState === 'connected') {
-        $('connection').hidden = true;
-        $('connectionSub').hidden = true;
-        session.armFirstFrameWatchdog?.();
-      } else showConnection(update.error ? localizeError(update.error) : t('update.failed'), true, {
-        context: 'Host update',
-        error: update.error || 'Update failed',
-      });
-      if (update.state === 'error') getTransfer().showToast(update.error ? localizeError(update.error) : t('update.failed'), 5000);
-      return;
-    }
-    if (update?.state !== 'installing' || hostUpdating) return;
-    panels.closePanel();
-    sessionStorage.setItem('tailremote-updated-version', update.available || '');
-    showConnection(t('update.reconnectingTitle', { version: update.available || '' }));
-    hostUpdating = true;
-    $('connectionSub').textContent = t('update.reconnectingSub');
-    $('connectionSub').hidden = false;
-    const expectedVersion = update.available;
-    const pollGeneration = ++updatePollGeneration;
-    const deadline = Date.now() + 45000;
-    const poll = async () => {
-      if (!hostUpdating || pollGeneration !== updatePollGeneration) return;
-      const remaining = deadline - Date.now();
-      if (remaining <= 0) {
-        hostUpdating = false;
-        showConnection(t('conn.lost'), true, {
-          context: 'Host update reconnect',
-          error: 'Timed out waiting for host after update',
-        });
-        return;
-      }
-      try {
-        const response = await fetch(appPath('/api/status'), { cache: 'no-store', signal: AbortSignal.timeout(Math.min(remaining, 2000)) });
-        if (!hostUpdating || pollGeneration !== updatePollGeneration) return;
-        if (response.ok) {
-          const status = await response.json();
-          if (!hostUpdating || pollGeneration !== updatePollGeneration) return;
-          if (expectedVersion && status.update?.current === expectedVersion) {
-            location.reload();
-            return;
-          }
-          receiveHostUpdate(status.update);
-        }
-      } catch {}
-      if (hostUpdating && pollGeneration === updatePollGeneration) {
-        updatePollTimer = setTimeout(poll, Math.min(350, Math.max(0, deadline - Date.now())));
-      }
-    };
-    updatePollTimer = setTimeout(poll, 400);
+  const receiveHostUpdate = () => {
+    // Host updates are managed by service deployment and remain invisible in NX.
+    getPanels()?.refreshUpdate(null);
   };
 
   function setRevealNetState(state) {
@@ -516,9 +458,9 @@ export function initOverlay({
     if (rtcStats) statusParts.push(rtcStats);
     const status = redactToken(statusParts.join(', '));
     if (isZh) {
-      return `${isNX ? '排查 NX 远程桌面问题' : '参考 https://tailremote.com/SKILL.md 排查以下问题'}：\n平台: ${platform}\n版本: ${version}\n场景: ${ctx}\n错误: ${err}\n状态: ${status}`;
+      return `排查 NX 远程桌面问题：\n平台: ${platform}\n版本: ${version}\n场景: ${ctx}\n错误: ${err}\n状态: ${status}`;
     }
-    return `${isNX ? 'Troubleshoot NX Remote Desktop' : 'Troubleshoot this issue using https://tailremote.com/SKILL.md'}:\nPlatform: ${platform}\nVersion: ${version}\nContext: ${ctx}\nError: ${err}\nStatus: ${status}`;
+      return `Troubleshoot NX Remote Desktop:\nPlatform: ${platform}\nVersion: ${version}\nContext: ${ctx}\nError: ${err}\nStatus: ${status}`;
   }
 
   const showConnection = (title, failed = false, aiDiag = null) => {

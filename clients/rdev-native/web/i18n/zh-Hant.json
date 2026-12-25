@@ -138,16 +138,5 @@
   "transfer.etaSeconds": "剩餘 {s} 秒",
   "transfer.etaMinutes": "剩餘 {m} 分 {s} 秒",
   "transfer.folderProgress": "{name}/（{done}/{total} 個檔案）",
-  "transfer.multiProgress": "{count} 項（{done}/{total} 個檔案）",
-  "update.buttonAria": "更新主機",
-  "update.buttonTitle": "將主機更新至 v{version}",
-  "update.panelTitle": "發現新版本",
-  "update.action": "更新主機",
-  "update.downloading": "正在下載 v{version}… {pct}%",
-  "update.verifying": "正在驗證更新…",
-  "update.installing": "正在安裝並重新啟動…",
-  "update.reconnectingTitle": "正在將主機更新至 v{version}…",
-  "update.reconnectingSub": "主機重新啟動完成後將自動重新連線。",
-  "update.completedToast": "主機已更新至 v{version}",
-  "update.failed": "主機更新失敗。"
+  "transfer.multiProgress": "{count} 項（{done}/{total} 個檔案）"
 }

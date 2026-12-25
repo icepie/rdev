@@ -138,16 +138,5 @@
   "transfer.etaSeconds": "{s}\u00a0s restantes",
   "transfer.etaMinutes": "{m}\u00a0min {s}\u00a0s restantes",
   "transfer.folderProgress": "{name}/ ({done}/{total} fichiers)",
-  "transfer.multiProgress": "{count} éléments ({done}/{total} fichiers)",
-  "update.buttonAria": "Mettre à jour l’hôte",
-  "update.buttonTitle": "Mettre à jour l’hôte vers v{version}",
-  "update.panelTitle": "Nouvelle version",
-  "update.action": "Mettre à jour l’hôte",
-  "update.downloading": "Téléchargement de v{version}… {pct}%",
-  "update.verifying": "Vérification de la mise à jour…",
-  "update.installing": "Installation et redémarrage…",
-  "update.reconnectingTitle": "Mise à jour de l’hôte vers v{version}…",
-  "update.reconnectingSub": "Reconnexion automatique dès le redémarrage de l’hôte.",
-  "update.completedToast": "Hôte mis à jour vers v{version}",
-  "update.failed": "Échec de la mise à jour de l’hôte."
+  "transfer.multiProgress": "{count} éléments ({done}/{total} fichiers)"
 }

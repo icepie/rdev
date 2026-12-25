@@ -138,16 +138,5 @@
   "transfer.etaSeconds": "noch {s}s",
   "transfer.etaMinutes": "noch {m}m {s}s",
   "transfer.folderProgress": "{name}/ ({done}/{total} Dateien)",
-  "transfer.multiProgress": "{count} Elemente ({done}/{total} Dateien)",
-  "update.buttonAria": "Host aktualisieren",
-  "update.buttonTitle": "Host auf v{version} aktualisieren",
-  "update.panelTitle": "Neue Version",
-  "update.action": "Host aktualisieren",
-  "update.downloading": "v{version} wird heruntergeladen… {pct}%",
-  "update.verifying": "Update wird überprüft…",
-  "update.installing": "Wird installiert & neu gestartet…",
-  "update.reconnectingTitle": "Host wird auf v{version} aktualisiert…",
-  "update.reconnectingSub": "Verbindung wird nach dem Neustart automatisch wiederhergestellt.",
-  "update.completedToast": "Host auf v{version} aktualisiert",
-  "update.failed": "Host-Update fehlgeschlagen."
+  "transfer.multiProgress": "{count} Elemente ({done}/{total} Dateien)"
 }

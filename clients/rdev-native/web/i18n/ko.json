@@ -138,16 +138,5 @@
   "transfer.etaSeconds": "{s}초 남음",
   "transfer.etaMinutes": "{m}분 {s}초 남음",
   "transfer.folderProgress": "{name}/ ({done}/{total}개 파일)",
-  "transfer.multiProgress": "{count}개 항목 ({done}/{total}개 파일)",
-  "update.buttonAria": "호스트 업데이트",
-  "update.buttonTitle": "호스트를 v{version}(으)로 업데이트",
-  "update.panelTitle": "새 버전",
-  "update.action": "호스트 업데이트",
-  "update.downloading": "v{version} 다운로드 중… {pct}%",
-  "update.verifying": "업데이트 검증 중…",
-  "update.installing": "설치 및 재시작 중…",
-  "update.reconnectingTitle": "호스트를 v{version}(으)로 업데이트 중…",
-  "update.reconnectingSub": "호스트가 재시작되면 자동으로 다시 연결됩니다.",
-  "update.completedToast": "호스트가 v{version}(으)로 업데이트되었습니다",
-  "update.failed": "호스트 업데이트에 실패했습니다."
+  "transfer.multiProgress": "{count}개 항목 ({done}/{total}개 파일)"
 }

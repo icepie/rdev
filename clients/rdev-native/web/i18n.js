@@ -159,18 +159,7 @@ const EN_DICT = {
   "transfer.etaSeconds": "{s}s left",
   "transfer.etaMinutes": "{m}m {s}s left",
   "transfer.folderProgress": "{name}/ ({done}/{total} files)",
-  "transfer.multiProgress": "{count} items ({done}/{total} files)",
-  "update.buttonAria": "Update host",
-  "update.buttonTitle": "Update host to v{version}",
-  "update.panelTitle": "New Version",
-  "update.action": "Update Host",
-  "update.downloading": "Downloading v{version}… {pct}%",
-  "update.verifying": "Verifying update…",
-  "update.installing": "Installing & restarting…",
-  "update.reconnectingTitle": "Updating host to v{version}…",
-  "update.reconnectingSub": "Reconnecting automatically once the host restarts.",
-  "update.completedToast": "Host updated to v{version}",
-  "update.failed": "Host update failed.",
+  "transfer.multiProgress": "{count} items ({done}/{total} files)"
 };
 
 const packs = Object.create(null);

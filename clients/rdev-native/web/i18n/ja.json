@@ -138,16 +138,5 @@
   "transfer.etaSeconds": "残り {s}秒",
   "transfer.etaMinutes": "残り {m}分 {s}秒",
   "transfer.folderProgress": "{name}/ ({done}/{total} 件)",
-  "transfer.multiProgress": "{count} 項目 ({done}/{total} 件)",
-  "update.buttonAria": "ホストを更新",
-  "update.buttonTitle": "ホストを v{version} に更新",
-  "update.panelTitle": "新しいバージョン",
-  "update.action": "ホストを更新",
-  "update.downloading": "v{version} をダウンロード中… {pct}%",
-  "update.verifying": "更新を検証中…",
-  "update.installing": "インストールして再起動中…",
-  "update.reconnectingTitle": "ホストを v{version} に更新中…",
-  "update.reconnectingSub": "ホストの再起動後、自動的に再接続します。",
-  "update.completedToast": "ホストを v{version} に更新しました",
-  "update.failed": "ホストの更新に失敗しました。"
+  "transfer.multiProgress": "{count} 項目 ({done}/{total} 件)"
 }
