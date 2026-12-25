@@ -18,12 +18,13 @@ import (
 )
 
 type identityRecord struct {
-	Identity  string    `json:"identity"`
-	ClientID  string    `json:"clientId"`
-	ProofHash string    `json:"proofHash"`
-	Revoked   bool      `json:"revoked,omitempty"`
-	CreatedAt time.Time `json:"createdAt"`
-	RevokedAt time.Time `json:"revokedAt,omitempty"`
+	Identity    string    `json:"identity"`
+	ClientID    string    `json:"clientId"`
+	DisplayName string    `json:"displayName,omitempty"`
+	ProofHash   string    `json:"proofHash"`
+	Revoked     bool      `json:"revoked,omitempty"`
+	CreatedAt   time.Time `json:"createdAt"`
+	RevokedAt   time.Time `json:"revokedAt,omitempty"`
 }
 
 type identityAuditRecord struct {
@@ -72,11 +73,12 @@ type identityAdminSnapshot struct {
 	OpenMode bool                   `json:"openMode"`
 }
 type identityRecordView struct {
-	Identity  string    `json:"identity"`
-	ClientID  string    `json:"clientId"`
-	Revoked   bool      `json:"revoked"`
-	CreatedAt time.Time `json:"createdAt"`
-	RevokedAt time.Time `json:"revokedAt,omitempty"`
+	Identity    string    `json:"identity"`
+	ClientID    string    `json:"clientId"`
+	DisplayName string    `json:"displayName,omitempty"`
+	Revoked     bool      `json:"revoked"`
+	CreatedAt   time.Time `json:"createdAt"`
+	RevokedAt   time.Time `json:"revokedAt,omitempty"`
 }
 
 func (s *Server) identityRegistry() *identityRegistry {
@@ -321,14 +323,24 @@ func (s *Server) authenticateRegistrationFrom(remoteIP, identity, requestedID, p
 	return assigned, "", false, nil
 }
 
+func (s *Server) registeredDisplayName(identity string) string {
+	reg := s.identityRegistry()
+	reg.mu.Lock()
+	defer reg.mu.Unlock()
+	if s.loadIdentityLocked(reg) != nil {
+		return ""
+	}
+	return reg.records[identity].DisplayName
+}
+
 // renameIdentity changes the stable public device ID. Connected clients are
 // disconnected after the durable update so they reconnect through the normal
 // registration path and all ID-keyed server state is rebuilt consistently.
-func (s *Server) renameIdentity(identity, newClientID string) (*ClientConn, error) {
+func (s *Server) renameIdentity(identity, newClientID string, newDisplayName *string) (*ClientConn, error) {
 	if !isLowerHex(identity) || len(identity) != 64 {
 		return nil, errIdentityNotFound
 	}
-	if !validClientID(newClientID) {
+	if newClientID != "" && !validClientID(newClientID) {
 		return nil, errors.New("invalid client ID")
 	}
 	reg := s.identityRegistry()
@@ -341,7 +353,10 @@ func (s *Server) renameIdentity(identity, newClientID string) (*ClientConn, erro
 	if !ok || rec.Revoked {
 		return nil, errIdentityNotFound
 	}
-	if rec.ClientID == newClientID {
+	if newClientID == "" {
+		newClientID = rec.ClientID
+	}
+	if rec.ClientID == newClientID && newDisplayName == nil {
 		return nil, nil
 	}
 	for otherIdentity, other := range reg.records {
@@ -356,14 +371,23 @@ func (s *Server) renameIdentity(identity, newClientID string) (*ClientConn, erro
 	}
 	s.mu.Unlock()
 	oldClientID := rec.ClientID
+	oldDisplayName := rec.DisplayName
 	oldAudit := reg.audit
 	rec.ClientID = newClientID
+	if newDisplayName != nil {
+		rec.DisplayName = strings.TrimSpace(*newDisplayName)
+	}
 	now := time.Now().UTC()
 	reg.records[identity] = rec
-	reg.audit = append(reg.audit, identityAuditRecord{At: now, Action: "renamed", Identity: identity, ClientID: newClientID, PreviousClientID: oldClientID})
+	if oldClientID != newClientID {
+		reg.audit = append(reg.audit, identityAuditRecord{At: now, Action: "renamed", Identity: identity, ClientID: newClientID, PreviousClientID: oldClientID})
+	} else {
+		reg.audit = append(reg.audit, identityAuditRecord{At: now, Action: "display_name_changed", Identity: identity, ClientID: newClientID})
+	}
 	trimIdentityAudit(reg)
 	if err := s.persistIdentityLocked(reg); err != nil {
 		rec.ClientID = oldClientID
+		rec.DisplayName = oldDisplayName
 		reg.records[identity] = rec
 		reg.audit = oldAudit
 		return nil, err
@@ -405,7 +429,7 @@ func (s *Server) HandleIdentityAPI(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.Header().Set("Cache-Control", "no-store")
-	if r.URL.Path != "/api/identity" && r.URL.Path != "/api/identity/revoke" && r.URL.Path != "/api/identity/rename" {
+	if r.URL.Path != "/api/identity" && r.URL.Path != "/api/identity/revoke" && r.URL.Path != "/api/identity/rename" && r.URL.Path != "/api/identity/offline" {
 		http.NotFound(w, r)
 		return
 	}
@@ -417,14 +441,15 @@ func (s *Server) HandleIdentityAPI(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		var input struct {
-			DeviceIdentity string `json:"deviceIdentity"`
-			NewClientID    string `json:"newClientId"`
+			DeviceIdentity string  `json:"deviceIdentity"`
+			NewClientID    string  `json:"newClientId"`
+			NewDisplayName *string `json:"newDisplayName"`
 		}
-		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&input); err != nil || !isLowerHex(input.DeviceIdentity) || len(input.DeviceIdentity) != 64 || !validClientID(input.NewClientID) {
+		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&input); err != nil || !isLowerHex(input.DeviceIdentity) || len(input.DeviceIdentity) != 64 || (input.NewClientID == "" && input.NewDisplayName == nil) || (input.NewClientID != "" && !validClientID(input.NewClientID)) || (input.NewDisplayName != nil && len([]rune(strings.TrimSpace(*input.NewDisplayName))) > 128) {
 			http.Error(w, "invalid request", http.StatusBadRequest)
 			return
 		}
-		client, err := s.renameIdentity(input.DeviceIdentity, input.NewClientID)
+		client, err := s.renameIdentity(input.DeviceIdentity, input.NewClientID, input.NewDisplayName)
 		if errors.Is(err, errIdentityNotFound) {
 			http.Error(w, "identity not found", http.StatusNotFound)
 			return
@@ -440,9 +465,47 @@ func (s *Server) HandleIdentityAPI(w http.ResponseWriter, r *http.Request) {
 		if client != nil {
 			closeClientResources(s, client)
 			if client.Transport != nil {
-				_ = client.Transport.Close("device ID changed")
+				_ = client.Transport.Close("device identity updated")
 			} else if client.Conn != nil {
-				_ = client.Conn.WriteClose(1000, []byte("device ID changed"))
+				_ = client.Conn.WriteClose(1000, []byte("device identity updated"))
+			}
+		}
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+
+	if r.URL.Path == "/api/identity/offline" {
+		if r.Method != http.MethodPost {
+			w.Header().Set("Allow", http.MethodPost)
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		var input struct {
+			DeviceIdentity string `json:"deviceIdentity"`
+		}
+		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&input); err != nil || len(input.DeviceIdentity) != 64 || !isLowerHex(input.DeviceIdentity) {
+			http.Error(w, "invalid request", http.StatusBadRequest)
+			return
+		}
+		s.mu.Lock()
+		var client *ClientConn
+		for id, connected := range s.clients {
+			if connected.DeviceIdentity == input.DeviceIdentity {
+				client = connected
+				delete(s.clients, id)
+				break
+			}
+		}
+		if client != nil {
+			s.notifyDeviceWatchersLocked()
+		}
+		s.mu.Unlock()
+		if client != nil {
+			closeClientResources(s, client)
+			if client.Transport != nil {
+				_ = client.Transport.Close("device disconnected by administrator")
+			} else if client.Conn != nil {
+				_ = client.Conn.WriteClose(1000, []byte("device disconnected by administrator"))
 			}
 		}
 		w.WriteHeader(http.StatusNoContent)
@@ -522,7 +585,7 @@ func (s *Server) HandleIdentityAPI(w http.ResponseWriter, r *http.Request) {
 	snap := identityAdminSnapshot{Devices: []identityRecordView{}, Audit: append([]identityAuditRecord{}, reg.audit...), Health: IdentityHealthSnapshot{Durable: s.identityPath() != "", PersistenceFault: reg.fault != "", Initialized: reg.loaded}, OpenMode: s.AdminToken == ""}
 	if err == nil {
 		for _, rec := range reg.records {
-			snap.Devices = append(snap.Devices, identityRecordView{Identity: rec.Identity, ClientID: rec.ClientID, Revoked: rec.Revoked, CreatedAt: rec.CreatedAt, RevokedAt: rec.RevokedAt})
+			snap.Devices = append(snap.Devices, identityRecordView{Identity: rec.Identity, ClientID: rec.ClientID, DisplayName: rec.DisplayName, Revoked: rec.Revoked, CreatedAt: rec.CreatedAt, RevokedAt: rec.RevokedAt})
 		}
 		sort.Slice(snap.Devices, func(i, j int) bool { return snap.Devices[i].ClientID < snap.Devices[j].ClientID })
 	}

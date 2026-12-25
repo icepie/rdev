@@ -348,6 +348,9 @@ func (h *wsHandler) handleRegister(socket *gws.Conn, msg *protocol.Message) {
 		Sessions:                make(map[string]*ProxySession),
 		Forwards:                make(map[string]*ProxyForward),
 	}
+	if name := h.srv.registeredDisplayName(identity); name != "" {
+		client.DisplayName = name
+	}
 
 	old, assignedID, duplicate := h.srv.registerClient(client)
 	if assignedID == "" {

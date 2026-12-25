@@ -46,7 +46,7 @@ func TestHandleClientUpdateAndroidLegacyAndModern(t *testing.T) {
 	legacyClient := &ClientConn{
 		ID:            "legacy-1",
 		OS:            "linux",
-		Version:       "go/v0.2.157",
+		Version:       "tailremote/0.2.157",
 		CanSelfUpdate: false,
 		ConnectedAt:   time.Now(),
 		Sessions:      make(map[string]*ProxySession),
@@ -72,7 +72,7 @@ func TestHandleClientUpdateAndroidLegacyAndModern(t *testing.T) {
 					RequestID: msg.RequestID,
 					ClientUpdateResult: &protocol.ClientUpdateResult{
 						Status:         "updating",
-						CurrentVersion: "v0.2.158",
+						CurrentVersion: "tailremote/0.2.158",
 						TargetVersion:  "v0.2.159",
 						Message:        "update applied, restarting client",
 					},
@@ -106,16 +106,23 @@ func TestHandleClientUpdateAndroidLegacyAndModern(t *testing.T) {
 
 	// 2. Legacy client returns legacy_unsupported immediately
 	code, res = postUpdate("legacy-1")
-	if code != http.StatusOK || res.Status != "legacy_unsupported" || res.TargetVersion != "v0.2.159" {
+	if code != http.StatusOK || res.Status != "legacy_unsupported" || res.TargetVersion != "v0.2.159" || res.CurrentVersion != "nx/0.2.157" {
 		t.Fatalf("legacy update = (%d, %+v)", code, res)
 	}
 
 	// 3. Modern client round-trips MsgClientUpdate -> MsgClientUpdateResult
 	code, res = postUpdate("modern-1")
-	if code != http.StatusOK || res.Status != "updating" || res.TargetVersion != "v0.2.159" {
+	if code != http.StatusOK || res.Status != "updating" || res.TargetVersion != "v0.2.159" || res.CurrentVersion != "nx/0.2.158" {
 		t.Fatalf("modern update = (%d, %+v)", code, res)
 	}
 	if receivedUpdate == nil || receivedUpdate.UpdateServerURL != "https://rdev.example.com" {
 		t.Fatalf("unexpected received MsgClientUpdate: %+v", receivedUpdate)
+	}
+}
+
+func TestNativeClientVersionConvertsLegacyPrefixWithoutCapabilities(t *testing.T) {
+	client := &ClientConn{Version: "tailremote/0.2.157"}
+	if got := nativeClientVersion(client); got != "nx/0.2.157" {
+		t.Fatalf("converted version = %q", got)
 	}
 }

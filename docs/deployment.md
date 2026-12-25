@@ -109,8 +109,10 @@ Go 和 Rust 客户端按服务端入口和配置 ID 隔离 `identity-*.json`，�
 
 | 操作 | 请求 | JSON 字段与影响 |
 | --- | --- | --- |
-| 重命名 | `POST /api/identity/rename` | `deviceIdentity`、`newClientId`。在线设备断开后按新 ID 重连 |
-| 永久撤销 | `POST /api/identity/revoke` | `deviceIdentity`。断开控制连接和桌面隧道，保留已用名称 |
+| 在线更新 | `POST /api/clients/update` | `device`、可选 `target`。向支持自更新的在线设备发送签名更新请求，并等待结果 |
+| 改名或改 ID | `POST /api/identity/rename` | `deviceIdentity` 加 `newClientId`、`newDisplayName` 中至少一项。设置后的显示名称由服务端保留，设备断开后可按新配置重连 |
+| 临时下线 | `POST /api/identity/offline` | `deviceIdentity`。断开当前连接，保留身份和后续重连权限 |
+| 永久撤销 | `POST /api/identity/revoke` | `deviceIdentity`。断开控制连接和桌面隧道，并拒绝该身份后续重连 |
 
 新 ID 应符合 `[A-Za-z0-9._-]{1,64}` 且未被占用。以下示例会更改设备 ID，请先核对身份。
 
@@ -120,6 +122,8 @@ curl -fsS -H "X-RDev-Token: $RDEV_ADMIN_TOKEN" \
   -d '{"deviceIdentity":"<替换为目标设备身份>","newClientId":"rdev-office"}' \
   https://rdev.example.com/api/identity/rename
 ```
+
+改显示名称时使用 `newDisplayName`，改 ID 时使用 `newClientId`，也可以在同一请求中同时设置。在线设备会断开并按服务端保存的新设置重连。临时下线不会撤销设备身份。
 
 存储故障时服务端拒绝新身份注册。撤销写盘失败时，服务端仍会断开当前设备并返回错误。修复存储后需重新查询撤销状态。
 

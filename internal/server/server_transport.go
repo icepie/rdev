@@ -518,6 +518,9 @@ func (s *Server) registerStreamClient(transport DeviceTransport, msg *protocol.M
 		Sessions:          make(map[string]*ProxySession),
 		Forwards:          make(map[string]*ProxyForward),
 	}
+	if name := s.registeredDisplayName(identity); name != "" {
+		client.DisplayName = name
+	}
 	old, assignedID, duplicate := s.registerClient(client)
 	if assignedID == "" {
 		_ = transport.Close("identity registration rejected")

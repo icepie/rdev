@@ -160,6 +160,43 @@ func TestIdentityRenamePersistsAndDisconnectsOnlineClient(t *testing.T) {
 	}
 }
 
+func TestIdentityRenameDisplayNameAndTemporaryOffline(t *testing.T) {
+	s := NewServer()
+	s.DataDir = t.TempDir()
+	identity, proof := strings.Repeat("a", 64), strings.Repeat("b", 64)
+	if _, _, _, err := s.authenticateRegistration(identity, "workstation", proof); err != nil {
+		t.Fatal(err)
+	}
+	transport := &fakeDeviceTransport{}
+	client := &ClientConn{ID: "workstation", DeviceIdentity: identity, Transport: transport, Sessions: map[string]*ProxySession{}, Forwards: map[string]*ProxyForward{}}
+	s.clients[client.ID] = client
+
+	res := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodPost, "/api/identity/rename", strings.NewReader(`{"deviceIdentity":"`+identity+`","newDisplayName":"Build Mac"}`))
+	s.HandleIdentityAPI(res, req)
+	if res.Code != http.StatusNoContent || s.clientByID("workstation") != nil {
+		t.Fatalf("display name update status=%d client=%v", res.Code, s.clientByID("workstation"))
+	}
+	if got := s.registeredDisplayName(identity); got != "Build Mac" {
+		t.Fatalf("stored display name = %q", got)
+	}
+	if _, _, resumed, err := s.authenticateRegistration(identity, "workstation", proof); err != nil || !resumed {
+		t.Fatalf("display name update revoked identity: resumed=%v err=%v", resumed, err)
+	}
+
+	client = &ClientConn{ID: "workstation", DeviceIdentity: identity, Transport: &fakeDeviceTransport{}, Sessions: map[string]*ProxySession{}, Forwards: map[string]*ProxyForward{}}
+	s.clients[client.ID] = client
+	res = httptest.NewRecorder()
+	req = httptest.NewRequest(http.MethodPost, "/api/identity/offline", strings.NewReader(`{"deviceIdentity":"`+identity+`"}`))
+	s.HandleIdentityAPI(res, req)
+	if res.Code != http.StatusNoContent || s.clientByID("workstation") != nil {
+		t.Fatalf("offline status=%d client=%v", res.Code, s.clientByID("workstation"))
+	}
+	if !s.validateReconnectProof(identity, proof) {
+		t.Fatal("temporary offline revoked reconnect proof")
+	}
+}
+
 func TestIdentityRenameRejectsReservedNames(t *testing.T) {
 	for _, revoked := range []bool{false, true} {
 		name := "active"

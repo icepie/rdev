@@ -81,6 +81,7 @@ func (s *Server) HandleClientUpdate(w http.ResponseWriter, r *http.Request) {
 		})
 		return
 	}
+	currentVersion := nativeClientVersion(client)
 
 	target := strings.TrimSpace(body.Target)
 	latestTag := target
@@ -93,7 +94,7 @@ func (s *Server) HandleClientUpdate(w http.ResponseWriter, r *http.Request) {
 	if clientOS(client) == "android" {
 		writeClientUpdateJSON(w, http.StatusOK, &protocol.ClientUpdateResult{
 			Status:         "unsupported",
-			CurrentVersion: client.Version,
+			CurrentVersion: currentVersion,
 			TargetVersion:  latestTag,
 			Message:        "Android APK requires manual installation",
 			DownloadURL:    "/download-release?asset=rdev-android-universal.apk&tag=latest",
@@ -102,11 +103,11 @@ func (s *Server) HandleClientUpdate(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if !client.CanSelfUpdate {
-		v := strings.TrimSpace(client.Version)
+		v := strings.TrimSpace(currentVersion)
 		if v == "" || v == "dev" || strings.HasSuffix(v, "/dev") {
 			writeClientUpdateJSON(w, http.StatusOK, &protocol.ClientUpdateResult{
 				Status:         "unsupported",
-				CurrentVersion: client.Version,
+				CurrentVersion: currentVersion,
 				TargetVersion:  latestTag,
 				Message:        "development builds cannot self-update",
 			})
@@ -114,7 +115,7 @@ func (s *Server) HandleClientUpdate(w http.ResponseWriter, r *http.Request) {
 		}
 		writeClientUpdateJSON(w, http.StatusOK, &protocol.ClientUpdateResult{
 			Status:         "legacy_unsupported",
-			CurrentVersion: client.Version,
+			CurrentVersion: currentVersion,
 			TargetVersion:  latestTag,
 			Message:        "client version does not support remote self-update yet",
 		})
@@ -150,7 +151,7 @@ func (s *Server) HandleClientUpdate(w http.ResponseWriter, r *http.Request) {
 	}); err != nil {
 		writeClientUpdateJSON(w, http.StatusBadGateway, &protocol.ClientUpdateResult{
 			Status:         "error",
-			CurrentVersion: client.Version,
+			CurrentVersion: currentVersion,
 			Message:        "failed to reach device",
 		})
 		return
@@ -162,7 +163,9 @@ func (s *Server) HandleClientUpdate(w http.ResponseWriter, r *http.Request) {
 	select {
 	case res := <-replyCh:
 		if res.CurrentVersion == "" {
-			res.CurrentVersion = client.Version
+			res.CurrentVersion = currentVersion
+		} else {
+			res.CurrentVersion = displayClientVersion(res.CurrentVersion)
 		}
 		if res.TargetVersion == "" && latestTag != "" && res.Status != "error" {
 			res.TargetVersion = latestTag
@@ -173,7 +176,7 @@ func (s *Server) HandleClientUpdate(w http.ResponseWriter, r *http.Request) {
 	case <-timer.C:
 		writeClientUpdateJSON(w, http.StatusGatewayTimeout, &protocol.ClientUpdateResult{
 			Status:         "error",
-			CurrentVersion: client.Version,
+			CurrentVersion: currentVersion,
 			TargetVersion:  latestTag,
 			Message:        "client update timed out",
 		})

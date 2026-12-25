@@ -428,6 +428,7 @@ Examples:
 	mux.HandleFunc("/api/identity", srv.HandleIdentityAPI)
 	mux.HandleFunc("/api/identity/rename", srv.HandleIdentityAPI)
 	mux.HandleFunc("/api/identity/revoke", srv.HandleIdentityAPI)
+	mux.HandleFunc("/api/identity/offline", srv.HandleIdentityAPI)
 	defer srv.CloseBrowsers()
 	mux.HandleFunc("/browser", srv.StaticPageHandler("app.html"))
 	mux.HandleFunc("/api/browser", srv.HandleBrowserAPI)

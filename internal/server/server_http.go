@@ -53,10 +53,17 @@ type deviceInfo struct {
 }
 
 func nativeClientVersion(c *ClientConn) string {
-	if c.NativeDesktop != nil && strings.HasPrefix(c.Version, "tailremote/") {
-		return "nx/" + strings.TrimPrefix(c.Version, "tailremote/")
+	if c == nil {
+		return ""
 	}
-	return c.Version
+	return displayClientVersion(c.Version)
+}
+
+func displayClientVersion(version string) string {
+	if strings.HasPrefix(version, "tailremote/") {
+		return "nx/" + strings.TrimPrefix(version, "tailremote/")
+	}
+	return version
 }
 
 func (s *Server) describeDevice(c *ClientConn) deviceInfo {
