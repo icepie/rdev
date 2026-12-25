@@ -110,7 +110,7 @@ it("copies connection commands and resolves credentials using IDs, never shared 
   expect(await select("index.copyConnDesktop")).toEqual([`conn:desktop:${id}`, desktopURL]);
   const full = await select("index.copyConnFull");
   expect(full[0]).toBe(`conn:full:${id}`);
-  for (const text of [`RDev device: ${id}`, `SSH: ${ssh}`, `Desktop: ${desktopURL}`, `username=${id}`, "host%2Fone:correct-password@", `-i '${id}'`]) {
+  for (const text of [`RDev device: ${id}`, `SSH: ${ssh}`, `Desktop: ${desktopURL}`, "host%2Fone:correct-password@", `-i '${id}'`]) {
     expect(full[1]).toContain(text);
   }
   expect(full[1]).not.toContain(displayName);

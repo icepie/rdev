@@ -29,6 +29,14 @@ tmp
 /clients
 /third_party
 
+# The server build embeds the NX viewer source from this directory.
+!/clients
+/clients/*
+!/clients/rdev-native
+/clients/rdev-native/*
+!/clients/rdev-native/web
+!/clients/rdev-native/web/**
+
 # Runtime data/secrets
 *.pem
 host_key
