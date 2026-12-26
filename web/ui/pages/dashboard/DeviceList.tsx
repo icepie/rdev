@@ -470,7 +470,7 @@ const DeviceRow = memo(function DeviceRow(props: DeviceProps & {
           )}
         </div>
       </TableCell>
-      <TableCell className="col-span-2 block whitespace-nowrap lg:table-cell">
+      <TableCell className="col-span-2 block whitespace-nowrap md:hidden lg:table-cell">
         <div className="inline-flex flex-wrap items-center gap-1.5 whitespace-nowrap">
           <Badge
             variant="outline"
@@ -492,7 +492,7 @@ const DeviceRow = memo(function DeviceRow(props: DeviceProps & {
         </div>
       </TableCell>
       <TableCell className="col-span-2 block whitespace-nowrap md:table-cell md:last:pr-4">
-        <div className="inline-flex w-full items-center justify-start gap-0.5 md:w-auto md:justify-end">
+        <div className="inline-flex w-full flex-wrap items-center justify-start gap-0.5 md:w-auto md:justify-end">
           <DeviceActions {...props} />
         </div>
       </TableCell>
@@ -515,9 +515,9 @@ function TableSpacer({ height }: { height: number }) {
   ) : null;
 }
 
-function gridColumns() {
-  const width = window.innerWidth;
-  return width >= 2100 ? 5 : width >= 1536 ? 4 : width >= 1280 ? 3 : width >= 768 ? 2 : 1;
+// Leave 320px per card plus the 12px row gap, even with the sidebar open.
+export function gridColumns(width: number) {
+  return Math.max(1, Math.min(5, Math.floor((width + 12) / 332)));
 }
 
 // Scroll the existing shell. Group grid cards by visual row so variable heights
@@ -525,7 +525,7 @@ function gridColumns() {
 export function DeviceList({ devices, copiedId, updatingDevices, grid, ...actions }: DeviceListProps) {
   const tableRef = useRef<HTMLTableSectionElement>(null);
   const gridRef = useRef<HTMLDivElement>(null);
-  const [columns, setColumns] = useState(gridColumns);
+  const [columns, setColumns] = useState(1);
   const [margin, setMargin] = useState(0);
   const stride = grid ? columns : 1;
   const count = Math.ceil(devices.length / stride);
@@ -546,13 +546,23 @@ export function DeviceList({ devices, copiedId, updatingDevices, grid, ...action
     const list = grid ? gridRef.current : tableRef.current;
     const scroller = list?.closest("main");
     const resize = () => {
-      setColumns(gridColumns());
+      if (grid && list) setColumns(gridColumns(list.clientWidth));
       if (virtual && list && scroller) {
         setMargin(list.getBoundingClientRect().top - scroller.getBoundingClientRect().top + scroller.scrollTop);
         rows.measure();
       }
     };
     resize();
+    if (grid && list && typeof ResizeObserver !== "undefined") {
+      let width = list.clientWidth;
+      const observer = new ResizeObserver(() => {
+        if (width === list.clientWidth) return;
+        width = list.clientWidth;
+        resize();
+      });
+      observer.observe(list);
+      return () => observer.disconnect();
+    }
     window.addEventListener("resize", resize);
     return () => window.removeEventListener("resize", resize);
   }, [grid, virtual, rows]);

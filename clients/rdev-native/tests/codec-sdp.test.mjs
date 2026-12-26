@@ -6,6 +6,7 @@ function makePc(offerSdp, failPredicate = null) {
   const calls = [];
   return {
     calls,
+    iceGatheringState: 'complete',
     async createOffer() {
       return { type: 'offer', sdp: offerSdp };
     },

@@ -88,6 +88,16 @@ jobs:
           swiftc -O -swift-version 5 -D RDEV_RELEASE -import-objc-header clients/rdev-native/quic/nx.h \
             "$RUNNER_TEMP/main.swift" "$RUNNER_TEMP/Version.swift" "$RUNNER_TEMP/nxquic.a" \
             -o rdev-native-darwin-arm64
+      - name: Prepare Developer ID signing
+        env:
+          MACOS_CERT_P12_BASE64: ${{ secrets.MACOS_CERT_P12_BASE64 }}
+          MACOS_CERT_PASSWORD: ${{ secrets.MACOS_CERT_PASSWORD }}
+          APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+          APPLE_API_KEY_P8: ${{ secrets.APPLE_API_KEY_P8 }}
+        run: scripts/ci/apple-signing-setup.sh
+      - name: Sign and notarize NX
+        run: scripts/ci/sign-darwin.sh rdev-native-darwin-arm64
       - uses: actions/upload-artifact@v7
         with:
           name: native-macos

@@ -725,7 +725,7 @@ export function DashboardPage() {
               </Button>
             )}
             {(devices.length > 0 || deviceQuery.length > 0) && (
-              <div className="relative min-w-0 flex-1 sm:w-64 sm:flex-none">
+              <div className="relative min-w-0 basis-full sm:w-64 sm:flex-none">
                 <Icon name="Search" className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" />
                 <Input
                   value={deviceQuery}
@@ -1301,8 +1301,8 @@ export function DashboardPage() {
       </Card>
 
       {/* Connection hints */}
-      <Card className="min-w-0 overflow-hidden">
-        <CardHeader className={cn("flex-row items-center justify-between gap-2 space-y-0 px-4 py-3", hintsOpen && "border-b border-border-seam")}>
+      <Card className="@container min-w-0 overflow-hidden">
+        <CardHeader className={cn("flex-row flex-wrap items-center justify-between gap-2 space-y-0 px-4 py-3", hintsOpen && "border-b border-border-seam")}>
           <CardTitle className="flex items-center gap-2 text-sm font-semibold">
             <Icon name="Terminal" className="size-4 text-muted-foreground" />
             <span>{t("index.hintsTitle")}</span>
@@ -1322,7 +1322,7 @@ export function DashboardPage() {
           </Button>
         </CardHeader>
         <DisclosureBody open={hintsOpen}>
-          <CardContent className="grid min-w-0 grid-cols-1 gap-5 p-4 md:grid-cols-2 xl:grid-cols-3 lg:p-5">
+          <CardContent className="grid min-w-0 grid-cols-1 gap-5 p-4 @min-[680px]:grid-cols-2 @min-[1060px]:grid-cols-3 lg:p-5">
           <HintSection
             icon="Terminal"
             title={t("index.sshTitle")}
