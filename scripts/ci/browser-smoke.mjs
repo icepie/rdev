@@ -334,7 +334,7 @@ try {
 
   await waitForValue('terminal ready frame', () => textFrames().some((frame) => frame.includes('"op":"ready"')));
 
-  await terminalPage.locator('.xterm-screen').first().click({ timeout: ACTION_TIMEOUT });
+  await terminalPage.locator('[data-pane]').first().click({ timeout: ACTION_TIMEOUT });
   await terminalPage.keyboard.type(`printf '%s\\n' ${MARKER}`);
   await terminalPage.keyboard.press('Enter');
   await waitForValue(`terminal echo of ${MARKER}`, () => binaryText().includes(MARKER), ACTION_TIMEOUT);
