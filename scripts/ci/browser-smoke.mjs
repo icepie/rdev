@@ -334,7 +334,10 @@ try {
 
   await waitForValue('terminal ready frame', () => textFrames().some((frame) => frame.includes('"op":"ready"')));
 
-  await terminalPage.locator('[data-pane] canvas').first().click({ timeout: ACTION_TIMEOUT, force: true });
+  const terminalCanvas = terminalPage.locator('[data-pane] canvas').first();
+  await terminalCanvas.waitFor({ state: 'visible', timeout: ACTION_TIMEOUT });
+  await terminalCanvas.focus();
+  await terminalCanvas.click({ timeout: ACTION_TIMEOUT, force: true });
   await terminalPage.keyboard.type(`printf '%s\\n' ${MARKER}`);
   await terminalPage.keyboard.press('Enter');
   await waitForValue(`terminal echo of ${MARKER}`, () => binaryText().includes(MARKER), ACTION_TIMEOUT);
