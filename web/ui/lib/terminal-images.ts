@@ -6,7 +6,7 @@
  * an absolutely-positioned layer over the terminal, everything else passes
  * through to term.write() where the ImageAddon handles SIXEL/IIP. */
 
-import type { Terminal } from "@xterm/xterm";
+import type { Terminal } from "restty/xterm";
 
 const ESC = "\x1b";
 const START = ESC + "_G";
@@ -302,8 +302,9 @@ export function createKittyImageWriter(
     const layer = ensureLayer(term);
     if (!layer) return;
     const cell = getCellSize(term);
-    const cursorX = term.buffer?.active?.cursorX ?? virtualCursor.col ?? 0;
-    const cursorY = term.buffer?.active?.cursorY ?? virtualCursor.row ?? 0;
+    const legacyBuffer = (term as unknown as { buffer?: { active?: { cursorX?: number; cursorY?: number } } }).buffer?.active;
+    const cursorX = legacyBuffer?.cursorX ?? virtualCursor.col ?? 0;
+    const cursorY = legacyBuffer?.cursorY ?? virtualCursor.row ?? 0;
     const img = document.createElement("img") as KittyImage;
     if (params.i || params.I) img.dataset.rdevKittyId = params.i || params.I;
     img.decoding = "async";

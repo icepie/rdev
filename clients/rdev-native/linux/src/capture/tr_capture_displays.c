@@ -167,6 +167,7 @@ static void disp_wl_scale(void *data, struct wl_output *o, int32_t factor) {
     }
 }
 
+#ifdef WL_OUTPUT_NAME_SINCE_VERSION
 static void disp_wl_name(void *data, struct wl_output *o, const char *name) {
     (void)o;
     wl_disp_entry_t *e = (wl_disp_entry_t *)data;
@@ -182,14 +183,17 @@ static void disp_wl_description(void *data, struct wl_output *o, const char *des
         snprintf(e->description, sizeof(e->description), "%s", desc);
     }
 }
+#endif
 
 static const struct wl_output_listener k_disp_wl_output_listener = {
     .geometry    = disp_wl_geometry,
     .mode        = disp_wl_mode,
     .done        = disp_wl_done,
     .scale       = disp_wl_scale,
+#ifdef WL_OUTPUT_NAME_SINCE_VERSION
     .name        = disp_wl_name,
     .description = disp_wl_description,
+#endif
 };
 
 static void disp_xdg_logical_position(void *data, struct zxdg_output_v1 *xo,
@@ -243,7 +247,12 @@ static void disp_registry_global(void *data, struct wl_registry *reg,
     wl_disp_probe_t *probe = (wl_disp_probe_t *)data;
     if (strcmp(iface, wl_output_interface.name) == 0) {
         if (probe->count < TR_MAX_OUTPUTS) {
-            uint32_t bind_ver = version < 4u ? version : 4u;
+#ifdef WL_OUTPUT_NAME_SINCE_VERSION
+            uint32_t max_ver = 4u;
+#else
+            uint32_t max_ver = 3u;
+#endif
+            uint32_t bind_ver = version < max_ver ? version : max_ver;
             wl_disp_entry_t *e = &probe->entries[probe->count++];
             memset(e, 0, sizeof(*e));
             e->global_name = name;

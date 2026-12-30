@@ -609,8 +609,8 @@ if [ "$RDEV_CLIENT" = "nx" ]; then
     [ -n "$RDEV_PASSWORD" ] && set -- "$@" --password "$RDEV_PASSWORD"
 elif [ "$RDEV_CLIENT" = "rs" ]; then
     set -- -s "$RDEV_SERVER"
-    [ -n "$RDEV_ID" ] && set -- "$@" -i "$RDEV_ID"
-    [ -n "$RDEV_PASSWORD" ] && set -- "$@" -p "$RDEV_PASSWORD"
+    [ -n "$RDEV_ID" ] && set -- "$@" "--id=$RDEV_ID"
+    [ -n "$RDEV_PASSWORD" ] && set -- "$@" "--password=$RDEV_PASSWORD"
     [ -n "$RDEV_SHELL" ] && set -- "$@" --shell "$RDEV_SHELL"
 else
     set -- -s "$RDEV_SERVER"

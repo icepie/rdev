@@ -1,4 +1,4 @@
-﻿# rdev-client one-click runner for Windows
+# rdev-client one-click runner for Windows
 # Compatible with: PowerShell 2.0+ (Win7/8/8.1/10/11)
 # Uses built-in Windows/.NET facilities; no OpenSSL or external verifier required.
 # Downloads and cached payloads are not authenticated by this script.
@@ -148,6 +148,10 @@ function Get-RDevLatestTag([string]$Server, [string]$Asset, [bool]$ServerOnly = 
     if ($ServerOnly) {
         throw 'Server-only mode could not resolve the latest release from the RDev server. Specify -Version if the server hosts this exact asset.'
     }
+    return Get-RDevGitHubAssetTag $Asset
+}
+
+function Get-RDevGitHubAssetTag([string]$Asset) {
     for ($Page = 1; ; $Page++) {
         $Releases = @(ConvertFrom-RDevJson (Get-RDevText "https://api.github.com/repos/$script:Repo/releases?per_page=100&page=$Page"))
         foreach ($Release in $Releases) {
@@ -474,6 +478,7 @@ function global:RDev {
         }
     }
     # Downloads and cache must use the same immutable, asset-specific release.
+    $AutoVersion = -not [bool]$Version
     $ResolvedTag = $Tag
     $SafeTag = Convert-RDevSafeName $Tag
     $CacheBase = Join-Path $env:TEMP 'rdev-cache'
@@ -563,7 +568,42 @@ function global:RDev {
         }
     }
 
+    if (-not $OK -and $AutoVersion -and -not $ServerOnly) {
+        # A server can briefly return a stale asset tag after a GitHub release
+        # changes. Re-resolve from GitHub before giving up on an automatic
+        # version, instead of retrying the same 404 URL forever.
+        try {
+            $FallbackTag = Get-RDevGitHubAssetTag $Asset
+            if ($FallbackTag -and $FallbackTag -ne $Tag) {
+                $FallbackUrl = "$Base/download/$FallbackTag/$Asset"
+                Write-Host "  Retrying exact asset from GitHub ($FallbackTag)..." -ForegroundColor DarkGray
+                if (Dl $FallbackUrl $OutPath) {
+                    if (Test-RDevPackage $OutPath $PackageKind) {
+                        $OK = $true
+                        $Tag = $FallbackTag
+                        $ResolvedTag = $FallbackTag
+                        Write-Host "  OK via GitHub exact-asset fallback" -ForegroundColor Green
+                    }
+                }
+                if (-not $OK) { Remove-Item $OutPath -Force -EA SilentlyContinue }
+            }
+        } catch {
+            Write-Host "  GitHub exact-asset fallback unavailable: $($_.Exception.Message)" -ForegroundColor DarkGray
+        }
+    }
+
     if (-not $OK) { throw 'No source supplied a usable release package. Check the server address, version, network or mirror settings.' }
+    if ($ResolvedTag -ne $SafeTag) {
+        $SafeTag = Convert-RDevSafeName $ResolvedTag
+        if ($Client -eq 'nx') {
+            $CacheKey = "nx-$SafeTag-windows-$Arch-$(Convert-RDevSafeName $Asset)"
+        } elseif ($Client -eq 'rs') {
+            $CacheKey = "rs-$SafeTag-windows-$Arch-$(Convert-RDevSafeName $Asset)"
+        } else {
+            $CacheKey = "go-$SafeTag-windows-$Arch-$(Convert-RDevSafeName $Asset)"
+        }
+        $CacheDir = Join-Path $CacheBase $CacheKey
+    }
     Publish-RDevCache $OutPath $CacheDir
     }
 
@@ -585,12 +625,17 @@ function global:RDev {
         $A = @("--server", $Server)
         if ($Id)      { $A += @("--id", $Id) }
         if ($Password) { $A += @("--password", $Password) }
+    } elseif ($Client -eq 'rs') {
+        $A = @("-s", $Server)
+        if ($Id)       { $A += "--id=$Id" }
+        if ($Password) { $A += "--password=$Password" }
+        if ($Shell)    { $A += @("--shell", $Shell) }
     } else {
         $A = @("-s", $Server)
         if ($Id)       { $A += @("-i", $Id) }
-        if ($Password)  { $A += @("-p", $Password) }
-        if ($Shell)     { if ($Client -eq 'rs') { $A += @("--shell", $Shell) } else { $A += @("-S", $Shell) } }
-        if ($SshPort -and $Client -ne 'rs')   { $A += @("--ssh-port", $SshPort) }
+        if ($Password) { $A += @("-p", $Password) }
+        if ($Shell)    { $A += @("-S", $Shell) }
+        if ($SshPort)  { $A += @("--ssh-port", $SshPort) }
     }
     if (-not $Gui -and $env:RDEV_GUI -ne '1') { $A += "--no-gui" }
 

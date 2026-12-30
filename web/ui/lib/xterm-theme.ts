@@ -1,4 +1,4 @@
-import type { ITheme } from "@xterm/xterm";
+export type ITheme = Record<string, string>;
 
 /* Theme-aware xterm colors (CSS vars → rgb via a probe element, since
  * xterm's color parser does not understand oklch/color-mix). Shared by the

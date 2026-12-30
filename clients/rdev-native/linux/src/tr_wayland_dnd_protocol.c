@@ -233,6 +233,7 @@ static void out_scale(void *data, struct wl_output *output, int32_t factor) {
     if (factor > 0) o->scale = factor;
 }
 
+#ifdef WL_OUTPUT_NAME_SINCE_VERSION
 static void out_name(void *data, struct wl_output *output, const char *name) {
     dnd_output_t *o = (dnd_output_t *)data;
     (void)output;
@@ -242,14 +243,17 @@ static void out_name(void *data, struct wl_output *output, const char *name) {
 static void out_description(void *data, struct wl_output *output, const char *desc) {
     (void)data; (void)output; (void)desc;
 }
+#endif
 
 static const struct wl_output_listener g_out_listener = {
     .geometry    = out_geometry,
     .mode        = out_mode,
     .done        = out_done,
     .scale       = out_scale,
+#ifdef WL_OUTPUT_NAME_SINCE_VERSION
     .name        = out_name,
     .description = out_description,
+#endif
 };
 
 static void ls_configure(void *data, struct zwlr_layer_surface_v1 *ls,
@@ -302,7 +306,12 @@ static void reg_global(void *data, struct wl_registry *reg, uint32_t name,
         ctx->vptr_mgr_ver = bind_ver;
     } else if (strcmp(iface, wl_output_interface.name) == 0 &&
                ctx->output_count < TR_DND_MAX_OUTPUTS) {
-        uint32_t bind_ver = ver < 4 ? ver : 4;
+#ifdef WL_OUTPUT_NAME_SINCE_VERSION
+        uint32_t max_ver = 4;
+#else
+        uint32_t max_ver = 3;
+#endif
+        uint32_t bind_ver = ver < max_ver ? ver : max_ver;
         dnd_output_t *o = &ctx->outputs[ctx->output_count];
         memset(o, 0, sizeof(*o));
         o->scale = 1;

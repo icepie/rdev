@@ -40,6 +40,7 @@ static void output_handle_scale(void *data, struct wl_output *o, int32_t factor)
     (void)data; (void)o; (void)factor;
 }
 
+#ifdef WL_OUTPUT_NAME_SINCE_VERSION
 static void output_handle_name(void *data, struct wl_output *o, const char *name) {
     (void)o;
     tr_input_output_t *entry = (tr_input_output_t *)data;
@@ -53,14 +54,17 @@ static void output_handle_name(void *data, struct wl_output *o, const char *name
 static void output_handle_description(void *data, struct wl_output *o, const char *desc) {
     (void)data; (void)o; (void)desc;
 }
+#endif
 
 static const struct wl_output_listener k_output_listener = {
     .geometry    = output_handle_geometry,
     .mode        = output_handle_mode,
     .done        = output_handle_done,
     .scale       = output_handle_scale,
+#ifdef WL_OUTPUT_NAME_SINCE_VERSION
     .name        = output_handle_name,
     .description = output_handle_description,
+#endif
 };
 
 static void xdg_output_handle_logical_position(void *data, struct zxdg_output_v1 *xo,
@@ -115,7 +119,12 @@ void tr_input_bind_output_locked(struct tr_input *in, struct wl_registry *regist
                                  uint32_t name, uint32_t version) {
     for (size_t i = 0; i < TR_INPUT_MAX_OUTPUTS; ++i) {
         if (!in->outputs[i].in_use) {
-            uint32_t v = version < 4u ? version : 4u;
+#ifdef WL_OUTPUT_NAME_SINCE_VERSION
+            uint32_t max_ver = 4u;
+#else
+            uint32_t max_ver = 3u;
+#endif
+            uint32_t v = version < max_ver ? version : max_ver;
             tr_input_output_t *e = &in->outputs[i];
             memset(e, 0, sizeof(*e));
             e->in_use = true;

@@ -1,4 +1,4 @@
-cmake_minimum_required(VERSION 3.20)
+cmake_minimum_required(VERSION 3.18)
 project(TailRemoteLinux LANGUAGES C)
 
 set(CMAKE_C_STANDARD 11)
@@ -18,14 +18,13 @@ if((CMAKE_C_COMPILER_ID STREQUAL "GNU" AND CMAKE_C_COMPILER_VERSION VERSION_GREA
 endif()
 check_linker_flag(C "-Wl,-z,pack-relative-relocs" TR_HAVE_LD_PACK_REL)
 
-# Reuse shared pure-C11 TailRTC with system OpenSSL 3
+# Reuse shared pure-C11 TailRTC (system OpenSSL 3 by default, or static Mbed TLS for portable release binaries)
 set(TAILRTC_BUILD_TESTS OFF CACHE BOOL "" FORCE)
-set(TAILRTC_CRYPTO_BACKEND "openssl" CACHE STRING "" FORCE)
+set(TAILRTC_CRYPTO_BACKEND "openssl" CACHE STRING "Crypto/DTLS backend for TailRTC: openssl or mbedtls")
 set(TAILRTC_DTLS_SERVER_ONLY ON CACHE BOOL "" FORCE)
 add_subdirectory("${CMAKE_CURRENT_SOURCE_DIR}/../tailrtc" "${CMAKE_CURRENT_BINARY_DIR}/tailrtc")
 
 find_package(PkgConfig REQUIRED)
-find_package(OpenSSL REQUIRED)
 pkg_check_modules(WAYLAND_CLIENT REQUIRED IMPORTED_TARGET wayland-client)
 pkg_check_modules(WAYLAND_SERVER QUIET IMPORTED_TARGET wayland-server)
 pkg_check_modules(WAYLAND_PROTOCOLS REQUIRED wayland-protocols)
@@ -239,10 +238,10 @@ target_link_libraries(rdev-client-nx PRIVATE
   tailrtc
   tailopus
   tailhttp
-  OpenSSL::Crypto
   PkgConfig::WAYLAND_CLIENT
   dl
   pthread
+  rt
   m
 )
 if(TAILREMOTE_ENABLE_X11)
@@ -257,8 +256,16 @@ if(TAILREMOTE_ENABLE_X11)
   target_link_libraries(rdev-client-nx PRIVATE PkgConfig::X11DEPS)
 endif()
 if(PIPEWIRE_FOUND)
+  target_sources(rdev-client-nx PRIVATE src/util/tr_pipewire_dl.c)
   target_compile_definitions(rdev-client-nx PRIVATE TAILREMOTE_HAS_PIPEWIRE=1)
-  target_link_libraries(rdev-client-nx PRIVATE PkgConfig::PIPEWIRE)
+  target_include_directories(rdev-client-nx SYSTEM PRIVATE ${PIPEWIRE_INCLUDE_DIRS})
+  target_compile_options(rdev-client-nx PRIVATE ${PIPEWIRE_CFLAGS_OTHER})
+  set_source_files_properties(
+    src/capture/tr_capture_pipewire.c
+    src/capture/tr_capture_pipewire_cursor.c
+    src/tr_audio_pipewire.c
+    PROPERTIES COMPILE_OPTIONS "-Wno-missing-field-initializers"
+  )
 endif()
 if(SYSTEMD_FOUND)
   target_compile_definitions(rdev-client-nx PRIVATE TAILREMOTE_HAS_SDBUS=1)
@@ -522,8 +529,10 @@ if(BUILD_TESTING)
     m
   )
   if(PIPEWIRE_FOUND)
+    target_sources(test_portal_pipewire PRIVATE src/util/tr_pipewire_dl.c)
     target_compile_definitions(test_portal_pipewire PRIVATE TAILREMOTE_HAS_PIPEWIRE=1)
-    target_link_libraries(test_portal_pipewire PRIVATE PkgConfig::PIPEWIRE)
+    target_include_directories(test_portal_pipewire SYSTEM PRIVATE ${PIPEWIRE_INCLUDE_DIRS})
+    target_compile_options(test_portal_pipewire PRIVATE ${PIPEWIRE_CFLAGS_OTHER})
   endif()
   if(SYSTEMD_FOUND)
     target_compile_definitions(test_portal_pipewire PRIVATE TAILREMOTE_HAS_SDBUS=1)

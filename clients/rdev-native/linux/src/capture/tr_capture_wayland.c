@@ -146,6 +146,7 @@ static void output_handle_done(void *data, struct wl_output *o) {
 static void output_handle_scale(void *data, struct wl_output *o, int32_t factor) {
     (void)data; (void)o; (void)factor;
 }
+#ifdef WL_OUTPUT_NAME_SINCE_VERSION
 static void output_handle_name(void *data, struct wl_output *o, const char *name) {
     (void)o;
     wl_output_entry_t *entry = (wl_output_entry_t *)data;
@@ -156,14 +157,17 @@ static void output_handle_name(void *data, struct wl_output *o, const char *name
 static void output_handle_description(void *data, struct wl_output *o, const char *desc) {
     (void)data; (void)o; (void)desc;
 }
+#endif
 
 static const struct wl_output_listener k_output_listener = {
     .geometry    = output_handle_geometry,
     .mode        = output_handle_mode,
     .done        = output_handle_done,
     .scale       = output_handle_scale,
+#ifdef WL_OUTPUT_NAME_SINCE_VERSION
     .name        = output_handle_name,
     .description = output_handle_description,
+#endif
 };
 
 static void xdg_output_handle_logical_position(void *data, struct zxdg_output_v1 *xo,
@@ -304,7 +308,12 @@ static void registry_handle_global(void *data, struct wl_registry *reg,
             }
         }
         if (e) {
-            uint32_t bind_ver = version < 4 ? version : 4;
+#ifdef WL_OUTPUT_NAME_SINCE_VERSION
+            uint32_t max_ver = 4;
+#else
+            uint32_t max_ver = 3;
+#endif
+            uint32_t bind_ver = version < max_ver ? version : max_ver;
             memset(e, 0, sizeof(*e));
             e->cap = cap;
             e->global_name = name;

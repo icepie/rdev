@@ -10,12 +10,7 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 import { useSearchParams } from "react-router-dom";
-import { Terminal as XTerm } from "@xterm/xterm";
-import { FitAddon } from "@xterm/addon-fit";
-import { WebLinksAddon } from "@xterm/addon-web-links";
-import { WebglAddon } from "@xterm/addon-webgl";
-import { ImageAddon } from "@xterm/addon-image";
-import "@xterm/xterm/css/xterm.css";
+import { Terminal as XTerm, FitAddon, WebLinksAddon, WebglAddon, ImageAddon } from "../lib/restty-terminal";
 import { useI18n } from "../lib/i18n";
 import { useDevices } from "../lib/devices";
 import {

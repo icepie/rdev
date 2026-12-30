@@ -10,10 +10,21 @@
 #ifdef TAILREMOTE_HAS_PIPEWIRE
 #include <spa/buffer/buffer.h>
 #include <spa/buffer/meta.h>
+#if defined(__has_include)
+#if __has_include(<spa/param/buffers.h>)
 #include <spa/param/buffers.h>
+#endif
+#endif
 #include <spa/param/param.h>
 #include <spa/param/video/format-utils.h>
 #include <spa/pod/builder.h>
+
+#ifndef SPA_POD_PROP_FLAG_MANDATORY
+#define SPA_POD_PROP_FLAG_MANDATORY (1u << 3)
+#endif
+#ifndef SPA_POD_PROP_FLAG_DONT_FIXATE
+#define SPA_POD_PROP_FLAG_DONT_FIXATE (1u << 4)
+#endif
 
 static const struct spa_pod *add_shm_format_pod(struct spa_pod_builder *b,
                                                 bool fixed_size,

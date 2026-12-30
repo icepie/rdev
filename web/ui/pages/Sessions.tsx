@@ -8,12 +8,7 @@ import {
 } from "react";
 import { useSearchParams } from "react-router-dom";
 import { MobileNavContext } from "../shell/AppShell";
-import { Terminal } from "@xterm/xterm";
-import { FitAddon } from "@xterm/addon-fit";
-import { WebLinksAddon } from "@xterm/addon-web-links";
-import { WebglAddon } from "@xterm/addon-webgl";
-import { ImageAddon } from "@xterm/addon-image";
-import "@xterm/xterm/css/xterm.css";
+import { Terminal, FitAddon, WebLinksAddon, WebglAddon, ImageAddon } from "../lib/restty-terminal";
 import { useI18n } from "../lib/i18n";
 import {
   apiJSON,
@@ -222,8 +217,8 @@ function createKittyWriter(term: Terminal): KittyWriter {
     const layer = ensureLayer();
     if (!layer) return;
     const cell = getCellSize();
-    const cursorX = term.buffer?.active?.cursorX ?? virtualCursor.col ?? 0;
-    const cursorY = term.buffer?.active?.cursorY ?? virtualCursor.row ?? 0;
+    const cursorX = virtualCursor.col ?? 0;
+    const cursorY = virtualCursor.row ?? 0;
     const img = document.createElement("img");
     if (params.i || params.I) img.dataset.rdevKittyId = params.i || params.I;
     img.decoding = "async";

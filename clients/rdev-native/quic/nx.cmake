@@ -26,6 +26,7 @@ function(nx_link_quic target)
       -trimpath -buildmode=c-archive -o "${archive}" ./clients/rdev-native/quic
     DEPENDS "${NX_ROOT}/internal/deviceidentity/identity.go"
       "${NX_ROOT}/clients/rdev-native/quic/identity.go"
+      "${NX_ROOT}/clients/rdev-native/quic/crypto.go"
       "${NX_ROOT}/clients/rdev-native/quic/io.go"
       "${NX_ROOT}/clients/rdev-native/quic/telemetry.go"
       ${telemetry_sources}

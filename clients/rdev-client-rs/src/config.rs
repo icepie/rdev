@@ -19,18 +19,31 @@ pub struct Args {
     )]
     pub server: String,
 
-    #[arg(short = 'i', long = "id", env = "RDEV_ID", default_value = "")]
+    #[arg(
+        short = 'i',
+        long = "id",
+        env = "RDEV_ID",
+        default_value = "",
+        allow_hyphen_values = true
+    )]
     pub id: String,
 
     /// Device label, independent of the stable ID (defaults to hostname).
-    #[arg(long = "display-name", env = "RDEV_DISPLAY_NAME", default_value = "", value_parser = parse_display_name)]
+    #[arg(
+        long = "display-name",
+        env = "RDEV_DISPLAY_NAME",
+        default_value = "",
+        allow_hyphen_values = true,
+        value_parser = parse_display_name
+    )]
     pub display_name: String,
 
     #[arg(
         short = 'p',
         long = "password",
         env = "RDEV_PASSWORD",
-        default_value = ""
+        default_value = "",
+        allow_hyphen_values = true
     )]
     pub password: String,
 
@@ -275,6 +288,39 @@ mod tests {
             assert_eq!(args.display_name, expected);
             assert_eq!(args.id, "stable-device");
         }
+    }
+
+    #[test]
+    fn accepts_hyphen_leading_password_and_id() {
+        let args = Args::try_parse_from([
+            "rdev-client-rs",
+            "-s",
+            "wss://r.example.com",
+            "-i",
+            "-device-1",
+            "-p",
+            "-7PtkiCXNqdV7Z71",
+            "--display-name",
+            "-workstation",
+            "--no-gui",
+        ])
+        .unwrap();
+        assert_eq!(args.id, "-device-1");
+        assert_eq!(args.password, "-7PtkiCXNqdV7Z71");
+        assert_eq!(args.display_name, "-workstation");
+        assert!(args.no_gui);
+
+        let eq_args = Args::try_parse_from([
+            "rdev-client-rs",
+            "-s",
+            "wss://r.example.com",
+            "--id=-device-2",
+            "--password=-7PtkiCXNqdV7Z71",
+            "--no-gui",
+        ])
+        .unwrap();
+        assert_eq!(eq_args.id, "-device-2");
+        assert_eq!(eq_args.password, "-7PtkiCXNqdV7Z71");
     }
 
     #[test]

@@ -25,6 +25,13 @@ char *nx_telemetry_profile(uint64_t id);
 char *nx_telemetry_collect(uint64_t id, int interval_ms, int detail);
 char *nx_telemetry_inspect(uint64_t id, const char *action, int32_t pid, const char *request_id);
 void nx_telemetry_free(char *value);
+int nx_random_bytes(void *out, size_t size);
+uint64_t nx_sha256_open(void);
+void nx_sha256_update(uint64_t id, const void *data, size_t size);
+int nx_sha256_final(uint64_t id, void *digest32);
+int nx_ed25519_verify(const void *pub, size_t pub_len,
+                      const void *data, size_t data_len,
+                      const void *sig, size_t sig_len);
 #ifdef __cplusplus
 }
 #endif

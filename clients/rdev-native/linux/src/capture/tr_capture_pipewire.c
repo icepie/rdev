@@ -18,10 +18,21 @@
 #include <pipewire/pipewire.h>
 #include <spa/buffer/buffer.h>
 #include <spa/buffer/meta.h>
+#if defined(__has_include)
+#if __has_include(<spa/param/buffers.h>)
 #include <spa/param/buffers.h>
+#endif
+#endif
 #include <spa/param/param.h>
 #include <spa/param/video/format-utils.h>
 #include <spa/pod/builder.h>
+
+#ifndef SPA_POD_PROP_FLAG_MANDATORY
+#define SPA_POD_PROP_FLAG_MANDATORY (1u << 3)
+#endif
+#ifndef SPA_POD_PROP_FLAG_DONT_FIXATE
+#define SPA_POD_PROP_FLAG_DONT_FIXATE (1u << 4)
+#endif
 
 _Static_assert((uint32_t)TR_PW_SPA_FMT_RGBX == (uint32_t)SPA_VIDEO_FORMAT_RGBx, "SPA RGBx mismatch");
 _Static_assert((uint32_t)TR_PW_SPA_FMT_BGRX == (uint32_t)SPA_VIDEO_FORMAT_BGRx, "SPA BGRx mismatch");

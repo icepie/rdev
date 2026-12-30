@@ -95,9 +95,19 @@ function clientFlavorFromVersion(version?: string): ClientFlavor {
 
 function randomPassword(): string {
   const alphabet =
-    "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
-  const bytes = crypto.getRandomValues(new Uint8Array(16));
-  return Array.from(bytes, (byte) => alphabet[byte & 63]).join("");
+    "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
+  const max = Math.floor(256 / alphabet.length) * alphabet.length;
+  let out = "";
+  while (out.length < 16) {
+    const bytes = crypto.getRandomValues(new Uint8Array(24));
+    for (const byte of bytes) {
+      if (byte < max) {
+        out += alphabet[byte % alphabet.length];
+        if (out.length === 16) break;
+      }
+    }
+  }
+  return out;
 }
 
 /* ── Copy buttons with transient check feedback ── */

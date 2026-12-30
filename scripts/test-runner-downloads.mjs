@@ -46,7 +46,9 @@ for (const client of ['go', 'rs']) {
     const f = fixture(client);
     try {
       let result = f.run(); assert.equal(result.status, 0, result.stderr);
-      const expected = ['-s', 'ws://fixture.test:8080', '-i', 'device with spaces', '-p', 'semi;quote"', client === 'rs' ? '--shell' : '-S', '/a shell', ...(client === 'rs' ? [] : ['--ssh-port', '2200']), '--no-gui'];
+      const expected = client === 'rs'
+        ? ['-s', 'ws://fixture.test:8080', '--id=device with spaces', '--password=semi;quote"', '--shell', '/a shell', '--no-gui']
+        : ['-s', 'ws://fixture.test:8080', '-i', 'device with spaces', '-p', 'semi;quote"', '-S', '/a shell', '--ssh-port', '2200', '--no-gui'];
       assert.deepEqual(readFileSync(f.output, 'utf8').trimEnd().split('\n'), expected);
       assert.ok(!readFileSync(join(f.root, 'requests'), 'utf8').includes('.sig'));
       writeFileSync(join(f.root, 'offline'), '');
@@ -115,10 +117,9 @@ for (const client of ['go', 'rs']) {
       rmSync(probe);
       let result = f.run({ TMPDIR: blocked });
       assert.equal(result.status, 0, result.stderr);
-      assert.deepEqual(readFileSync(f.output, 'utf8').trimEnd().split('\n'), [
-        '-s', 'ws://fixture.test:8080', '-i', 'device with spaces', '-p', 'semi;quote"',
-        client === 'rs' ? '--shell' : '-S', '/a shell', ...(client === 'rs' ? [] : ['--ssh-port', '2200']), '--no-gui',
-      ]);
+      assert.deepEqual(readFileSync(f.output, 'utf8').trimEnd().split('\n'), client === 'rs'
+        ? ['-s', 'ws://fixture.test:8080', '--id=device with spaces', '--password=semi;quote"', '--shell', '/a shell', '--no-gui']
+        : ['-s', 'ws://fixture.test:8080', '-i', 'device with spaces', '-p', 'semi;quote"', '-S', '/a shell', '--ssh-port', '2200', '--no-gui']);
       assert.deepEqual(readdirSync(blocked), [], 'Rejected work directories must be cleaned');
       const fallback = join(f.home, '.cache', 'rdev');
       assert.deepEqual(readdirSync(fallback), ['rdev-cache'], 'Executed runtime must be cleaned');
@@ -147,6 +148,17 @@ test('termux prefix selects the android asset when uname lacks -o', () => {
     f.close();
   }
 });
+
+  test('rs: passes hyphen-leading password and id with equals syntax', () => {
+    const f = fixture('rs');
+    try {
+      const result = f.run({}, ['-i', '-dev1', '-p', '-7PtkiCXNqdV7Z71']);
+      assert.equal(result.status, 0, result.stderr);
+      assert.deepEqual(readFileSync(f.output, 'utf8').trimEnd().split('\n'), [
+        '-s', 'ws://fixture.test:8080', '--id=-dev1', '--password=-7PtkiCXNqdV7Z71', '--shell', '/a shell', '--no-gui',
+      ]);
+    } finally { f.close(); }
+  });
 
 for (const client of ['go', 'rs']) {
   test(`macOS ${client}: server-only resolves the latest tag for the selected asset`, () => {

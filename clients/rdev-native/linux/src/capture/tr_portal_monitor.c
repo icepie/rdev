@@ -217,6 +217,7 @@ static void mon_wl_scale(void *data, struct wl_output *o, int32_t factor) {
     (void)data; (void)o; (void)factor;
 }
 
+#ifdef WL_OUTPUT_NAME_SINCE_VERSION
 static void mon_wl_name(void *data, struct wl_output *o, const char *name) {
     (void)o;
     wl_mon_entry_t *e = (wl_mon_entry_t *)data;
@@ -228,14 +229,17 @@ static void mon_wl_name(void *data, struct wl_output *o, const char *name) {
 static void mon_wl_description(void *data, struct wl_output *o, const char *desc) {
     (void)data; (void)o; (void)desc;
 }
+#endif
 
 static const struct wl_output_listener k_mon_wl_output_listener = {
     .geometry    = mon_wl_geometry,
     .mode        = mon_wl_mode,
     .done        = mon_wl_done,
     .scale       = mon_wl_scale,
+#ifdef WL_OUTPUT_NAME_SINCE_VERSION
     .name        = mon_wl_name,
     .description = mon_wl_description,
+#endif
 };
 
 static void mon_xdg_logical_position(void *data, struct zxdg_output_v1 *xo,
@@ -305,7 +309,12 @@ static void mon_registry_global(void *data, struct wl_registry *reg,
     if (strcmp(iface, wl_output_interface.name) == 0) {
         for (int i = 0; i < TR_PORTAL_MAX_OUTPUTS; ++i) {
             if (!mon->entries[i].used) {
-                uint32_t bind_ver = version < 4u ? version : 4u;
+#ifdef WL_OUTPUT_NAME_SINCE_VERSION
+                uint32_t max_ver = 4u;
+#else
+                uint32_t max_ver = 3u;
+#endif
+                uint32_t bind_ver = version < max_ver ? version : max_ver;
                 wl_mon_entry_t *e = &mon->entries[i];
                 memset(e, 0, sizeof(*e));
                 e->mon = mon;

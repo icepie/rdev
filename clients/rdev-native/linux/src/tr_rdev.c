@@ -13,12 +13,6 @@
 #include <net/if.h>
 #include <netdb.h>
 #include <netinet/in.h>
-#ifdef __APPLE__
-#include <CommonCrypto/CommonDigest.h>
-#else
-#include <openssl/evp.h>
-#include <openssl/rand.h>
-#endif
 #include <poll.h>
 #include <pthread.h>
 #include <signal.h>
@@ -434,11 +428,7 @@ static int rd_ws_read(rd_ws_t *ws, int timeout_ms, unsigned char **out, size_t *
 static bool rd_random_hex(size_t bytes, char *out) {
     unsigned char buf[64];
     if (bytes > sizeof(buf)) return false;
-#ifdef __APPLE__
-    arc4random_buf(buf, bytes);
-#else
-    if (RAND_bytes(buf, (int)bytes) != 1) return false;
-#endif
+    if (nx_random_bytes(buf, bytes) != 1) return false;
     static const char hex[] = "0123456789abcdef";
     for (size_t i = 0; i < bytes; ++i) {
         out[i * 2] = hex[buf[i] >> 4];
@@ -1721,9 +1711,8 @@ static const char *rd_base_name(const char *path) {
 
 static bool rd_sha256_fd(int fd, int64_t limit, char out[65]) {
     if (lseek(fd, 0, SEEK_SET) < 0) return false;
-#ifdef __APPLE__
-    CC_SHA256_CTX ctx;
-    CC_SHA256_Init(&ctx);
+    uint64_t h = nx_sha256_open();
+    if (!h) return false;
     bool ok = true;
     unsigned char buf[65536];
     int64_t total = 0;
@@ -1734,7 +1723,7 @@ static bool rd_sha256_fd(int fd, int64_t limit, char out[65]) {
         ssize_t n = read(fd, buf, want);
         if (n > 0) {
             total += n;
-            CC_SHA256_Update(&ctx, buf, (CC_LONG)n);
+            nx_sha256_update(h, buf, (size_t)n);
             continue;
         }
         if (n < 0 && errno == EINTR) continue;
@@ -1742,34 +1731,11 @@ static bool rd_sha256_fd(int fd, int64_t limit, char out[65]) {
         break;
     }
     unsigned char digest[32];
-    if (ok) CC_SHA256_Final(digest, &ctx);
-#else
-    EVP_MD_CTX *ctx = EVP_MD_CTX_new();
-    if (!ctx) return false;
-    bool ok = EVP_DigestInit_ex(ctx, EVP_sha256(), NULL) == 1;
-    unsigned char buf[65536];
-    int64_t total = 0;
-    while (ok) {
-        size_t want = sizeof(buf);
-        if (limit >= 0 && total >= limit) break;
-        if (limit >= 0 && (int64_t)want > limit - total) want = (size_t)(limit - total);
-        ssize_t n = read(fd, buf, want);
-        if (n > 0) {
-            total += n;
-            if (EVP_DigestUpdate(ctx, buf, (size_t)n) != 1) ok = false;
-            continue;
-        }
-        if (n < 0 && errno == EINTR) continue;
-        if (n < 0) ok = false;
-        break;
+    if (!ok) {
+        nx_sha256_final(h, NULL);
+        return false;
     }
-    unsigned char digest[EVP_MAX_MD_SIZE];
-    unsigned int digest_len = 0;
-    if (ok) ok = EVP_DigestFinal_ex(ctx, digest, &digest_len) == 1 && digest_len >= 32;
-    EVP_MD_CTX_free(ctx);
-    if (!ok) return false;
-#endif
-    if (!ok) return false;
+    if (nx_sha256_final(h, digest) != 1) return false;
     static const char hex[] = "0123456789abcdef";
     for (size_t i = 0; i < 32; ++i) {
         out[i * 2] = hex[digest[i] >> 4];
@@ -2870,14 +2836,7 @@ static bool rd_verify_update_signature(const unsigned char *data, size_t len,
     unsigned char pub[32], sig[64];
     if (rd_b64_decode(pub_b64, pub, sizeof(pub)) != 32) return false;
     if (rd_b64_decode(sig_b64, sig, sizeof(sig)) != 64) return false;
-    EVP_PKEY *pkey = EVP_PKEY_new_raw_public_key(EVP_PKEY_ED25519, NULL, pub, sizeof(pub));
-    EVP_MD_CTX *ctx = EVP_MD_CTX_new();
-    bool ok = pkey && ctx &&
-              EVP_DigestVerifyInit(ctx, NULL, NULL, NULL, pkey) == 1 &&
-              EVP_DigestVerify(ctx, sig, sizeof(sig), data, len) == 1;
-    EVP_MD_CTX_free(ctx);
-    EVP_PKEY_free(pkey);
-    return ok;
+    return nx_ed25519_verify(pub, sizeof(pub), data, len, sig, sizeof(sig)) == 1;
 }
 
 static char *rd_update_base_url(tr_rdev_t *rdev, const char *override) {

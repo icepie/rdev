@@ -11,7 +11,7 @@ MBEDTLS_TARBALL="mbedtls-${MBEDTLS_VERSION}.tar.bz2"
 MBEDTLS_URL="https://github.com/Mbed-TLS/mbedtls/releases/download/mbedtls-${MBEDTLS_VERSION}/${MBEDTLS_TARBALL}"
 MBEDTLS_SHA256="ec35b18a6c593cf98c3e30db8b98ff93e8940a8c4e690e66b41dfc011d678110"
 
-DEPS_DIR="$TAILRTC_DIR/.deps"
+DEPS_DIR="${TAILRTC_DEPS_DIR:-$TAILRTC_DIR/.deps}"
 CACHE_DIR="$DEPS_DIR/cache"
 SRC_PARENT="$DEPS_DIR/src"
 SRC_DIR="$SRC_PARENT/mbedtls-${MBEDTLS_VERSION}"
@@ -102,7 +102,11 @@ if [[ "$(uname -s)" == "Darwin" && -d "$APPLE_ALT_DIR" ]]; then
     cp "$APPLE_ALT_DIR"/*.h "$SRC_DIR/include/mbedtls/"
 fi
 
-C_FLAGS="-Oz -ffunction-sections -fdata-sections -fno-unwind-tables -fno-asynchronous-unwind-tables -fvisibility=hidden -DNDEBUG"
+OPT_FLAG="-Os"
+if "${CC:-cc}" -Oz -x c -c /dev/null -o /dev/null >/dev/null 2>&1; then
+    OPT_FLAG="-Oz"
+fi
+C_FLAGS="${OPT_FLAG} -ffunction-sections -fdata-sections -fno-unwind-tables -fno-asynchronous-unwind-tables -fvisibility=hidden -DNDEBUG"
 EXTRA_CMAKE_ARGS=()
 if [[ "$(uname -s)" == "Darwin" ]]; then
     C_FLAGS+=" -flto=thin"

@@ -23,18 +23,56 @@ jobs:
       - uses: actions/setup-go@v6
         with:
           go-version-file: go.mod
-      - name: Install build dependencies
+      - name: Build portable Linux NX binary in Debian 11
         run: |
-          sudo apt-get update
-          sudo apt-get install -y cmake ninja-build pkg-config libssl-dev \
-            libwayland-dev wayland-protocols libpipewire-0.3-dev libsystemd-dev \
-            libei-dev libxkbcommon-dev libx11-dev libxext-dev libxtst-dev \
-            libxrandr-dev libxfixes-dev libxdamage-dev
-      - name: Build
+          GOROOT_DIR="$(go env GOROOT)"
+          GOMODCACHE_DIR="$(go env GOMODCACHE)"
+          mkdir -p "$GOMODCACHE_DIR"
+          docker run --rm \
+            -v "$PWD:/work" \
+            -v "$GOROOT_DIR:/usr/local/go:ro" \
+            -v "$GOMODCACHE_DIR:/go/pkg/mod" \
+            -w /work \
+            -e DEBIAN_FRONTEND=noninteractive \
+            -e GOMODCACHE=/go/pkg/mod \
+            -e TAILRTC_DEPS_DIR=/tmp/tailrtc-deps \
+            -e TAILRTC_MBEDTLS_PREFIX=/tmp/mbedtls-min \
+            -e HOST_UID="$(id -u)" \
+            -e HOST_GID="$(id -g)" \
+            -e PATH="/usr/local/go/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin" \
+            debian:11 bash -euxo pipefail -c '
+              printf "%s\n" \
+                "deb [check-valid-until=no] http://archive.debian.org/debian bullseye main" \
+                "deb [check-valid-until=no] http://archive.debian.org/debian-security bullseye-security main" \
+                > /etc/apt/sources.list
+              apt-get update
+              apt-get install -y --no-install-recommends \
+                ca-certificates curl bzip2 git build-essential cmake ninja-build pkg-config \
+                libwayland-dev wayland-protocols libpipewire-0.3-dev libsystemd-dev \
+                libxkbcommon-dev libx11-dev libxext-dev libxtst-dev \
+                libxrandr-dev libxfixes-dev libxdamage-dev
+              git config --global --add safe.directory /work
+              ./clients/rdev-native/tailrtc/scripts/build_mbedtls_min.sh
+              cmake -S clients/rdev-native/linux -B /tmp/build-native -G Ninja \
+                -DCMAKE_BUILD_TYPE=Release \
+                -DTAILRTC_CRYPTO_BACKEND=mbedtls
+              cmake --build /tmp/build-native --target rdev-client-nx -j 4
+              install -Dm755 /tmp/build-native/rdev-client-nx /work/rdev-native-linux-amd64
+              chown "$HOST_UID:$HOST_GID" /work/rdev-native-linux-amd64
+            '
+      - name: Verify Linux NX shared library and glibc compatibility
         run: |
-          cmake -S clients/rdev-native/linux -B build-native -G Ninja -DCMAKE_BUILD_TYPE=Release
-          cmake --build build-native --target rdev-client-nx -j 4
-          install -Dm755 build-native/rdev-client-nx rdev-native-linux-amd64
+          readelf -d rdev-native-linux-amd64
+          if readelf -d rdev-native-linux-amd64 | grep -Eq 'lib(crypto|ssl|pipewire|ei)\.so|RELR'; then
+            echo "::error::rdev-native-linux-amd64 must not require OpenSSL, PipeWire, libei, or DT_RELR"
+            exit 1
+          fi
+          max_glibc="$(readelf -V rdev-native-linux-amd64 | grep -oE 'GLIBC_[0-9]+\.[0-9]+' | sed 's/GLIBC_//' | sort -Vu | tail -1)"
+          echo "Max GLIBC version: ${max_glibc}"
+          if [ -n "$max_glibc" ] && [ "$(printf '%s\n2.31\n' "$max_glibc" | sort -V | tail -1)" != "2.31" ]; then
+            echo "::error::rdev-native-linux-amd64 requires GLIBC_${max_glibc} (> 2.31)"
+            exit 1
+          fi
       - uses: actions/upload-artifact@v7
         with:
           name: native-linux
