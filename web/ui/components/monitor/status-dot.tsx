@@ -9,7 +9,7 @@ export function StatusDot({
 }: {
   online?: boolean;
   pulse?: boolean;
-  tone?: "success" | "warning" | "destructive";
+  tone?: "success" | "warning" | "destructive" | "muted";
   className?: string;
 }) {
   const resolved = tone ?? (online ? "success" : "destructive");
@@ -18,7 +18,9 @@ export function StatusDot({
       ? "bg-success"
       : resolved === "warning"
         ? "bg-attention"
-        : "bg-destructive";
+        : resolved === "muted"
+          ? "bg-muted-foreground/45"
+          : "bg-destructive";
   return (
     <span className={cn("relative inline-flex size-2 shrink-0", className)} aria-hidden="true">
       {pulse && (

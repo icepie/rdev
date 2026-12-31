@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -356,7 +357,7 @@ func (s *Server) renameIdentity(identity, newClientID string, newDisplayName *st
 	if newClientID == "" {
 		newClientID = rec.ClientID
 	}
-	if rec.ClientID == newClientID && newDisplayName == nil {
+	if rec.ClientID == newClientID && (newDisplayName == nil || strings.TrimSpace(*newDisplayName) == rec.DisplayName) {
 		return nil, nil
 	}
 	for otherIdentity, other := range reg.records {
@@ -580,9 +581,26 @@ func (s *Server) HandleIdentityAPI(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
+	auditLimit := -1
+	if rawLimit := strings.TrimSpace(r.URL.Query().Get("auditLimit")); rawLimit != "" {
+		n, parseErr := strconv.Atoi(rawLimit)
+		if parseErr != nil || n < 0 {
+			http.Error(w, "invalid auditLimit", http.StatusBadRequest)
+			return
+		}
+		auditLimit = n
+	}
 	reg.mu.Lock()
 	err := s.loadIdentityLocked(reg)
-	snap := identityAdminSnapshot{Devices: []identityRecordView{}, Audit: append([]identityAuditRecord{}, reg.audit...), Health: IdentityHealthSnapshot{Durable: s.identityPath() != "", PersistenceFault: reg.fault != "", Initialized: reg.loaded}, OpenMode: s.AdminToken == ""}
+	var auditSlice []identityAuditRecord
+	if auditLimit == 0 {
+		auditSlice = []identityAuditRecord{}
+	} else if auditLimit > 0 && len(reg.audit) > auditLimit {
+		auditSlice = append([]identityAuditRecord{}, reg.audit[len(reg.audit)-auditLimit:]...)
+	} else {
+		auditSlice = append([]identityAuditRecord{}, reg.audit...)
+	}
+	snap := identityAdminSnapshot{Devices: []identityRecordView{}, Audit: auditSlice, Health: IdentityHealthSnapshot{Durable: s.identityPath() != "", PersistenceFault: reg.fault != "", Initialized: reg.loaded}, OpenMode: s.AdminToken == ""}
 	if err == nil {
 		for _, rec := range reg.records {
 			snap.Devices = append(snap.Devices, identityRecordView{Identity: rec.Identity, ClientID: rec.ClientID, DisplayName: rec.DisplayName, Revoked: rec.Revoked, CreatedAt: rec.CreatedAt, RevokedAt: rec.RevokedAt})

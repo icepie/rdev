@@ -45,6 +45,18 @@ import {
 import { Icon } from "../components/icon";
 import { CountryFlag } from "../components/country-flag";
 import { RegionDialog, type RegionDialogTarget } from "../components/region-dialog";
+import {
+  DeviceRenameDialog,
+  type DeviceRenameResult,
+  type DeviceRenameTarget,
+} from "../components/device-rename-dialog";
+import {
+  DeviceOfflineDialog,
+  type DeviceOfflineMode,
+  type DeviceOfflineResult,
+  type DeviceOfflineTarget,
+} from "../components/device-offline-dialog";
+import { DeviceIdentitiesDialog } from "../components/device-identities-dialog";
 import { SegmentedControl } from "../components/segmented-control";
 import { useCopy } from "../lib/clipboard";
 import { getRegionName, normalizeRegionCode } from "../lib/regions";
@@ -65,6 +77,14 @@ export function DashboardPage() {
   const [deviceQuery, setDeviceQuery] = useState("");
   const [regionFilter, setRegionFilter] = useState("");
   const [regionTarget, setRegionTarget] = useState<RegionDialogTarget | null>(null);
+  const [renameTarget, setRenameTarget] = useState<DeviceRenameTarget | null>(null);
+  const [offlineRequest, setOfflineRequest] = useState<{
+    target: DeviceOfflineTarget;
+    initialMode?: DeviceOfflineMode;
+  } | null>(null);
+  const [identitiesOpen, setIdentitiesOpen] = useState(false);
+  const [identitiesRefreshKey, setIdentitiesRefreshKey] = useState(0);
+  const [reopenIdentities, setReopenIdentities] = useState(false);
   const [viewMode, setViewMode] = useState<DeviceViewMode>(() => {
     try {
       return localStorage.getItem(DASHBOARD_VIEW_KEY) === "grid" ? "grid" : "table";
@@ -308,12 +328,67 @@ export function DashboardPage() {
   const ariaSortFor = (key: DeviceSortKey): "ascending" | "descending" | "none" =>
     sortKey === key ? (sortDesc ? "descending" : "ascending") : "none";
 
+  const onlineDevicesByIdentity = useMemo(() => {
+    const map = new Map<string, DeviceInfo>();
+    for (const d of snapshot) {
+      if (d.deviceIdentity) map.set(d.deviceIdentity, d);
+    }
+    return map;
+  }, [snapshot]);
+
+  const handleOpenOfflineFromList = useCallback((target: DeviceOfflineTarget) => {
+    setReopenIdentities(false);
+    setOfflineRequest({ target, initialMode: "offline" });
+  }, []);
+
+  const handleOpenRenameFromList = useCallback((target: DeviceRenameTarget) => {
+    setReopenIdentities(false);
+    setRenameTarget(target);
+  }, []);
+
+  const handleDeviceRenamed = useCallback(
+    (result: DeviceRenameResult) => {
+      const label = result.newDisplayName || result.newClientId;
+      setUpdateNotice({
+        deviceId: result.newClientId,
+        deviceName: label,
+        kind: "success",
+        text: t("device.renameSuccess", { device: label }),
+      });
+      setIdentitiesRefreshKey((k) => k + 1);
+      refreshDevices();
+      window.setTimeout(() => refreshDevices(), 1500);
+      window.setTimeout(() => refreshDevices(), 4000);
+    },
+    [refreshDevices, t],
+  );
+
+  const handleDeviceOfflineCompleted = useCallback(
+    (result: DeviceOfflineResult) => {
+      const label = result.displayName || result.id;
+      setUpdateNotice({
+        deviceId: result.id,
+        deviceName: label,
+        kind: result.mode === "revoke" ? "warning" : "info",
+        text:
+          result.mode === "revoke"
+            ? t("device.revokeSuccess", { device: label })
+            : t("device.offlineSuccess", { device: label }),
+      });
+      setIdentitiesRefreshKey((k) => k + 1);
+      refreshDevices();
+    },
+    [refreshDevices, t],
+  );
+
   const listProps = {
     devices: visibleDevices,
     latestReleaseTag,
     updatingDevices,
     copiedId,
     setRegionTarget,
+    setRenameTarget: handleOpenRenameFromList,
+    setOfflineTarget: handleOpenOfflineFromList,
     copyDeviceConnection,
     handleUpdateDevice,
   };
@@ -436,6 +511,16 @@ export function DashboardPage() {
             <Button
               variant="outline"
               size="sm"
+              className="h-8 gap-1.5 px-2.5 max-md:pointer-coarse:h-10"
+              aria-label={t("device.identitiesButton")}
+              onClick={() => setIdentitiesOpen(true)}
+            >
+              <Icon name="Key" className="size-3.5" />
+              <span>{t("device.identitiesButton")}</span>
+            </Button>
+            <Button
+              variant="outline"
+              size="sm"
               className="h-8 max-md:pointer-coarse:h-10"
               disabled={devicesLoading}
               aria-label={t("files.refresh")}
@@ -459,7 +544,7 @@ export function DashboardPage() {
               aria-pressed={regionFilter === ""}
               onClick={() => setRegionFilter("")}
               className={cn(
-                "inline-flex h-7 shrink-0 cursor-pointer items-center gap-1.5 rounded-full border px-2.5 text-xs transition-colors",
+                "inline-flex h-7 shrink-0 cursor-pointer items-center gap-1.5 rounded-full border px-2.5 text-xs transition-colors max-md:pointer-coarse:h-9",
                 regionFilter === ""
                   ? "border-primary/40 bg-primary/10 font-medium text-foreground"
                   : "border-border-seam bg-card text-muted-foreground hover:bg-state-hover hover:text-foreground",
@@ -477,7 +562,7 @@ export function DashboardPage() {
                   aria-pressed={active}
                   onClick={() => setRegionFilter(active ? "" : item.code)}
                   className={cn(
-                    "inline-flex h-7 shrink-0 cursor-pointer items-center gap-1.5 rounded-full border px-2.5 text-xs transition-colors",
+                    "inline-flex h-7 shrink-0 cursor-pointer items-center gap-1.5 rounded-full border px-2.5 text-xs transition-colors max-md:pointer-coarse:h-9",
                     active
                       ? "border-primary/40 bg-primary/10 font-medium text-foreground"
                       : "border-border-seam bg-card text-muted-foreground hover:bg-state-hover hover:text-foreground",
@@ -583,43 +668,43 @@ export function DashboardPage() {
           <Table aria-label={t("index.onlineDevices")} className="block md:table">
             <TableHeader className="hidden md:table-header-group">
               <TableRow>
-                <TableHead className="min-w-[200px] whitespace-nowrap first:pl-4 md:w-[24%]" aria-sort={ariaSortFor("name")}>
+                <TableHead className="min-w-[168px] whitespace-nowrap first:pl-4 md:w-[22%]" aria-sort={ariaSortFor("name")}>
                   <button type="button" className="inline-flex h-full cursor-pointer items-center gap-1 whitespace-nowrap hover:text-foreground" onClick={() => toggleSort("name")}>
                     {t("index.deviceId")}
                     {sortKey === "name" && <Icon name={sortDesc ? "ArrowDown" : "ArrowUp"} className="size-3" />}
                   </button>
                 </TableHead>
-                <TableHead className="hidden whitespace-nowrap md:table-cell md:w-[13%] md:min-w-[136px]" aria-sort={ariaSortFor("cpu")}>
+                <TableHead className="hidden whitespace-nowrap md:table-cell md:w-[11%] md:min-w-[96px]" aria-sort={ariaSortFor("cpu")}>
                   <button type="button" className="inline-flex h-full cursor-pointer items-center gap-1 whitespace-nowrap hover:text-foreground" onClick={() => toggleSort("cpu")}>
                     {t("index.cpu")}
                     {sortKey === "cpu" && <Icon name={sortDesc ? "ArrowDown" : "ArrowUp"} className="size-3" />}
                   </button>
                 </TableHead>
-                <TableHead className="hidden whitespace-nowrap md:table-cell md:w-[13%] md:min-w-[136px]" aria-sort={ariaSortFor("memory")}>
+                <TableHead className="hidden whitespace-nowrap md:table-cell md:w-[11%] md:min-w-[96px]" aria-sort={ariaSortFor("memory")}>
                   <button type="button" className="inline-flex h-full cursor-pointer items-center gap-1 whitespace-nowrap hover:text-foreground" onClick={() => toggleSort("memory")}>
                     {t("index.memory")}
                     {sortKey === "memory" && <Icon name={sortDesc ? "ArrowDown" : "ArrowUp"} className="size-3" />}
                   </button>
                 </TableHead>
-                <TableHead className="hidden whitespace-nowrap lg:table-cell lg:w-[13%] lg:min-w-[136px]" aria-sort={ariaSortFor("disk")}>
+                <TableHead className="hidden whitespace-nowrap lg:table-cell lg:w-[11%] lg:min-w-[96px]" aria-sort={ariaSortFor("disk")}>
                   <button type="button" className="inline-flex h-full cursor-pointer items-center gap-1 whitespace-nowrap hover:text-foreground" onClick={() => toggleSort("disk")}>
                     {t("index.disk")}
                     {sortKey === "disk" && <Icon name={sortDesc ? "ArrowDown" : "ArrowUp"} className="size-3" />}
                   </button>
                 </TableHead>
-                <TableHead className="hidden whitespace-nowrap xl:table-cell xl:w-[12%] xl:min-w-[152px]" aria-sort={ariaSortFor("net")}>
+                <TableHead className="hidden whitespace-nowrap xl:table-cell xl:w-[12%] xl:min-w-[120px]" aria-sort={ariaSortFor("net")}>
                   <button type="button" className="inline-flex h-full cursor-pointer items-center gap-1 whitespace-nowrap hover:text-foreground" onClick={() => toggleSort("net")}>
                     {t("index.network")}
                     {sortKey === "net" && <Icon name={sortDesc ? "ArrowDown" : "ArrowUp"} className="size-3" />}
                   </button>
                 </TableHead>
-                <TableHead className="hidden whitespace-nowrap xl:table-cell xl:w-[12%] xl:min-w-[164px]" aria-sort={ariaSortFor("version")}>
+                <TableHead className="hidden whitespace-nowrap xl:table-cell xl:w-[11%] xl:min-w-[112px]" aria-sort={ariaSortFor("version")}>
                   <button type="button" className="inline-flex h-full cursor-pointer items-center gap-1 whitespace-nowrap hover:text-foreground" onClick={() => toggleSort("version")}>
                     {t("index.version")}
                     {sortKey === "version" && <Icon name={sortDesc ? "ArrowDown" : "ArrowUp"} className="size-3" />}
                   </button>
                 </TableHead>
-                <TableHead className="hidden whitespace-nowrap lg:table-cell lg:w-[10%] lg:min-w-[136px]">
+                <TableHead className="hidden whitespace-nowrap lg:table-cell lg:w-[10%] lg:min-w-[104px]">
                   {t("index.status")}
                 </TableHead>
                 <TableHead className="w-[1%] whitespace-nowrap text-right last:pr-4">
@@ -684,6 +769,48 @@ export function DashboardPage() {
         target={regionTarget}
         onClose={() => setRegionTarget(null)}
         onSaved={() => refreshDevices()}
+      />
+
+      <DeviceRenameDialog
+        target={renameTarget}
+        onClose={() => {
+          setRenameTarget(null);
+          if (reopenIdentities) {
+            setReopenIdentities(false);
+            setIdentitiesOpen(true);
+          }
+        }}
+        onRenamed={handleDeviceRenamed}
+      />
+
+      <DeviceOfflineDialog
+        target={offlineRequest?.target ?? null}
+        initialMode={offlineRequest?.initialMode}
+        onClose={() => {
+          setOfflineRequest(null);
+          if (reopenIdentities) {
+            setReopenIdentities(false);
+            setIdentitiesOpen(true);
+          }
+        }}
+        onCompleted={handleDeviceOfflineCompleted}
+      />
+
+      <DeviceIdentitiesDialog
+        open={identitiesOpen}
+        onClose={() => setIdentitiesOpen(false)}
+        onlineDevices={onlineDevicesByIdentity}
+        refreshKey={identitiesRefreshKey}
+        onSelectRename={(target) => {
+          setIdentitiesOpen(false);
+          setReopenIdentities(true);
+          setRenameTarget(target);
+        }}
+        onSelectOffline={(target, initialMode) => {
+          setIdentitiesOpen(false);
+          setReopenIdentities(true);
+          setOfflineRequest({ target, initialMode });
+        }}
       />
     </div>
   );

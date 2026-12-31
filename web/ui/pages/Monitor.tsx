@@ -24,6 +24,14 @@ import { Card, CardContent } from "../components/card";
 import { DisclosureBody } from "../components/disclosure-body";
 import { Icon } from "../components/icon";
 import { RegionDialog, type RegionDialogTarget } from "../components/region-dialog";
+import {
+  DeviceRenameDialog,
+  type DeviceRenameTarget,
+} from "../components/device-rename-dialog";
+import {
+  DeviceOfflineDialog,
+  type DeviceOfflineTarget,
+} from "../components/device-offline-dialog";
 import { MobileSidebarTrigger, SplitPageShell } from "../components/split-layout";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "../components/tabs";
 import { MetricChartCard, type ChartPoint } from "../components/monitor/chart-card";
@@ -77,6 +85,8 @@ export function MonitorPage() {
   const [params, setParams] = useSearchParams();
   const [copiedId, copy] = useCopy();
   const [regionTarget, setRegionTarget] = useState<RegionDialogTarget | null>(null);
+  const [renameTarget, setRenameTarget] = useState<DeviceRenameTarget | null>(null);
+  const [offlineTarget, setOfflineTarget] = useState<DeviceOfflineTarget | null>(null);
 
   const selectedDevice = params.get("device") || "";
   const [timeRange, setTimeRange] = useState<MonitorTimeRange>("2m");
@@ -788,6 +798,28 @@ export function MonitorPage() {
                   region: currentDeviceRecord?.region ?? snapshot?.region ?? null,
                 })
               }
+              onRenameDevice={
+                currentDeviceRecord?.deviceIdentity
+                  ? () =>
+                      setRenameTarget({
+                        id: selectedDevice,
+                        displayName,
+                        deviceIdentity: currentDeviceRecord.deviceIdentity!,
+                        online: isOnline,
+                      })
+                  : undefined
+              }
+              onOfflineDevice={
+                currentDeviceRecord?.deviceIdentity
+                  ? () =>
+                      setOfflineTarget({
+                        id: selectedDevice,
+                        displayName,
+                        deviceIdentity: currentDeviceRecord.deviceIdentity!,
+                        online: isOnline,
+                      })
+                  : undefined
+              }
               profile={profile}
               latest={latest}
               timeRange={timeRange}
@@ -975,6 +1007,28 @@ export function MonitorPage() {
           if (devId === selectedDevice) {
             setSnapshot((prev) => (prev ? { ...prev, region: nextRegion } : prev));
           }
+          refreshDevices();
+        }}
+      />
+      <DeviceRenameDialog
+        target={renameTarget}
+        onClose={() => setRenameTarget(null)}
+        onRenamed={(result) => {
+          if (result.oldClientId === selectedDevice && result.newClientId !== selectedDevice) {
+            setParams({ device: result.newClientId }, { replace: true });
+          } else if (result.oldClientId === selectedDevice) {
+            setSnapshot((prev) =>
+              prev ? { ...prev, displayName: result.newDisplayName || result.newClientId } : prev,
+            );
+          }
+          refreshDevices();
+          window.setTimeout(() => refreshDevices(), 1500);
+        }}
+      />
+      <DeviceOfflineDialog
+        target={offlineTarget}
+        onClose={() => setOfflineTarget(null)}
+        onCompleted={() => {
           refreshDevices();
         }}
       />

@@ -154,6 +154,59 @@ func clientDisplayName(c *ClientConn) string {
 	return c.ID
 }
 
+type rejectLogEntry struct {
+	lastLogged time.Time
+	suppressed int
+}
+
+const (
+	rejectLogWindow     = 5 * time.Minute
+	maxRejectLogEntries = 512
+)
+
+func (s *Server) logRejectedRegistration(transport, remoteIP, clientID, version, identity string, authErr error) {
+	if authErr == nil {
+		return
+	}
+	key := transport + "\x00" + remoteIP + "\x00" + clientID + "\x00" + version + "\x00" + identity + "\x00" + authErr.Error()
+	now := time.Now()
+	s.rejectLogMu.Lock()
+	if s.rejectLog == nil {
+		s.rejectLog = make(map[string]*rejectLogEntry)
+	}
+	entry, ok := s.rejectLog[key]
+	if ok && now.Sub(entry.lastLogged) < rejectLogWindow {
+		entry.suppressed++
+		s.rejectLogMu.Unlock()
+		return
+	}
+	suppressed := 0
+	if ok {
+		suppressed = entry.suppressed
+		entry.lastLogged = now
+		entry.suppressed = 0
+	} else {
+		if len(s.rejectLog) >= maxRejectLogEntries {
+			for k, v := range s.rejectLog {
+				if now.Sub(v.lastLogged) >= rejectLogWindow {
+					delete(s.rejectLog, k)
+				}
+			}
+			if len(s.rejectLog) >= maxRejectLogEntries {
+				s.rejectLog = make(map[string]*rejectLogEntry)
+			}
+		}
+		s.rejectLog[key] = &rejectLogEntry{lastLogged: now}
+	}
+	s.rejectLogMu.Unlock()
+
+	if suppressed > 0 {
+		log.Printf("rejected registration transport=%s remote=%s clientId=%q version=%q identity=%q: %v (suppressed %d repeats)", transport, remoteIP, clientID, version, identity, authErr, suppressed)
+		return
+	}
+	log.Printf("rejected registration transport=%s remote=%s clientId=%q version=%q identity=%q: %v", transport, remoteIP, clientID, version, identity, authErr)
+}
+
 // Server manages WebSocket clients and SSH proxy
 type Server struct {
 	health                  serverHealth
@@ -212,6 +265,8 @@ type Server struct {
 	authLimiter             *ratelimit.AuthLimiter   // per-(IP, device) password brute-force throttle
 	adminLimiter            *ratelimit.AuthLimiter   // per-IP admin token brute-force throttle
 	enrollLimiter           *ratelimit.EnrollLimiter // per-IP new device identity creation throttle
+	rejectLogMu             sync.Mutex
+	rejectLog               map[string]*rejectLogEntry
 	pendingStreamSlots      chan struct{}            // bounds concurrent unregistered TCP/KCP handshakes
 	uploadSlots             chan struct{}            // bounds concurrent 100MB /api/upload bodies
 	agentStoreOnce          sync.Once
@@ -337,7 +392,7 @@ func (h *wsHandler) handleRegister(socket *gws.Conn, msg *protocol.Message) {
 	remoteIPStr, _ := remoteIP.(string)
 	assignedID, proof, _, authErr := h.srv.authenticateRegistrationFrom(remoteIPStr, identity, clientID, msg.ReconnectProof)
 	if authErr != nil {
-		log.Printf("rejected registration identity=%q: %v", identity, authErr)
+		h.srv.logRejectedRegistration("ws", remoteIPStr, clientID, msg.ClientVersion, identity, authErr)
 		socket.WriteClose(1008, []byte("identity authentication failed"))
 		return
 	}

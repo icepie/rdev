@@ -350,6 +350,7 @@ export interface DeviceInfo {
   fileOperations?: string[];
   id: string;
   displayName?: string;
+  deviceIdentity?: string;
   hostname?: string;
   os?: string;
   osName?: string;
@@ -435,4 +436,104 @@ export function inspectDevice(
       signal,
     },
   );
+}
+
+/* ── Device identity management (/api/identity*) ── */
+
+export interface IdentityRecord {
+  identity: string;
+  clientId: string;
+  displayName?: string;
+  revoked: boolean;
+  createdAt: string;
+  revokedAt?: string;
+}
+
+export interface IdentityAuditRecord {
+  at: string;
+  action: string;
+  identity: string;
+  clientId: string;
+  previousClientId?: string;
+}
+
+export interface IdentityHealthSnapshot {
+  durable: boolean;
+  persistenceFault: boolean;
+  initialized: boolean;
+}
+
+export interface IdentityAdminSnapshot {
+  devices: IdentityRecord[];
+  audit: IdentityAuditRecord[];
+  health: IdentityHealthSnapshot;
+  openMode: boolean;
+}
+
+export class IdentityAPIError extends Error {
+  status: number;
+
+  constructor(status: number, message: string) {
+    super(message);
+    this.name = "IdentityAPIError";
+    this.status = status;
+  }
+}
+
+async function postIdentityAction(
+  path: string,
+  payload: Record<string, unknown>,
+  signal?: AbortSignal,
+): Promise<void> {
+  const res = await apiFetch(path, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+    signal,
+  });
+  if (!res.ok) {
+    const text = (await res.text().catch(() => "")).trim();
+    throw new IdentityAPIError(res.status, text || `${res.status} ${res.statusText}`);
+  }
+}
+
+export function fetchIdentitySnapshot(
+  signalOrOpts?: AbortSignal | { signal?: AbortSignal; auditLimit?: number },
+): Promise<IdentityAdminSnapshot> {
+  const isSignal = signalOrOpts instanceof AbortSignal;
+  const signal = isSignal ? signalOrOpts : signalOrOpts?.signal;
+  const auditLimit = isSignal ? undefined : signalOrOpts?.auditLimit;
+  const path =
+    auditLimit !== undefined
+      ? `/api/identity?auditLimit=${encodeURIComponent(String(auditLimit))}`
+      : "/api/identity";
+  return apiJSON<IdentityAdminSnapshot>(path, { signal });
+}
+
+export function renameDeviceIdentity(
+  payload: {
+    deviceIdentity: string;
+    newClientId?: string;
+    newDisplayName?: string;
+  },
+  signal?: AbortSignal,
+): Promise<void> {
+  const body: Record<string, unknown> = { deviceIdentity: payload.deviceIdentity };
+  if (payload.newClientId !== undefined) body.newClientId = payload.newClientId;
+  if (payload.newDisplayName !== undefined) body.newDisplayName = payload.newDisplayName;
+  return postIdentityAction("/api/identity/rename", body, signal);
+}
+
+export function offlineDeviceIdentity(
+  deviceIdentity: string,
+  signal?: AbortSignal,
+): Promise<void> {
+  return postIdentityAction("/api/identity/offline", { deviceIdentity }, signal);
+}
+
+export function revokeDeviceIdentity(
+  deviceIdentity: string,
+  signal?: AbortSignal,
+): Promise<void> {
+  return postIdentityAction("/api/identity/revoke", { deviceIdentity }, signal);
 }

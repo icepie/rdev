@@ -45,12 +45,15 @@ func sshAuthenticatedClient(ctx ssh.Context, srv *Server) (*ClientConn, bool) {
 
 // SSHServer wraps the gliderlabs SSH server
 type SSHServer struct {
-	server     *ssh.Server
-	srv        *Server
-	hostKey    gossh.Signer
-	authKeys   []gossh.PublicKey
-	authKeysMu sync.RWMutex
-	fwdHandler *ForwardedTCPHandler // for -R port forwarding
+	server          *ssh.Server
+	srv             *Server
+	hostKey         gossh.Signer
+	authKeys        []gossh.PublicKey
+	authKeysMu      sync.RWMutex
+	authKeysLoaded  bool
+	authKeysModTime time.Time
+	authKeysSize    int64
+	fwdHandler      *ForwardedTCPHandler // for -R port forwarding
 }
 
 // NewSSHServer creates a new SSH server
@@ -155,6 +158,30 @@ func (s *SSHServer) loadAuthorizedKeys(path string) {
 	if path == "" {
 		return
 	}
+	info, err := os.Stat(path)
+	if err != nil {
+		if os.IsNotExist(err) {
+			s.authKeysMu.Lock()
+			hadKeys := len(s.authKeys) > 0
+			s.authKeys = nil
+			s.authKeysLoaded = true
+			s.authKeysModTime = time.Time{}
+			s.authKeysSize = -1
+			s.authKeysMu.Unlock()
+			if hadKeys {
+				log.Printf("cleared authorized keys (%s removed)", path)
+			}
+			return
+		}
+		log.Printf("error reading authorized_keys: %v", err)
+		return
+	}
+	s.authKeysMu.RLock()
+	unchanged := s.authKeysLoaded && info.ModTime().Equal(s.authKeysModTime) && info.Size() == s.authKeysSize
+	s.authKeysMu.RUnlock()
+	if unchanged {
+		return
+	}
 	data, err := os.ReadFile(path)
 	if err != nil {
 		if !os.IsNotExist(err) {
@@ -162,18 +189,22 @@ func (s *SSHServer) loadAuthorizedKeys(path string) {
 		}
 		return
 	}
-	s.authKeysMu.Lock()
-	defer s.authKeysMu.Unlock()
-	s.authKeys = nil
+	var parsed []gossh.PublicKey
 	for len(data) > 0 {
 		pubKey, _, _, rest, err := gossh.ParseAuthorizedKey(data)
 		if err != nil {
 			break
 		}
-		s.authKeys = append(s.authKeys, pubKey)
+		parsed = append(parsed, pubKey)
 		data = rest
 	}
-	log.Printf("loaded %d authorized keys from %s", len(s.authKeys), path)
+	s.authKeysMu.Lock()
+	s.authKeys = parsed
+	s.authKeysLoaded = true
+	s.authKeysModTime = info.ModTime()
+	s.authKeysSize = info.Size()
+	s.authKeysMu.Unlock()
+	log.Printf("loaded %d authorized keys from %s", len(parsed), path)
 }
 
 func (s *SSHServer) handlePublicKey(ctx ssh.Context, key ssh.PublicKey) bool {

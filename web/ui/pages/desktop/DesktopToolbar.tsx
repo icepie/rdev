@@ -16,6 +16,7 @@ import {
   SelectValue,
 } from "../../components/select";
 import type { DesktopProtocol } from "./settings";
+import type { DesktopTouchMode } from "../../lib/desktop-touch";
 
 interface DesktopToolbarProps {
   device: string;
@@ -32,6 +33,9 @@ interface DesktopToolbarProps {
   status: { text: string; cls: StatusCls };
   gpuEnableVideo: boolean;
   gpuEncoderStatus: string;
+  touchViewer?: boolean;
+  touchMode?: DesktopTouchMode;
+  onToggleTouchMode?: () => void;
   onPasswordChange: (value: string) => void;
   onConnect: () => void;
   onDisconnect: () => void;
@@ -56,6 +60,9 @@ export function DesktopToolbar({
   status,
   gpuEnableVideo,
   gpuEncoderStatus,
+  touchViewer,
+  touchMode,
+  onToggleTouchMode,
   onPasswordChange,
   onConnect,
   onDisconnect,
@@ -88,21 +95,47 @@ export function DesktopToolbar({
           className="h-8 min-w-24 w-36 flex-1 sm:flex-none text-xs"
         />
       )}
-      <Button size="sm" disabled={!device} onClick={onConnect}>
+      <Button size="sm" className="max-md:pointer-coarse:h-9" disabled={!device} onClick={onConnect}>
         {t("common.connect")}
       </Button>
-      <Button size="sm" variant="outline" disabled={!connMode} onClick={onDisconnect}>
+      <Button size="sm" variant="outline" className="max-md:pointer-coarse:h-9" disabled={!connMode} onClick={onDisconnect}>
         {t("desktop.disconnect")}
       </Button>
       {connMode !== "nx" && (
         <Button
           size="sm"
           variant="ghost"
+          className="max-md:pointer-coarse:h-9"
           aria-expanded={settingsOpen}
           onClick={onToggleSettings}
         >
           <Icon name="Settings" />
           {t("desktop.settings")}
+        </Button>
+      )}
+      {touchViewer && connMode && connMode !== "nx" && onToggleTouchMode && (
+        <Button
+          size="sm"
+          variant={touchMode === "mouse" ? "default" : "outline"}
+          className="gap-1.5 max-md:pointer-coarse:h-9"
+          aria-pressed={touchMode === "mouse"}
+          aria-label={t("desktop.touchModeToggleAria")}
+          onClick={onToggleTouchMode}
+        >
+          <svg
+            className="size-3.5"
+            viewBox="0 0 16 16"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.5"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            aria-hidden="true"
+          >
+            <rect x="4" y="2" width="8" height="12" rx="4" />
+            <path d="M8 2v4.25" />
+          </svg>
+          <span>{touchMode === "mouse" ? t("desktop.touchModeMouse") : t("desktop.touchModeDirect")}</span>
         </Button>
       )}
       {connMode !== "nx" && isAirhandDevice && (

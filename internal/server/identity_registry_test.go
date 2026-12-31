@@ -318,3 +318,114 @@ func TestRevocationBetweenAuthenticationAndPublication(t *testing.T) {
 		t.Fatal("revocation lost after restart")
 	}
 }
+
+func TestHandleAPIExposesDeviceIdentityWithoutProof(t *testing.T) {
+	s := NewServer()
+	s.AdminToken = "admin"
+	identity := strings.Repeat("c", 64)
+	proof := strings.Repeat("d", 64)
+	if _, _, _, err := s.authenticateRegistration(identity, "box-1", proof); err != nil {
+		t.Fatal(err)
+	}
+	s.clients["box-1"] = &ClientConn{
+		ID:             "box-1",
+		DisplayName:    "Lab Box",
+		DeviceIdentity: identity,
+		ReconnectProof: proof,
+		Sessions:       map[string]*ProxySession{},
+		Forwards:       map[string]*ProxyForward{},
+	}
+
+	req := httptest.NewRequest(http.MethodGet, "/api/clients", nil)
+	req.Header.Set("Authorization", "Bearer admin")
+	res := httptest.NewRecorder()
+	s.HandleAPI(res, req)
+	if res.Code != http.StatusOK {
+		t.Fatalf("status = %d: %s", res.Code, res.Body.String())
+	}
+	body := res.Body.String()
+	if strings.Contains(body, proof) {
+		t.Fatalf("response leaked reconnect proof: %s", body)
+	}
+	var clients []struct {
+		ID             string `json:"id"`
+		DisplayName    string `json:"displayName"`
+		DeviceIdentity string `json:"deviceIdentity"`
+	}
+	if err := json.Unmarshal(res.Body.Bytes(), &clients); err != nil {
+		t.Fatalf("decode /api/clients: %v", err)
+	}
+	if len(clients) != 1 || clients[0].ID != "box-1" || clients[0].DisplayName != "Lab Box" || clients[0].DeviceIdentity != identity {
+		t.Fatalf("unexpected clients payload: %+v", clients)
+	}
+}
+
+func TestIdentityRenameNoOpDisplayNameDoesNotDisconnect(t *testing.T) {
+	s := NewServer()
+	s.DataDir = t.TempDir()
+	identity, proof := strings.Repeat("e", 64), strings.Repeat("f", 64)
+	if _, _, _, err := s.authenticateRegistration(identity, "workstation", proof); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.renameIdentity(identity, "", ptrString("Office Mac")); err != nil {
+		t.Fatal(err)
+	}
+	client := &ClientConn{
+		ID:             "workstation",
+		DisplayName:    "Office Mac",
+		DeviceIdentity: identity,
+		Transport:      &fakeDeviceTransport{},
+		Sessions:       map[string]*ProxySession{},
+		Forwards:       map[string]*ProxyForward{},
+	}
+	s.clients[client.ID] = client
+
+	res := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodPost, "/api/identity/rename", strings.NewReader(`{"deviceIdentity":"`+identity+`","newDisplayName":"Office Mac"}`))
+	s.HandleIdentityAPI(res, req)
+	if res.Code != http.StatusNoContent {
+		t.Fatalf("status = %d: %s", res.Code, res.Body.String())
+	}
+	if s.clientByID("workstation") != client {
+		t.Fatal("no-op rename disconnected online client")
+	}
+}
+
+func TestIdentityAPIAuditLimitQuery(t *testing.T) {
+	s := NewServer()
+	s.AdminToken = "admin"
+	id1, p1 := strings.Repeat("1", 64), strings.Repeat("2", 64)
+	id2, p2 := strings.Repeat("3", 64), strings.Repeat("4", 64)
+	if _, _, _, err := s.authenticateRegistration(id1, "dev-1", p1); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, _, err := s.authenticateRegistration(id2, "dev-2", p2); err != nil {
+		t.Fatal(err)
+	}
+
+	get := func(path string) (int, identityAdminSnapshot) {
+		req := httptest.NewRequest(http.MethodGet, path, nil)
+		req.Header.Set("Authorization", "Bearer admin")
+		res := httptest.NewRecorder()
+		s.HandleIdentityAPI(res, req)
+		var snap identityAdminSnapshot
+		if res.Code == http.StatusOK {
+			if err := json.Unmarshal(res.Body.Bytes(), &snap); err != nil {
+				t.Fatalf("decode %s: %v", path, err)
+			}
+		}
+		return res.Code, snap
+	}
+
+	if code, snap := get("/api/identity?auditLimit=0"); code != http.StatusOK || len(snap.Devices) != 2 || len(snap.Audit) != 0 {
+		t.Fatalf("auditLimit=0: code=%d devices=%d audit=%d", code, len(snap.Devices), len(snap.Audit))
+	}
+	if code, snap := get("/api/identity?auditLimit=1"); code != http.StatusOK || len(snap.Audit) != 1 || snap.Audit[0].ClientID != "dev-2" {
+		t.Fatalf("auditLimit=1: code=%d audit=%+v", code, snap.Audit)
+	}
+	if code, _ := get("/api/identity?auditLimit=-1"); code != http.StatusBadRequest {
+		t.Fatalf("auditLimit=-1: code=%d", code)
+	}
+}
+
+func ptrString(v string) *string { return &v }

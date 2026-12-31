@@ -37,6 +37,16 @@ import {
   type AirhandStats,
 } from "../components/airhand-canvas";
 import { supportsWebCodecs } from "../lib/airhand/media";
+import {
+  computeFittedContentRect,
+  detectTouchViewer,
+  hostPlatformFromOS,
+  loadTouchMode,
+  saveTouchMode,
+  type DesktopTouchAdapter,
+  type DesktopTouchMode,
+  type DesktopZoomState,
+} from "../lib/desktop-touch";
 import { useEffect, useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { SplitPageShell } from "../components/split-layout";
@@ -156,6 +166,45 @@ function DesktopSession({
   const [controlDisabled, setControlDisabled] = useState(false);
   const [gpuScaleOut, setGpuScaleOut] = useState("auto");
   const [gpuFrameRateOut, setGpuFrameRateOut] = useState("30");
+  const [touchViewer, setTouchViewer] = useState(() => detectTouchViewer());
+  const [touchMode, setTouchMode] = useState<DesktopTouchMode>(() => loadTouchMode());
+  const [touchZoom, setTouchZoom] = useState<DesktopZoomState>({ scale: 1, tx: 0, ty: 0 });
+  const touchButtonsMaskRef = useRef(0);
+  const touchLastClientRef = useRef<{ x: number; y: number }>({ x: 0.5, y: 0.5 });
+
+  useEffect(() => {
+    const sync = () => setTouchViewer(detectTouchViewer());
+    const mq = window.matchMedia?.("(pointer: coarse)");
+    mq?.addEventListener?.("change", sync);
+    window.addEventListener("resize", sync, { passive: true });
+    return () => {
+      mq?.removeEventListener?.("change", sync);
+      window.removeEventListener("resize", sync);
+    };
+  }, []);
+
+  useEffect(() => {
+    setTouchZoom({ scale: 1, tx: 0, ty: 0 });
+  }, [connMode, device, settingsState.fit, settingsState.gpuStretch]);
+
+  const toggleTouchMode = () => {
+    setTouchMode((prev) => {
+      const next: DesktopTouchMode = prev === "direct" ? "mouse" : "direct";
+      saveTouchMode(next);
+      return next;
+    });
+  };
+
+  const sessionConnected = Boolean(
+    (connMode === "airhand" && airhandWsUrl) ||
+      connMode === "gpu" ||
+      (connMode === "desktop" && canvasShown),
+  );
+  const touchControlsActive = Boolean(
+    touchViewer && connMode !== "nx" && sessionConnected && controlActive,
+  );
+  const touchControlsActiveRef = useRef(touchControlsActive);
+  touchControlsActiveRef.current = touchControlsActive;
 
   /* ── Refs ── */
 
@@ -906,6 +955,7 @@ function DesktopSession({
         socket: () => wsRef.current,
         pointerLock: () => settingsRef.current.pointerLock,
         globalMouse: () => settingsRef.current.globalMouse,
+        ignoreTouchPointers: () => touchControlsActiveRef.current,
         mode: () => {
           if (connModeRef.current !== "desktop") return null;
           if (settingsRef.current.control && remoteInputRef.current) return "control";
@@ -1038,6 +1088,361 @@ function DesktopSession({
     scheduleReconnectIfActive();
   };
 
+  const touchAdapterRef = useRef<DesktopTouchAdapter | null>(null);
+  touchAdapterRef.current = {
+    getContentRect: () => {
+      const mode = connModeRef.current;
+      if (mode === "airhand") {
+        const c = airhandApiRef.current?.canvas ?? null;
+        return computeFittedContentRect(c, c?.width ?? 0, c?.height ?? 0, scaleMode);
+      }
+      if (mode === "gpu") {
+        const useCanvas = gpuVideoModeRef.current === "webcodecs";
+        const mediaEl = useCanvas ? gpuCanvasRef.current : videoRef.current;
+        const nw = useCanvas
+          ? gpuCanvasRef.current?.width ?? 0
+          : videoRef.current?.videoWidth ?? 0;
+        const nh = useCanvas
+          ? gpuCanvasRef.current?.height ?? 0
+          : videoRef.current?.videoHeight ?? 0;
+        return computeFittedContentRect(mediaEl ?? overlayRef.current, nw, nh, scaleMode);
+      }
+      if (mode === "desktop") {
+        const c = canvasRef.current;
+        return computeFittedContentRect(c, c?.width ?? 0, c?.height ?? 0, scaleMode);
+      }
+      return null;
+    },
+    movePointer: (x, y, mods) => {
+      const mode = connModeRef.current;
+      if (mode === "airhand") {
+        airhandApiRef.current?.sendPointerMove(x, y);
+        return;
+      }
+      if (mode === "gpu") {
+        const prev = touchLastClientRef.current;
+        touchLastClientRef.current = { x, y };
+        gpuSend({
+          PointerEvent: {
+            event_type: "pointermove",
+            pointer_id: 1,
+            timestamp: Math.round(performance.now() * 1000),
+            is_primary: true,
+            pointer_type: "mouse",
+            button: 0,
+            buttons: touchButtonsMaskRef.current,
+            x,
+            y,
+            movement_x: Math.round((x - prev.x) * 1000),
+            movement_y: Math.round((y - prev.y) * 1000),
+            pressure: touchButtonsMaskRef.current ? 0.5 : 0,
+            tilt_x: 0,
+            tilt_y: 0,
+            twist: 0,
+            width: 0.01,
+            height: 0.01,
+          },
+        });
+        return;
+      }
+      if (mode === "desktop") {
+        const ws = wsRef.current;
+        const c = canvasRef.current;
+        if (!ws || ws.readyState !== WebSocket.OPEN || !c || !c.width || !c.height) return;
+        ws.send(
+          JSON.stringify({
+            op: "input",
+            inputType: "mouse_move",
+            x: Math.max(0, Math.min(c.width - 1, Math.round(x * (c.width - 1)))),
+            y: Math.max(0, Math.min(c.height - 1, Math.round(y * (c.height - 1)))),
+            pointerType: "mouse",
+            pointerId: 1,
+            pressure: touchButtonsMaskRef.current ? 0.5 : 0,
+            button: -1,
+            ctrlKey: mods.ctrl,
+            altKey: mods.alt,
+            shiftKey: mods.shift,
+            metaKey: mods.meta,
+          }),
+        );
+      }
+    },
+    buttonDown: (button, x, y, mods) => {
+      const bit = button === 2 ? 2 : button === 1 ? 4 : 1;
+      touchButtonsMaskRef.current |= bit;
+      const mode = connModeRef.current;
+      if (mode === "airhand") {
+        const name = button === 2 ? "right" : button === 1 ? "middle" : "left";
+        airhandApiRef.current?.sendPointerButton(name, true, x, y);
+        return;
+      }
+      if (mode === "gpu") {
+        touchLastClientRef.current = { x, y };
+        gpuSend({
+          PointerEvent: {
+            event_type: "pointerdown",
+            pointer_id: 1,
+            timestamp: Math.round(performance.now() * 1000),
+            is_primary: true,
+            pointer_type: "mouse",
+            button: bit,
+            buttons: touchButtonsMaskRef.current,
+            x,
+            y,
+            movement_x: 0,
+            movement_y: 0,
+            pressure: 0.5,
+            tilt_x: 0,
+            tilt_y: 0,
+            twist: 0,
+            width: 0.01,
+            height: 0.01,
+          },
+        });
+        return;
+      }
+      if (mode === "desktop") {
+        const ws = wsRef.current;
+        const c = canvasRef.current;
+        if (!ws || ws.readyState !== WebSocket.OPEN || !c || !c.width || !c.height) return;
+        ws.send(
+          JSON.stringify({
+            op: "input",
+            inputType: "mouse_down",
+            x: Math.max(0, Math.min(c.width - 1, Math.round(x * (c.width - 1)))),
+            y: Math.max(0, Math.min(c.height - 1, Math.round(y * (c.height - 1)))),
+            pointerType: "mouse",
+            pointerId: 1,
+            pressure: 0.5,
+            button,
+            ctrlKey: mods.ctrl,
+            altKey: mods.alt,
+            shiftKey: mods.shift,
+            metaKey: mods.meta,
+          }),
+        );
+      }
+    },
+    buttonUp: (button, x, y, mods) => {
+      const bit = button === 2 ? 2 : button === 1 ? 4 : 1;
+      touchButtonsMaskRef.current &= ~bit;
+      const mode = connModeRef.current;
+      if (mode === "airhand") {
+        const name = button === 2 ? "right" : button === 1 ? "middle" : "left";
+        airhandApiRef.current?.sendPointerButton(name, false, x, y);
+        return;
+      }
+      if (mode === "gpu") {
+        touchLastClientRef.current = { x, y };
+        gpuSend({
+          PointerEvent: {
+            event_type: "pointerup",
+            pointer_id: 1,
+            timestamp: Math.round(performance.now() * 1000),
+            is_primary: true,
+            pointer_type: "mouse",
+            button: bit,
+            buttons: touchButtonsMaskRef.current,
+            x,
+            y,
+            movement_x: 0,
+            movement_y: 0,
+            pressure: 0,
+            tilt_x: 0,
+            tilt_y: 0,
+            twist: 0,
+            width: 0.01,
+            height: 0.01,
+          },
+        });
+        return;
+      }
+      if (mode === "desktop") {
+        const ws = wsRef.current;
+        const c = canvasRef.current;
+        if (!ws || ws.readyState !== WebSocket.OPEN || !c || !c.width || !c.height) return;
+        ws.send(
+          JSON.stringify({
+            op: "input",
+            inputType: "mouse_up",
+            x: Math.max(0, Math.min(c.width - 1, Math.round(x * (c.width - 1)))),
+            y: Math.max(0, Math.min(c.height - 1, Math.round(y * (c.height - 1)))),
+            pointerType: "mouse",
+            pointerId: 1,
+            pressure: 0,
+            button,
+            ctrlKey: mods.ctrl,
+            altKey: mods.alt,
+            shiftKey: mods.shift,
+            metaKey: mods.meta,
+          }),
+        );
+      }
+    },
+    wheel: (dx, dy, x, y, mods) => {
+      const mode = connModeRef.current;
+      if (mode === "airhand") {
+        airhandApiRef.current?.sendWheel(dx, dy);
+        return;
+      }
+      if (mode === "gpu") {
+        gpuSend({
+          WheelEvent: {
+            dx: Math.round(dx),
+            dy: -Math.round(dy),
+            timestamp: Math.round(performance.now() * 1000),
+          },
+        });
+        return;
+      }
+      if (mode === "desktop") {
+        const ws = wsRef.current;
+        const c = canvasRef.current;
+        if (!ws || ws.readyState !== WebSocket.OPEN || !c || !c.width || !c.height) return;
+        const deltaX = Math.trunc(dx);
+        const deltaY = Math.trunc(dy);
+        if (!deltaX && !deltaY) return;
+        ws.send(
+          JSON.stringify({
+            op: "input",
+            inputType: "wheel",
+            x: Math.max(0, Math.min(c.width - 1, Math.round(x * (c.width - 1)))),
+            y: Math.max(0, Math.min(c.height - 1, Math.round(y * (c.height - 1)))),
+            deltaX,
+            deltaY,
+            ctrlKey: mods.ctrl,
+            altKey: mods.alt,
+            shiftKey: mods.shift,
+            metaKey: mods.meta,
+          }),
+        );
+      }
+    },
+    keyDown: (code, key, mods) => {
+      const mode = connModeRef.current;
+      if (mode === "airhand") {
+        airhandApiRef.current?.sendKey(code, key, true);
+        return;
+      }
+      if (mode === "gpu") {
+        gpuSend({
+          KeyboardEvent: {
+            event_type: "down",
+            code,
+            key,
+            location: 0,
+            alt: mods.alt,
+            ctrl: mods.ctrl,
+            shift: mods.shift,
+            meta: mods.meta,
+          },
+        });
+        return;
+      }
+      if (mode === "desktop") {
+        const ws = wsRef.current;
+        if (!ws || ws.readyState !== WebSocket.OPEN) return;
+        ws.send(
+          JSON.stringify({
+            op: "input",
+            inputType: "key_down",
+            key,
+            code,
+            ctrlKey: mods.ctrl,
+            altKey: mods.alt,
+            shiftKey: mods.shift,
+            metaKey: mods.meta,
+          }),
+        );
+      }
+    },
+    keyUp: (code, key, mods) => {
+      const mode = connModeRef.current;
+      if (mode === "airhand") {
+        airhandApiRef.current?.sendKey(code, key, false);
+        return;
+      }
+      if (mode === "gpu") {
+        gpuSend({
+          KeyboardEvent: {
+            event_type: "up",
+            code,
+            key,
+            location: 0,
+            alt: mods.alt,
+            ctrl: mods.ctrl,
+            shift: mods.shift,
+            meta: mods.meta,
+          },
+        });
+        return;
+      }
+      if (mode === "desktop") {
+        const ws = wsRef.current;
+        if (!ws || ws.readyState !== WebSocket.OPEN) return;
+        ws.send(
+          JSON.stringify({
+            op: "input",
+            inputType: "key_up",
+            key,
+            code,
+            ctrlKey: mods.ctrl,
+            altKey: mods.alt,
+            shiftKey: mods.shift,
+            metaKey: mods.meta,
+          }),
+        );
+      }
+    },
+    sendText: (text) => {
+      if (!text) return;
+      const mode = connModeRef.current;
+      if (mode === "airhand") {
+        airhandApiRef.current?.sendText(text);
+        return;
+      }
+      if (mode === "gpu") {
+        gpuTextInput(text);
+        return;
+      }
+      if (mode === "desktop") {
+        const ws = wsRef.current;
+        if (!ws || ws.readyState !== WebSocket.OPEN) return;
+        for (const ch of text) {
+          ws.send(
+            JSON.stringify({
+              op: "input",
+              inputType: "key_down",
+              key: ch,
+              code: "",
+              ctrlKey: false,
+              altKey: false,
+              shiftKey: false,
+              metaKey: false,
+            }),
+          );
+          ws.send(
+            JSON.stringify({
+              op: "input",
+              inputType: "key_up",
+              key: ch,
+              code: "",
+              ctrlKey: false,
+              altKey: false,
+              shiftKey: false,
+              metaKey: false,
+            }),
+          );
+        }
+      }
+    },
+  };
+
+  const currentDesktopDevice = devices.find((d) => d.id === device);
+  const hostPlatform = hostPlatformFromOS(
+    currentDesktopDevice?.desktop?.platform || currentDesktopDevice?.os,
+  );
+
   const gpuObjectFit =
     settings.fit === "actual" ? "none" : settings.gpuStretch ? "fill" : "contain";
   const canvasCursor = cursorHidden ? "none" : controlActive ? "crosshair" : undefined;
@@ -1046,7 +1451,7 @@ function DesktopSession({
     <div className="page-workspace overflow-hidden">
       <DesktopToolbar
         device={device}
-        deviceInfo={devices.find((d) => d.id === device)}
+        deviceInfo={currentDesktopDevice}
         password={password}
         devicePasswordInputsHidden={devicePasswordInputsHidden}
         connMode={connMode}
@@ -1059,6 +1464,9 @@ function DesktopSession({
         status={status}
         gpuEnableVideo={settings.gpuEnableVideo}
         gpuEncoderStatus={gpuEncoderStatus}
+        touchViewer={touchViewer}
+        touchMode={touchMode}
+        onToggleTouchMode={toggleTouchMode}
         onPasswordChange={(val) => {
           passwordRef.current = val;
           setPassword(val);
@@ -1179,6 +1587,13 @@ function DesktopSession({
         }}
         onAirhandToggleAudio={() => airhandApiRef.current?.setAudio(!airhandAudio.enabled)}
         onAirhandKeyframe={() => airhandApiRef.current?.requestKeyframe()}
+        touchControlsActive={touchControlsActive}
+        touchMode={touchMode}
+        onToggleTouchMode={toggleTouchMode}
+        touchZoom={touchZoom}
+        onTouchZoomChange={setTouchZoom}
+        touchAdapterRef={touchAdapterRef}
+        hostPlatform={hostPlatform}
         onToggleControlInFullscreen={() => {
           updateSettings({ control: !settings.control });
           saveDesktopSettings();

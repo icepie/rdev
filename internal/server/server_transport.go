@@ -488,7 +488,7 @@ func (s *Server) registerStreamClient(transport DeviceTransport, msg *protocol.M
 	}
 	assigned, proof, _, authErr := s.authenticateRegistrationFrom(remoteIP, identity, clientID, msg.ReconnectProof)
 	if authErr != nil {
-		log.Printf("rejected stream registration identity=%q: %v", identity, authErr)
+		s.logRejectedRegistration(label, remoteIP, clientID, msg.ClientVersion, identity, authErr)
 		_ = transport.Close("identity authentication failed")
 		return "", false
 	}

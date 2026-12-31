@@ -59,6 +59,7 @@ export function attachDesktopStageInput({
   mode,
   pointerLock,
   globalMouse,
+  ignoreTouchPointers,
   mouseEnabled,
   socketOpen,
   fail,
@@ -72,6 +73,7 @@ export function attachDesktopStageInput({
   mode: () => "control" | "cursor" | null;
   pointerLock?: () => boolean;
   globalMouse?: () => boolean;
+  ignoreTouchPointers?: () => boolean;
   mouseEnabled: () => boolean;
   socketOpen: () => boolean;
   fail: (cause: unknown) => void;
@@ -92,7 +94,7 @@ export function attachDesktopStageInput({
 
   if (canvas) {
     cleanups.push(
-      input.attach(canvas, { socket, mode, error: fail, globalKeyboard: true, pointerLock, globalMouse }),
+      input.attach(canvas, { socket, mode, error: fail, globalKeyboard: true, pointerLock, globalMouse, ignoreTouchPointers }),
     );
   }
 
@@ -213,6 +215,7 @@ export function attachDesktopStageInput({
       "pointerout",
     ]) {
       on(overlay, type, (e: PointerEvent) => {
+        if (e.pointerType === "touch" && ignoreTouchPointers?.()) return;
         const current = api();
         if (!current.gpuInputAllowed()) return;
         if (!current.gpuPointerTypes().includes(e.pointerType || "mouse")) return;

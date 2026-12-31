@@ -168,7 +168,7 @@ export function RegionDialog({
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
                 placeholder={t("region.searchPlaceholder")}
-                className="h-8 pl-8 text-xs"
+                className="h-9 pl-8 text-sm sm:h-8 sm:text-xs max-md:pointer-coarse:h-10 max-md:pointer-coarse:text-base"
               />
             </div>
             <div className="scrollbar-thin max-h-44 overflow-y-auto rounded-md border border-border-seam bg-surface-raised/40 p-1">
@@ -216,7 +216,7 @@ export function RegionDialog({
               maxLength={64}
               onChange={(e) => setLabel(e.target.value)}
               placeholder={t("region.notePlaceholder")}
-              className="h-8 text-xs"
+              className="h-9 text-sm sm:h-8 sm:text-xs max-md:pointer-coarse:h-10 max-md:pointer-coarse:text-base"
             />
           </div>
 
@@ -234,18 +234,19 @@ export function RegionDialog({
             size="sm"
             disabled={saving}
             onClick={() => { setSelectedCode(""); setLabel(""); setQuery(""); }}
-            className="text-xs text-muted-foreground hover:text-foreground"
+            className="text-xs text-muted-foreground hover:text-foreground max-md:pointer-coarse:h-10"
           >
             <Icon name="Refresh" className="size-3.5" />
             {t("region.clearAll")}
           </Button>
-          <div className="flex items-center justify-end gap-2">
-            <Button type="button" variant="outline" size="sm" disabled={saving} onClick={onClose}>
+          <div className="grid grid-cols-2 gap-2 sm:flex sm:items-center sm:justify-end">
+            <Button type="button" variant="outline" size="sm" className="max-md:pointer-coarse:h-10" disabled={saving} onClick={onClose}>
               {t("common.cancel")}
             </Button>
             <Button
               type="button"
               size="sm"
+              className="max-md:pointer-coarse:h-10"
               disabled={saving}
               onClick={handleSave}
             >

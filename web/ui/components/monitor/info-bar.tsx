@@ -11,6 +11,7 @@ import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
+  DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "../dropdown-menu";
 import { Icon } from "../icon";
@@ -38,6 +39,8 @@ export function MonitorInfoBar({
   region,
   lang = "en",
   onEditRegion,
+  onRenameDevice,
+  onOfflineDevice,
   profile,
   latest,
   timeRange,
@@ -64,6 +67,8 @@ export function MonitorInfoBar({
   region?: DeviceRegion | null;
   lang?: string;
   onEditRegion?: () => void;
+  onRenameDevice?: () => void;
+  onOfflineDevice?: () => void;
   profile?: HostProfile | null;
   latest?: HostMetrics | null;
   timeRange: MonitorTimeRange;
@@ -229,7 +234,7 @@ export function MonitorInfoBar({
             )}
           </div>
 
-          <div className="flex shrink-0 flex-wrap items-center gap-1.5">
+          <div className="flex min-w-0 max-w-full flex-wrap items-center gap-1.5">
             <SegmentedControl
               value={timeRange}
               options={ranges}
@@ -358,6 +363,26 @@ export function MonitorInfoBar({
                     {t("index.agent")}
                   </Link>
                 </DropdownMenuItem>
+                {(onRenameDevice || onOfflineDevice) && (
+                  <>
+                    <DropdownMenuSeparator />
+                    {onRenameDevice && (
+                      <DropdownMenuItem onSelect={onRenameDevice}>
+                        <Icon name="Edit" />
+                        {t("device.rename")}
+                      </DropdownMenuItem>
+                    )}
+                    {onOfflineDevice && (
+                      <DropdownMenuItem
+                        className="text-destructive-text focus:bg-destructive/10 focus:text-destructive-text"
+                        onSelect={onOfflineDevice}
+                      >
+                        <Icon name="Unavailable" />
+                        {t("device.offline")}
+                      </DropdownMenuItem>
+                    )}
+                  </>
+                )}
               </DropdownMenuContent>
             </DropdownMenu>
           </div>

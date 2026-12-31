@@ -81,6 +81,8 @@ type DesktopCanvasInputOptions = {
   pointerLock?: () => boolean;
   /** Track the pointer anywhere on the page instead of only over the canvas. */
   globalMouse?: () => boolean;
+  /** Ignore touch PointerEvents when mobile touch controls own the stage. */
+  ignoreTouchPointers?: () => boolean;
   onPointerLockChange?: (locked: boolean) => void;
 };
 
@@ -168,6 +170,7 @@ export class DesktopCanvasInput {
       y: Math.max(0, Math.min(canvas.height - 1, Math.round(this.virtualY))),
     });
     const pointer = (event: PointerEvent) => {
+      if (event.pointerType === "touch" && options.ignoreTouchPointers?.()) return;
       const access = mode();
       if (!access) return;
       const id = event.pointerId;

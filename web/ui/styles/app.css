@@ -210,3 +210,339 @@
     background-color: color-mix(in oklab, var(--foreground) 40%, transparent);
   }
 }
+
+/* TailRemote-style mobile remote desktop touch controls (virtual cursor,
+ * frosted-glass curved mouse dock, scroll wheel, floating keyboard trigger,
+ * and two-row special key bar). */
+.rdev-touch-cursor {
+  position: absolute;
+  left: 0;
+  top: 0;
+  z-index: 25;
+  width: 24px;
+  height: 24px;
+  margin-left: -4px;
+  margin-top: -2.5px;
+  pointer-events: none;
+  transform-origin: 4px 2.5px;
+  filter: drop-shadow(0 2px 4px rgba(0, 0, 0, 0.55));
+  will-change: transform;
+}
+.rdev-touch-cursor.pressed svg {
+  transform: scale(0.86);
+  transition: transform 0.08s ease;
+}
+.rdev-touch-cursor[hidden] {
+  display: none;
+}
+
+.rdev-mouse-dock {
+  --dock-scale: 1;
+  position: absolute;
+  z-index: 30;
+  left: 50%;
+  bottom: 0;
+  transform-origin: center bottom;
+  transform: translate3d(-50%, 0, 0) scale(var(--dock-scale));
+  opacity: 1;
+  width: 178px;
+  height: calc(100px + env(safe-area-inset-bottom));
+  display: grid;
+  grid-template-columns: 62px 26px 62px;
+  align-items: stretch;
+  gap: 6px;
+  padding: 8px 8px calc(22px + env(safe-area-inset-bottom));
+  isolation: isolate;
+  background: transparent;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  will-change: transform, opacity;
+  transition:
+    transform 0.28s cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 0.2s cubic-bezier(0.22, 1, 0.36, 1);
+}
+.rdev-mouse-dock.dock-hidden {
+  opacity: 0;
+  transform: translate3d(-50%, 26px, 0) scale(calc(var(--dock-scale) * 0.9));
+  pointer-events: none;
+  transition:
+    transform 0.22s cubic-bezier(0.32, 0, 0.2, 1),
+    opacity 0.16s ease;
+}
+.rdev-mouse-dock.dock-hidden * {
+  pointer-events: none;
+}
+.rdev-mouse-dock::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  border: 1px solid rgba(255, 255, 255, 0.24);
+  border-bottom: 0;
+  border-radius: 89px 89px 0 0 / 64px 64px 0 0;
+  background: linear-gradient(180deg, rgba(18, 18, 22, 0.54) 0%, rgba(18, 18, 22, 0.24) 100%);
+  -webkit-backdrop-filter: blur(12px) saturate(140%);
+  backdrop-filter: blur(12px) saturate(140%);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.22);
+  -webkit-mask-image: linear-gradient(to bottom, #000 0%, #000 64px, transparent 100%);
+  mask-image: linear-gradient(to bottom, #000 0%, #000 64px, transparent 100%);
+  pointer-events: none;
+  transition:
+    border-color 0.2s cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 0.2s cubic-bezier(0.22, 1, 0.36, 1),
+    background-color 0.2s cubic-bezier(0.22, 1, 0.36, 1);
+}
+.rdev-mouse-dock .rdev-mouse-key {
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  touch-action: none;
+  cursor: pointer;
+}
+.rdev-mouse-dock .rdev-mouse-key-art {
+  display: block;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+.rdev-mouse-dock .rdev-mouse-left {
+  clip-path: path("M0 56A81 56 0 0 1 40.80 7.38A15.5 15.5 0 0 1 62 21.80V60.5A9.5 9.5 0 0 1 52.5 70H14A14 14 0 0 1 0 56Z");
+}
+.rdev-mouse-dock .rdev-mouse-right {
+  clip-path: path("M62 56A81 56 0 0 0 21.20 7.38A15.5 15.5 0 0 0 0 21.80V60.5A9.5 9.5 0 0 0 9.5 70H48A14 14 0 0 0 62 56Z");
+}
+.rdev-mouse-dock .rdev-mouse-right .rdev-mouse-key-art {
+  transform: scaleX(-1);
+}
+.rdev-mouse-dock .rdev-key-shape {
+  fill: rgba(16, 16, 20, 0.34);
+  stroke: rgba(255, 255, 255, 0.24);
+  stroke-width: 1;
+  transition:
+    fill 0.2s cubic-bezier(0.22, 1, 0.36, 1),
+    stroke 0.2s cubic-bezier(0.22, 1, 0.36, 1);
+}
+.rdev-mouse-dock .rdev-mouse-key.held .rdev-key-shape {
+  fill: rgba(59, 130, 246, 0.4);
+  stroke: rgba(96, 165, 250, 0.78);
+}
+.rdev-mouse-dock .rdev-mouse-wheel {
+  position: relative;
+  margin: 6px 0;
+  border-radius: 999px;
+  background: linear-gradient(
+    180deg,
+    rgba(12, 12, 16, 0.44) 0%,
+    rgba(48, 48, 58, 0.48) 32%,
+    rgba(64, 64, 76, 0.54) 50%,
+    rgba(48, 48, 58, 0.48) 68%,
+    rgba(12, 12, 16, 0.44) 100%
+  );
+  border: 1px solid rgba(255, 255, 255, 0.24);
+  box-shadow:
+    inset 0 2px 4px rgba(0, 0, 0, 0.36),
+    inset 0 -2px 4px rgba(0, 0, 0, 0.36);
+  overflow: hidden;
+  touch-action: none;
+  cursor: ns-resize;
+}
+.rdev-mouse-dock .rdev-wheel-ridges {
+  position: absolute;
+  inset: 5px 4px;
+  border-radius: 999px;
+  background-image: repeating-linear-gradient(
+    to bottom,
+    rgba(255, 255, 255, 0.36) 0px,
+    rgba(255, 255, 255, 0.36) 1.5px,
+    transparent 1.5px,
+    transparent 6px
+  );
+  background-position: 0 var(--wheel-offset, 0px);
+  -webkit-mask-image: linear-gradient(to bottom, transparent, #000 22%, #000 78%, transparent);
+  mask-image: linear-gradient(to bottom, transparent, #000 22%, #000 78%, transparent);
+  pointer-events: none;
+}
+.rdev-mouse-dock .rdev-mouse-wheel.held,
+.rdev-mouse-dock .rdev-mouse-wheel.scrolling {
+  border-color: rgba(96, 165, 250, 0.78);
+  box-shadow:
+    0 0 0 1px rgba(96, 165, 250, 0.38),
+    inset 0 2px 5px rgba(0, 0, 0, 0.55),
+    inset 0 -2px 5px rgba(0, 0, 0, 0.55);
+}
+.rdev-mouse-dock.cursor-under::before {
+  background: transparent;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  border-color: rgba(255, 255, 255, 0.72);
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.45);
+}
+.rdev-mouse-dock.cursor-under .rdev-mouse-key:not(.held) .rdev-key-shape {
+  fill: transparent;
+  stroke: rgba(255, 255, 255, 0.62);
+}
+.rdev-mouse-dock.cursor-under .rdev-mouse-wheel {
+  background: transparent;
+  border-color: rgba(255, 255, 255, 0.68);
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.4);
+}
+
+.rdev-dock-keyboard {
+  position: absolute;
+  z-index: 30;
+  left: 50%;
+  bottom: calc(max(12px, env(safe-area-inset-bottom)) + 16px);
+  width: 46px;
+  height: 46px;
+  padding: 0;
+  display: grid;
+  place-items: center;
+  border-radius: 999px;
+  background: rgba(18, 18, 22, 0.48);
+  -webkit-backdrop-filter: blur(12px) saturate(140%);
+  backdrop-filter: blur(12px) saturate(140%);
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  color: rgba(244, 244, 245, 0.94);
+  box-shadow:
+    0 8px 24px rgba(0, 0, 0, 0.28),
+    inset 0 1px 0 rgba(255, 255, 255, 0.18);
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  cursor: pointer;
+  opacity: 1;
+  transform: translate3d(101px, 0, 0) scale(1);
+  will-change: transform, opacity;
+  transition:
+    opacity 0.18s ease,
+    transform 0.3s cubic-bezier(0.22, 1, 0.36, 1);
+}
+.rdev-dock-keyboard.dock-hidden {
+  opacity: 0;
+  transform: translate3d(101px, 18px, 0) scale(0.86);
+  pointer-events: none;
+}
+.rdev-dock-keyboard:active {
+  transform: translate3d(101px, 0, 0) scale(0.94);
+  background: rgba(59, 130, 246, 0.36);
+  border-color: rgba(96, 165, 250, 0.65);
+}
+@media (min-width: 390px) {
+  .rdev-mouse-dock {
+    --dock-scale: 1.12;
+  }
+  .rdev-dock-keyboard {
+    transform: translate3d(112px, 0, 0) scale(1);
+  }
+  .rdev-dock-keyboard.dock-hidden {
+    transform: translate3d(112px, 18px, 0) scale(0.86);
+  }
+  .rdev-dock-keyboard:active {
+    transform: translate3d(112px, 0, 0) scale(0.94);
+  }
+}
+@media (min-width: 430px) {
+  .rdev-mouse-dock {
+    --dock-scale: 1.16;
+  }
+  .rdev-dock-keyboard {
+    transform: translate3d(116px, 0, 0) scale(1);
+  }
+  .rdev-dock-keyboard.dock-hidden {
+    transform: translate3d(116px, 18px, 0) scale(0.86);
+  }
+  .rdev-dock-keyboard:active {
+    transform: translate3d(116px, 0, 0) scale(0.94);
+  }
+}
+.rdev-dock-keyboard.dock-solo {
+  transform: translate3d(-23px, 0, 0) scale(1);
+}
+.rdev-dock-keyboard.dock-solo.dock-hidden {
+  transform: translate3d(-23px, 18px, 0) scale(0.86);
+}
+.rdev-dock-keyboard.dock-solo:active {
+  transform: translate3d(-23px, 0, 0) scale(0.94);
+}
+
+.rdev-soft-keyboard {
+  position: fixed;
+  left: 0;
+  top: 0;
+  width: 1px;
+  height: 1px;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.rdev-key-bar {
+  position: fixed;
+  z-index: 60;
+  left: 0;
+  right: 0;
+  bottom: var(--kb-offset, 0px);
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 6px max(8px, env(safe-area-inset-right)) calc(6px + env(safe-area-inset-bottom))
+    max(8px, env(safe-area-inset-left));
+  background: rgba(20, 20, 24, 0.9);
+  -webkit-backdrop-filter: blur(12px) saturate(140%);
+  backdrop-filter: blur(12px) saturate(140%);
+  border-top: 1px solid rgba(255, 255, 255, 0.14);
+}
+.rdev-key-bar-row {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  width: 100%;
+}
+.rdev-key-bar button {
+  flex: 1 1 0;
+  min-width: 0;
+  height: 34px;
+  padding: 0 4px;
+  border-radius: 7px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(255, 255, 255, 0.09);
+  color: #f4f4f5;
+  font-size: 12.5px;
+  font-weight: 560;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.rdev-key-bar button[aria-pressed="true"] {
+  background: rgba(59, 130, 246, 0.44);
+  border-color: rgba(96, 165, 250, 0.68);
+  color: #dbeafe;
+}
+.rdev-key-bar-hide {
+  flex: none !important;
+  width: 40px;
+}
+.rdev-key-bar-arrows {
+  flex: 4 1 0;
+  min-width: 0;
+  display: flex;
+  border-radius: 7px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(255, 255, 255, 0.05);
+  overflow: hidden;
+}
+.rdev-key-bar-arrows button {
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  font-size: 10.5px;
+  color: rgba(244, 244, 245, 0.88);
+}
+.rdev-key-bar-arrows button + button {
+  border-left: 1px solid rgba(255, 255, 255, 0.1);
+}
+.rdev-key-bar-arrows button:active {
+  background: rgba(255, 255, 255, 0.16);
+}

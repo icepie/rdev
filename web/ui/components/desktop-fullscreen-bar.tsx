@@ -25,6 +25,11 @@ export interface DesktopFullscreenBarProps {
   onToggleAudio?: () => void;
   showKeyframe?: boolean;
   onRequestKeyframe?: () => void;
+  showTouchMode?: boolean;
+  touchMode?: "mouse" | "direct";
+  onToggleTouchMode?: () => void;
+  touchModeLabel?: string;
+  touchModeAria?: string;
   onScreenshot: () => void;
   connected: boolean;
   onExitFullscreen: () => void;
@@ -45,6 +50,11 @@ export function DesktopFullscreenBar({
   onToggleAudio,
   showKeyframe,
   onRequestKeyframe,
+  showTouchMode,
+  touchMode,
+  onToggleTouchMode,
+  touchModeLabel,
+  touchModeAria,
   onScreenshot,
   connected,
   onExitFullscreen,
@@ -188,6 +198,31 @@ export function DesktopFullscreenBar({
           >
             <DesktopSvgIcon name={audioEnabled ? "volumeOn" : "volumeOff"} size={14} />
             <span>{audioEnabled ? "声音开" : "声音"}</span>
+          </button>
+        )}
+
+        {showTouchMode && onToggleTouchMode && (
+          <button
+            type="button"
+            aria-label={touchModeAria}
+            aria-pressed={touchMode === "mouse"}
+            onClick={onToggleTouchMode}
+            className={cn(hudBtn, touchMode === "mouse" && "bg-blue-500/25 text-blue-200")}
+          >
+            <svg
+              className="size-3.5"
+              viewBox="0 0 16 16"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.5"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              aria-hidden="true"
+            >
+              <rect x="4" y="2" width="8" height="12" rx="4" />
+              <path d="M8 2v4.25" />
+            </svg>
+            <span>{touchModeLabel}</span>
           </button>
         )}
 

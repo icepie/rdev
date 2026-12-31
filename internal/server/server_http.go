@@ -35,6 +35,7 @@ type deviceInfo struct {
 	ID                string                              `json:"id"`
 	DisplayName       string                              `json:"displayName"`
 	RequestedID       string                              `json:"requestedId,omitempty"`
+	DeviceIdentity    string                              `json:"deviceIdentity,omitempty"`
 	ConnectedAt       string                              `json:"connectedAt"`
 	Version           string                              `json:"version,omitempty"`
 	OS                string                              `json:"os,omitempty"`
@@ -76,6 +77,7 @@ func (s *Server) describeDevice(c *ClientConn) deviceInfo {
 		ID:                c.ID,
 		DisplayName:       clientDisplayName(c),
 		RequestedID:       c.RequestedID,
+		DeviceIdentity:    c.DeviceIdentity,
 		ConnectedAt:       c.ConnectedAt.Format(time.RFC3339),
 		Version:           nativeClientVersion(c),
 		OS:                clientOS(c),

@@ -17,6 +17,8 @@ import { CountryFlag, formatRegionTooltip } from "../../components/country-flag"
 import { OsIcon } from "../../components/os-icon";
 import { deviceOsProps } from "../../components/os-icon-paths";
 import type { RegionDialogTarget } from "../../components/region-dialog";
+import type { DeviceRenameTarget } from "../../components/device-rename-dialog";
+import type { DeviceOfflineTarget } from "../../components/device-offline-dialog";
 import { MetricMeter } from "../../components/monitor/metric-meter";
 import { StatusDot } from "../../components/monitor/status-dot";
 import { formatRate, formatUptime } from "../../components/monitor/format";
@@ -25,6 +27,8 @@ import { isUpdateAvailable } from "./versions";
 interface Actions {
   latestReleaseTag: string;
   setRegionTarget: (target: RegionDialogTarget) => void;
+  setRenameTarget: (target: DeviceRenameTarget) => void;
+  setOfflineTarget: (target: DeviceOfflineTarget) => void;
   copyDeviceConnection: (device: DeviceInfo, kind: "ssh" | "client" | "desktop" | "full") => void;
   handleUpdateDevice: (device: DeviceInfo) => void;
 }
@@ -131,7 +135,7 @@ function DeviceIcons({ d }: { d: DeviceInfo }) {
 }
 
 function DeviceActions({
-  d, isUpdating, isCopied, latestReleaseTag, setRegionTarget, handleUpdateDevice, copyDeviceConnection, grid,
+  d, isUpdating, isCopied, latestReleaseTag, setRegionTarget, setRenameTarget, setOfflineTarget, handleUpdateDevice, copyDeviceConnection, grid,
 }: DeviceProps & { grid?: boolean }) {
   const { t } = useI18n();
   const encodedId = encodeURIComponent(d.id);
@@ -244,6 +248,21 @@ function DeviceActions({
             <Icon name="Globe" />
             {t("region.set")}
           </DropdownMenuItem>
+          {d.deviceIdentity && (
+            <DropdownMenuItem
+              onSelect={() =>
+                setRenameTarget({
+                  id: d.id,
+                  displayName: d.displayName,
+                  deviceIdentity: d.deviceIdentity!,
+                  online: true,
+                })
+              }
+            >
+              <Icon name="Edit" />
+              {t("device.rename")}
+            </DropdownMenuItem>
+          )}
           <DropdownMenuItem disabled={isUpdating} onSelect={() => handleUpdateDevice(d)}>
             <Icon name={isUpdating ? "Spinner" : "ArrowUp"} />
             {hasUpdate
@@ -270,6 +289,25 @@ function DeviceActions({
             <Icon name="AlignLeft" />
             {t("index.copyConnFull")}
           </DropdownMenuItem>
+          {d.deviceIdentity && (
+            <>
+              <DropdownMenuSeparator />
+              <DropdownMenuItem
+                className="text-destructive-text focus:bg-destructive/10 focus:text-destructive-text"
+                onSelect={() =>
+                  setOfflineTarget({
+                    id: d.id,
+                    displayName: d.displayName,
+                    deviceIdentity: d.deviceIdentity!,
+                    online: true,
+                  })
+                }
+              >
+                <Icon name="Unavailable" />
+                {t("device.offline")}
+              </DropdownMenuItem>
+            </>
+          )}
         </DropdownMenuContent>
       </DropdownMenu>
     </>
@@ -279,7 +317,12 @@ function DeviceActions({
       <div className="flex items-center gap-0.5">{links}</div>
       <div className="flex items-center gap-0.5">{menu}</div>
     </>
-  ) : <>{links}{menu}</>;
+  ) : (
+    <>
+      <div className="flex items-center gap-0.5">{links}</div>
+      <div className="flex items-center gap-0.5">{menu}</div>
+    </>
+  );
 }
 
 const DeviceCard = memo(function DeviceCard(props: DeviceProps) {
@@ -391,7 +434,7 @@ const DeviceRow = memo(function DeviceRow(props: DeviceProps & {
       <TableCell className="col-span-2 block min-w-0 font-semibold md:table-cell md:py-2.5 md:first:pl-4" aria-label={t("index.deviceId")}>
         <Link
           to={`/monitor?device=${encodedId}`}
-          className="inline-flex max-w-full items-center gap-2 hover:underline md:max-w-72"
+          className="inline-flex max-w-full items-center gap-2 hover:underline md:max-w-52 2xl:max-w-72"
           title={d.displayName && d.displayName !== d.id ? `${d.displayName} (${d.id})` : d.id}
         >
           <StatusDot online />
@@ -429,14 +472,14 @@ const DeviceRow = memo(function DeviceRow(props: DeviceProps & {
           </div>
         </TableCell>
       )}
-      <TableCell className="hidden whitespace-nowrap md:table-cell md:pr-4">
-        <MetricMeter value={d.metrics?.cpu} ariaLabel={t("index.cpu")} compact className="w-full min-w-24" />
+      <TableCell className="hidden whitespace-nowrap md:table-cell md:pr-2">
+        <MetricMeter value={d.metrics?.cpu} ariaLabel={t("index.cpu")} compact className="w-full min-w-20" />
       </TableCell>
-      <TableCell className="hidden whitespace-nowrap md:table-cell md:pr-4">
-        <MetricMeter value={d.metrics?.memPct} ariaLabel={t("index.memory")} compact className="w-full min-w-24" />
+      <TableCell className="hidden whitespace-nowrap md:table-cell md:pr-2">
+        <MetricMeter value={d.metrics?.memPct} ariaLabel={t("index.memory")} compact className="w-full min-w-20" />
       </TableCell>
-      <TableCell className="hidden whitespace-nowrap lg:table-cell lg:pr-4">
-        <MetricMeter value={d.metrics?.diskPct} warn={75} crit={90} ariaLabel={t("index.disk")} compact className="w-full min-w-24" />
+      <TableCell className="hidden whitespace-nowrap lg:table-cell lg:pr-2">
+        <MetricMeter value={d.metrics?.diskPct} warn={75} crit={90} ariaLabel={t("index.disk")} compact className="w-full min-w-20" />
       </TableCell>
       <TableCell className="hidden font-mono text-xs whitespace-nowrap tabular-nums text-muted-foreground xl:table-cell">
         {d.metrics && (d.metrics.netRxBps !== undefined || d.metrics.netTxBps !== undefined)
@@ -492,7 +535,7 @@ const DeviceRow = memo(function DeviceRow(props: DeviceProps & {
         </div>
       </TableCell>
       <TableCell className="col-span-2 block whitespace-nowrap md:table-cell md:last:pr-4">
-        <div className="inline-flex w-full flex-wrap items-center justify-start gap-0.5 md:w-auto md:justify-end">
+        <div className="flex w-full items-center justify-between gap-1 md:inline-flex md:w-auto md:justify-end md:gap-0.5">
           <DeviceActions {...props} />
         </div>
       </TableCell>

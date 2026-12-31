@@ -74,6 +74,11 @@ export interface AirhandSessionApi {
   sendClipboard: (text: string) => void;
   pullClipboard: () => void;
   sendKeyCombo: (codes: string[]) => void;
+  sendPointerMove: (x: number, y: number) => void;
+  sendPointerButton: (button: "left" | "middle" | "right", down: boolean, x: number, y: number) => void;
+  sendWheel: (dx: number, dy: number) => void;
+  sendKey: (code: string, key: string, down: boolean) => void;
+  sendText: (text: string) => void;
   releaseAll: () => void;
 }
 
@@ -236,6 +241,28 @@ export function AirhandCanvas({
           ...[...codes].reverse().map((code) => ({ type: "key", code, key: code, down: false })),
         ];
         sendJSON({ type: "input", events });
+      },
+      sendPointerMove: (x: number, y: number) => {
+        sendJSON({ type: "input", events: [{ type: "mouseMove", x, y, stream: 0 }] });
+      },
+      sendPointerButton: (button: "left" | "middle" | "right", down: boolean, x: number, y: number) => {
+        sendJSON({
+          type: "input",
+          events: [
+            { type: "mouseMove", x, y, stream: 0 },
+            { type: "mouseButton", button, down },
+          ],
+        });
+      },
+      sendWheel: (dx: number, dy: number) => {
+        sendJSON({ type: "input", events: [{ type: "wheel", dx, dy }] });
+      },
+      sendKey: (code: string, key: string, down: boolean) => {
+        sendJSON({ type: "input", events: [{ type: "key", code, key, down }] });
+      },
+      sendText: (text: string) => {
+        if (!text) return;
+        sendJSON({ type: "input", events: [{ type: "text", text }] });
       },
       releaseAll: () => sendJSON({ type: "input", events: [{ type: "releaseAll" }] }),
     };
