@@ -25,7 +25,7 @@ fi
 [ -z "$ENABLE_NVENC" ] && export ENABLE_NVENC="n"
 [ -z "$ENABLE_VULKAN_VIDEO" ] && export ENABLE_VULKAN_VIDEO="n"
 
-export NPROCS="$(nproc || echo 4)"
+export NPROCS="$(nproc 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null || echo 4)"
 
 ./download.sh
 
@@ -144,9 +144,15 @@ else
             export FFMPEG_LIBRARY_PATH="$FFMPEG_LIBRARY_PATH -arch $MACOS_CLANG_ARCH"
             if [ "$TARGET_ARCH" == "x86_64" ]; then
                 export FFMPEG_EXTRA_ARGS="$FFMPEG_EXTRA_ARGS --arch=x86_64 --target-os=darwin"
+                if [ "$(uname -m)" != "x86_64" ]; then
+                    export FFMPEG_EXTRA_ARGS="$FFMPEG_EXTRA_ARGS --enable-cross-compile"
+                fi
                 export X264_EXTRA_ARGS="--host=x86_64-apple-darwin --extra-cflags=-arch\ x86_64 --extra-ldflags=-arch\ x86_64"
             elif [ "$TARGET_ARCH" == "aarch64" ]; then
                 export FFMPEG_EXTRA_ARGS="$FFMPEG_EXTRA_ARGS --arch=aarch64 --target-os=darwin"
+                if [ "$(uname -m)" != "arm64" ] && [ "$(uname -m)" != "aarch64" ]; then
+                    export FFMPEG_EXTRA_ARGS="$FFMPEG_EXTRA_ARGS --enable-cross-compile"
+                fi
                 export X264_EXTRA_ARGS="--host=aarch64-apple-darwin --extra-cflags=-arch\ arm64 --extra-ldflags=-arch\ arm64"
             fi
         fi
