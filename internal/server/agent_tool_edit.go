@@ -8,6 +8,8 @@ import (
 	"strings"
 	"sync"
 	"unicode/utf8"
+
+	"rdev/internal/server/hashline"
 )
 
 // --- edit ---
@@ -65,11 +67,11 @@ func (t *editTool) setLastDiff(diff string) {
 
 func (t *editTool) Execute(ctx context.Context, raw json.RawMessage) (string, error) {
 	var args struct {
-		Path       string        `json:"path"`
-		OldString  string        `json:"old_string"`
-		NewString  string        `json:"new_string"`
-		ReplaceAll bool          `json:"replace_all"`
-		LineEdits  []lineEditArg `json:"line_edits"`
+		Path       string             `json:"path"`
+		OldString  string             `json:"old_string"`
+		NewString  string             `json:"new_string"`
+		ReplaceAll bool               `json:"replace_all"`
+		LineEdits  []hashline.EditArg `json:"line_edits"`
 	}
 	if err := json.Unmarshal(raw, &args); err != nil {
 		return "", fmt.Errorf("invalid arguments: %v", err)
@@ -102,7 +104,7 @@ func (t *editTool) Execute(ctx context.Context, raw json.RawMessage) (string, er
 	var newContent string
 	var n int
 	if len(args.LineEdits) > 0 {
-		newContent, n, err = applyHashlineEdits(oldContent, args.LineEdits)
+		newContent, n, err = hashline.ApplyEdits(oldContent, args.LineEdits)
 	} else {
 		newContent, n, err = applyEdit(oldContent, args.OldString, args.NewString, args.ReplaceAll)
 	}

@@ -227,16 +227,16 @@ func (h *sessionAttachHandler) OnMessage(socket *gws.Conn, message *gws.Message)
 			return
 		}
 		// Brute-force throttle: reject during cooldown without comparing.
-		if h.srv.authLimiter.wait(ac.sess.ClientID) > 0 {
+		if h.srv.authLimiter.Wait(ac.sess.ClientID) > 0 {
 			h.sendJSON(socket, sessionAttachMsg{Op: "auth_fail", Message: "Too many attempts, retry later"})
 			return
 		}
 		if client.Password == "" || constantTimeEqual(client.Password, msg.Password) {
-			h.srv.authLimiter.success(ac.sess.ClientID)
+			h.srv.authLimiter.Success(ac.sess.ClientID)
 			h.attach(ac)
 			return
 		}
-		h.srv.authLimiter.fail(ac.sess.ClientID)
+		h.srv.authLimiter.Fail(ac.sess.ClientID)
 		h.sendJSON(socket, sessionAttachMsg{Op: "auth_fail", Message: "Wrong password"})
 	case "resize":
 		if !ac.authOK {

@@ -25,6 +25,6 @@
 
 - **平台** [Windows 服务和旧版本兼容](clients.md#windows-兼容性) · [Rust 客户端](../clients/rdev-client-rs/README.md) · [Android APK](android-apk.md) · [Termux](android-termux.md)
 - **实现** [构建与测试](../CONTRIBUTING.md#构建与测试) · [协议帧与测试向量](protocol-framing.md) · [流转发和背压](../CONTRIBUTING.md#队列背压与流转发语义) · [UI 规范](ui-style-guide.md)
-- **发布** [发布签名](release-signing.md) · [版本说明归档](releases/) · [历次验证记录](verification/)
+- **发布** [发布签名](release-signing.md) · [版本说明归档](releases/) · [历次验证记录](verification/) · [历史审计与调研归档](archive/)
 
 归档记录描述特定版本的行为。排查当前版本时，请先查看相应指南及所安装二进制的 `--help`。

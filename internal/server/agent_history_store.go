@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"rdev/internal/agent"
+	"rdev/internal/server/agentutil"
 )
 
 // agentSessionStore persists per-device, per-thread agent conversation
@@ -577,7 +578,7 @@ func marshalAgentHistoryMsg(m agent.Message) []byte {
 		MessageID: m.MessageID, ContextOnly: m.ContextOnly,
 		Responses: m.Responses,
 		Anthropic: m.Anthropic,
-		Display:   m.Display, ImagePreviews: agentImagePreviews(m.Images),
+		Display:   m.Display, ImagePreviews: agentutil.ImagePreviews(m.Images),
 		T: "msg", Role: m.Role, Content: m.Content, ToolCallID: m.ToolCallID, Reasoning: m.Reasoning,
 	}
 	for _, img := range m.Images {

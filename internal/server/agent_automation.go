@@ -8,6 +8,8 @@ import (
 	"time"
 
 	"rdev/internal/agent"
+	"rdev/internal/server/browsercdp"
+	"rdev/internal/server/cuaskill"
 )
 
 type automationCursor struct {
@@ -32,7 +34,7 @@ type automationView struct {
 type automationPage struct {
 	browser *browserSession
 	target  string
-	cursor  *browserCursor
+	cursor  *browsercdp.Cursor
 }
 type agentAutomation struct {
 	parent       *agentAutomation
@@ -56,7 +58,7 @@ func (s *Server) automationTools(entry *agentSessionEntry, th *agentThread) []ag
 		th.automation = &agentAutomation{pages: make(map[string]automationPage)}
 	}
 	base := automationTool{srv: s, entry: entry, thread: th, state: th.automation}
-	result := []agent.Tool{&computerTool{automationTool: base}, &cuaTool{automationTool: base}, &skillTool{}, &autojsTool{automationTool: base}}
+	result := []agent.Tool{&computerTool{automationTool: base}, &cuaTool{automationTool: base}, &cuaskill.SkillTool{}, &autojsTool{automationTool: base}}
 	if s.BrowserEnabled {
 		result = append(result, &browserTool{automationTool: base})
 	}
@@ -243,10 +245,10 @@ func (s *Server) retireAutomationResource(state *agentAutomation) {
 			if ctx.Err() != nil {
 				break
 			}
-			c, err := dialBrowserCDP(ctx, page.browser, page.target)
+			c, err := browsercdp.Dial(ctx, page.browser.endpoint, page.target)
 			if err == nil {
-				_ = c.call(ctx, "Page.close", map[string]any{}, nil)
-				c.close()
+				_ = c.Call(ctx, "Page.close", map[string]any{}, nil)
+				c.Close()
 			}
 		}
 		state.pages = nil

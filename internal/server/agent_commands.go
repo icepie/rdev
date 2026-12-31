@@ -8,6 +8,7 @@ import (
 	"unicode"
 
 	"rdev/internal/agent"
+	"rdev/internal/server/agentutil"
 )
 
 // runAgentConversation keeps command dispatch separate from turn lifecycle
@@ -37,7 +38,7 @@ func runAgentConversation(ctx context.Context, sess *agent.Session, text string,
 		if len(steering) > 0 {
 			takeSteering = steering[0]
 		}
-		_, err = sess.RunTurnWithSteering(ctx, text, images, magicTurnEffort(text), emit, takeSteering)
+		_, err = sess.RunTurnWithSteering(ctx, text, images, agentutil.MagicTurnEffort(text), emit, takeSteering)
 		return false, err
 	}
 	usage, err := sess.Compact(ctx, argument)

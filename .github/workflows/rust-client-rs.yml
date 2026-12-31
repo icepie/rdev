@@ -17,7 +17,7 @@ env:
 
 concurrency:
   group: rust-client-rs-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
 
 jobs:
   test:
@@ -75,8 +75,8 @@ jobs:
   build:
     name: Build ${{ matrix.name }}
     runs-on: ${{ matrix.os }}
-    # A stalled dependency clone used to hold a runner for over an hour.
-    timeout-minutes: 90
+    # Intel macOS builds take longer when Homebrew lacks prebuilt bottles.
+    timeout-minutes: 150
     strategy:
       fail-fast: false
       matrix:
@@ -377,7 +377,21 @@ jobs:
 
       - name: Install macOS build dependencies
         if: startsWith(matrix.target, 'x86_64-apple') || startsWith(matrix.target, 'aarch64-apple')
-        run: brew install nasm yasm cmake opus pkg-config
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: '1'
+          HOMEBREW_NO_INSTALL_CLEANUP: '1'
+        run: |
+          missing=()
+          for tool in nasm yasm cmake pkg-config; do
+            command -v "$tool" >/dev/null 2>&1 || missing+=("$tool")
+          done
+          pkg-config --exists opus 2>/dev/null || missing+=(opus)
+          if [ "${#missing[@]}" -gt 0 ]; then
+            echo "Installing missing macOS tools via Homebrew: ${missing[*]}"
+            brew install "${missing[@]}"
+          else
+            echo "All macOS build dependencies already present"
+          fi
 
       - name: Cache Cargo
         uses: Swatinem/rust-cache@v2

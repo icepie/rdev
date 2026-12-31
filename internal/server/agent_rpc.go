@@ -707,7 +707,7 @@ func (h *agentWSHandler) rpcThinkingLevels(ac *agentConn) []string {
 	if err != nil {
 		return nil
 	}
-	if provider.modelAPI(model) == "anthropic-messages" && model.Thinking.Mode == "anthropic-adaptive" {
+	if provider.ModelAPI(model) == "anthropic-messages" && model.Thinking.Mode == "anthropic-adaptive" {
 		return []string{"low", "medium", "high"}
 	}
 	return []string{"off", "low", "medium", "high"}

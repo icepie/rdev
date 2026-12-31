@@ -41,12 +41,17 @@ function sourceFiles(dir) {
 }
 
 it("keeps every static dictionary key referenced", () => {
-  const dictionaryPath = "web/ui/lib/dictionaries.ts";
+  const dictionaryPaths = [
+    "web/ui/lib/dictionaries/en.ts",
+    "web/ui/lib/dictionaries/zh.ts",
+  ];
   const keys = new Set(
-    [...readFileSync(dictionaryPath, "utf8").matchAll(/^\s*"([^"]+)":/gm)].map((match) => match[1]),
+    dictionaryPaths.flatMap((dictionaryPath) =>
+      [...readFileSync(dictionaryPath, "utf8").matchAll(/^\s*"([^"]+)":/gm)].map((match) => match[1]),
+    ),
   );
   const sources = sourceFiles("web/ui")
-    .filter((path) => !path.endsWith("dictionaries.ts"))
+    .filter((path) => !path.endsWith("dictionaries.ts") && !path.includes("web/ui/lib/dictionaries/"))
     .map((path) => readFileSync(path, "utf8"));
 
   const orphaned = [...keys].filter(

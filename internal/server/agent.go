@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"rdev/internal/agent"
+	"rdev/internal/server/agentutil"
 
 	"github.com/lxzan/gws"
 )
@@ -248,7 +249,7 @@ func parseAgentImages(raw json.RawMessage) ([]agent.MessageImage, error) {
 		if len(decoded) > agentMaxImageBytes {
 			return nil, fmt.Errorf("image %q is %d bytes, max %d", img.Name, len(decoded), agentMaxImageBytes)
 		}
-		out = append(out, agent.MessageImage{Name: img.Name, Mime: img.Mime, Data: img.Data, Preview: agentImagePreview(decoded)})
+		out = append(out, agent.MessageImage{Name: img.Name, Mime: img.Mime, Data: img.Data, Preview: agentutil.ImagePreview(decoded)})
 	}
 	return out, nil
 }

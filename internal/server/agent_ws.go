@@ -321,16 +321,16 @@ func (h *agentWSHandler) OnMessage(socket *gws.Conn, message *gws.Message) {
 			return
 		}
 		// Brute-force throttle: reject during cooldown without comparing.
-		if h.srv.authLimiter.wait(ac.deviceID) > 0 {
+		if h.srv.authLimiter.Wait(ac.deviceID) > 0 {
 			ac.writeJSON(agentMsg{Op: "auth_fail", Message: "Too many attempts, retry later"})
 			return
 		}
 		if client.Password != "" && constantTimeEqual(client.Password, msg.Password) {
-			h.srv.authLimiter.success(ac.deviceID)
+			h.srv.authLimiter.Success(ac.deviceID)
 			ac.authed = true
 			h.establish(ac, client)
 		} else {
-			h.srv.authLimiter.fail(ac.deviceID)
+			h.srv.authLimiter.Fail(ac.deviceID)
 			ac.writeJSON(agentMsg{Op: "auth_fail", Message: "Wrong password"})
 		}
 		return

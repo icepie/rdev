@@ -972,16 +972,16 @@ func (s *Server) HandleAirhandDesktopWS(w http.ResponseWriter, r *http.Request) 
 	}
 	if client.Password != "" && !s.deviceAuthBypassed(r) {
 		limitKey := deviceAuthLimitKey(requestClientIP(r), deviceID)
-		if s.authLimiter.wait(limitKey) > 0 {
+		if s.authLimiter.Wait(limitKey) > 0 {
 			http.Error(w, "too many authentication attempts", http.StatusTooManyRequests)
 			return
 		}
 		if !constantTimeEqual(passwordFingerprint(r.URL.Query().Get("password")), passwordFingerprint(client.Password)) {
-			s.authLimiter.fail(limitKey)
+			s.authLimiter.Fail(limitKey)
 			http.Error(w, "wrong device password", http.StatusUnauthorized)
 			return
 		}
-		s.authLimiter.success(limitKey)
+		s.authLimiter.Success(limitKey)
 	}
 
 	transportPref := strings.TrimSpace(r.URL.Query().Get("transport"))

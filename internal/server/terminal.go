@@ -297,17 +297,17 @@ func (h *terminalWSHandler) OnMessage(socket *gws.Conn, message *gws.Message) {
 			}
 
 			// Brute-force throttle: reject during cooldown without comparing.
-			if h.srv.authLimiter.wait(deviceID) > 0 {
+			if h.srv.authLimiter.Wait(deviceID) > 0 {
 				h.sendJSON(socket, terminalMsg{Op: "auth_fail", Message: "Too many attempts, retry later"})
 				return
 			}
 			if client.Password != "" && constantTimeEqual(client.Password, tmsg.Password) {
-				h.srv.authLimiter.success(deviceID)
+				h.srv.authLimiter.Success(deviceID)
 				h.authed = true
 				h.sendJSON(socket, terminalMsg{Op: "auth_ok"})
 				h.createSession(socket, deviceID)
 			} else {
-				h.srv.authLimiter.fail(deviceID)
+				h.srv.authLimiter.Fail(deviceID)
 				h.sendJSON(socket, terminalMsg{Op: "auth_fail", Message: "Wrong password"})
 			}
 		}

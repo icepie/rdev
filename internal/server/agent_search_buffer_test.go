@@ -9,6 +9,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"rdev/internal/server/agentutil"
 )
 
 func TestWindowsSearchTreatsArgumentsAsData(t *testing.T) {
@@ -45,7 +47,7 @@ func TestWindowsSearchTreatsArgumentsAsData(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 			defer cancel()
-			args := strings.Fields(windowsSearchCommand(tc.pattern, dir, tc.contents))[1:]
+			args := strings.Fields(agentutil.WindowsSearchCommand(tc.pattern, dir, tc.contents))[1:]
 			cmd := exec.CommandContext(ctx, powerShell, args...)
 			output, err := cmd.CombinedOutput()
 			if cmd.ProcessState == nil || cmd.ProcessState.ExitCode() != tc.exit {

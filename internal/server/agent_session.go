@@ -188,7 +188,7 @@ func (s *Server) buildAgentSession(entry *agentSessionEntry, th *agentThread, cl
 	}})
 	tools = append(tools, s.scheduleAgentTools(entry, th)...)
 	cfg := agent.Config{
-		API:             provider.modelAPI(model),
+		API:             provider.ModelAPI(model),
 		ProviderID:      provider.ID,
 		MaxOutputTokens: model.MaxTokens,
 		Thinking:        model.Thinking,

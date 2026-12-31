@@ -1,0 +1,917 @@
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::time::{Instant, SystemTime, UNIX_EPOCH};
+
+use sysinfo::{
+    Components, Disks, Networks, Pid, ProcessRefreshKind, ProcessesToUpdate, System, UpdateKind,
+};
+
+use super::distro::{
+    canonical_arch, canonical_os, detect_linux_distro, is_root_mount, should_skip_fs, skip_nic,
+};
+use super::extra::{
+    collect_battery_and_power, collect_memory_extra, lookup_process_user,
+    record_process_memory_hint, DiskIoTracker, SystemPowerTracker,
+};
+use super::gpu::GpuCollector;
+use super::icons::resolve_process_icon;
+use super::proc_detail::{
+    classify_process_app, collect_process_extras, normalize_process_status, process_icon_key,
+};
+use super::types::{
+    HostDiskMetric, HostMetrics, HostNetMetric, HostProcess, HostProcessDetail, HostProfile,
+};
+
+fn two_decimals(v: f64) -> f64 {
+    if !v.is_finite() {
+        return 0.0;
+    }
+    (v * 100.0).round() / 100.0
+}
+
+fn clamp_pct(v: f64) -> f64 {
+    if !v.is_finite() {
+        return 0.0;
+    }
+    v.clamp(0.0, 100.0)
+}
+
+struct NetBaseline {
+    rx: u64,
+    tx: u64,
+    at: Instant,
+}
+
+struct ProcDiskBaseline {
+    read: u64,
+    write: u64,
+    at: Instant,
+}
+
+pub struct TelemetryCollector {
+    sys: System,
+    disks: Disks,
+    networks: Networks,
+    net_baselines: HashMap<String, NetBaseline>,
+    proc_disk_baselines: HashMap<(i32, i64), ProcDiskBaseline>,
+    disk_io: DiskIoTracker,
+    power_tracker: SystemPowerTracker,
+    gpu: GpuCollector,
+    self_pid: Option<Pid>,
+}
+
+impl Default for TelemetryCollector {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl TelemetryCollector {
+    pub fn new() -> Self {
+        let mut sys = System::new();
+        sys.refresh_cpu_all();
+        sys.refresh_memory();
+        let disks = Disks::new_with_refreshed_list();
+        let networks = Networks::new_with_refreshed_list();
+        let now = Instant::now();
+        let mut net_baselines = HashMap::new();
+        for (name, data) in &networks {
+            if skip_nic(name) {
+                continue;
+            }
+            net_baselines.insert(
+                name.clone(),
+                NetBaseline {
+                    rx: data.total_received(),
+                    tx: data.total_transmitted(),
+                    at: now,
+                },
+            );
+        }
+        let self_pid = sysinfo::get_current_pid().ok();
+        Self {
+            sys,
+            disks,
+            networks,
+            net_baselines,
+            proc_disk_baselines: HashMap::new(),
+            disk_io: DiskIoTracker::default(),
+            power_tracker: SystemPowerTracker::default(),
+            gpu: GpuCollector::new(),
+            self_pid,
+        }
+    }
+
+    pub fn profile(&mut self) -> HostProfile {
+        self.sys.refresh_cpu_all();
+        self.sys.refresh_memory();
+        self.networks.refresh(true);
+
+        let kernel = System::kernel_version().unwrap_or_default();
+        let (detected_name, detected_id) = if cfg!(target_os = "linux") {
+            detect_linux_distro(&kernel)
+        } else {
+            (String::new(), String::new())
+        };
+        let os_name = if !detected_name.is_empty() {
+            detected_name
+        } else {
+            System::long_os_version()
+                .or_else(System::name)
+                .unwrap_or_else(|| canonical_os().to_string())
+                .trim()
+                .to_string()
+        };
+        let os_id = if !detected_id.is_empty() {
+            detected_id
+        } else if cfg!(target_os = "linux") {
+            let d = System::distribution_id().trim().to_ascii_lowercase();
+            if d == "linux" {
+                String::new()
+            } else {
+                d
+            }
+        } else {
+            String::new()
+        };
+        let hostname = System::host_name().unwrap_or_default();
+        let cpu_model = self
+            .sys
+            .cpus()
+            .first()
+            .map(|c| c.brand().trim().to_string())
+            .unwrap_or_default();
+        let cpu_threads = self.sys.cpus().len();
+        let cpu_cores = System::physical_core_count().unwrap_or(cpu_threads);
+
+        let mut ip_set = HashSet::new();
+        let mut local_ips = Vec::new();
+        for (name, data) in &self.networks {
+            if skip_nic(name) {
+                continue;
+            }
+            for ip_net in data.ip_networks() {
+                let ip = ip_net.addr;
+                if ip.is_loopback() || ip.is_unspecified() {
+                    continue;
+                }
+                let s = ip.to_string();
+                if s.starts_with("fe80:") || s.starts_with("169.254.") {
+                    continue;
+                }
+                if ip_set.insert(s.clone()) {
+                    local_ips.push(s);
+                }
+            }
+        }
+        local_ips.sort();
+        local_ips.truncate(8);
+
+        HostProfile {
+            collected_at: chrono::Utc::now().to_rfc3339(),
+            hostname,
+            client_flavor: "rust".to_string(),
+            os: canonical_os().to_string(),
+            os_name,
+            os_id,
+            kernel,
+            arch: canonical_arch().to_string(),
+            cpu_model,
+            cpu_cores,
+            cpu_threads,
+            memory_total: self.sys.total_memory(),
+            swap_total: self.sys.total_swap(),
+            boot_time: System::boot_time(),
+            local_ips,
+            gpus: self.gpu.info(),
+        }
+    }
+
+    pub fn collect(&mut self, detail: bool) -> HostMetrics {
+        let ts = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_millis() as i64)
+            .unwrap_or(0);
+        let now = Instant::now();
+
+        self.sys.refresh_cpu_all();
+        self.sys.refresh_memory();
+        self.disks.refresh(true);
+        self.networks.refresh(true);
+
+        let cpu = two_decimals(clamp_pct(self.sys.global_cpu_usage() as f64));
+        let cpu_per_core = if detail {
+            self.sys
+                .cpus()
+                .iter()
+                .map(|c| clamp_pct(c.cpu_usage() as f64).round() as u8)
+                .collect()
+        } else {
+            Vec::new()
+        };
+
+        let load = System::load_average();
+        let has_load_avg = !cfg!(windows)
+            && (load.one > 0.0 || load.five > 0.0 || load.fifteen > 0.0 || cfg!(unix));
+        let load_avg = if has_load_avg {
+            Some([
+                two_decimals(load.one),
+                two_decimals(load.five),
+                two_decimals(load.fifteen),
+            ])
+        } else {
+            None
+        };
+
+        let mem_total = self.sys.total_memory();
+        let mut mem_used = self.sys.used_memory();
+        let mem_available = self.sys.available_memory();
+        let mem_free = self.sys.free_memory();
+        let mut mem_buff_cache = mem_available.saturating_sub(mem_free);
+        let mem_extra = collect_memory_extra(mem_total, mem_used);
+        if let Some(u) = mem_extra.mem_used_override {
+            mem_used = u;
+        }
+        if let Some(bc) = mem_extra.mem_buff_cache {
+            mem_buff_cache = bc;
+        }
+        let mem_pct = if mem_total > 0 {
+            two_decimals(clamp_pct((mem_used as f64 / mem_total as f64) * 100.0))
+        } else {
+            0.0
+        };
+
+        let swap_total = mem_extra
+            .swap_total_override
+            .unwrap_or_else(|| self.sys.total_swap());
+        let swap_used = mem_extra
+            .swap_used_override
+            .unwrap_or_else(|| self.sys.used_swap());
+
+        let mut seen_devices = HashSet::new();
+        let mut disk_metrics = Vec::new();
+        let mut root_disk: Option<(u64, u64, f64)> = None;
+        for d in &self.disks {
+            let mount = d.mount_point().to_string_lossy().into_owned();
+            let fs_type = d.file_system().to_string_lossy().into_owned();
+            let device = d.name().to_string_lossy().into_owned();
+            if should_skip_fs(&fs_type, &mount) {
+                continue;
+            }
+            if !device.is_empty() && !seen_devices.insert(device.clone()) && !is_root_mount(&mount)
+            {
+                continue;
+            }
+            let total = d.total_space();
+            if total == 0 {
+                continue;
+            }
+            let used = total.saturating_sub(d.available_space());
+            let pct = two_decimals(clamp_pct((used as f64 / total as f64) * 100.0));
+            if is_root_mount(&mount) && root_disk.is_none() {
+                root_disk = Some((total, used, pct));
+            }
+            disk_metrics.push(HostDiskMetric {
+                mountpoint: mount,
+                device,
+                fs_type,
+                total,
+                used,
+                pct,
+            });
+        }
+        let (disk_total, disk_used, disk_pct) = root_disk.unwrap_or_else(|| {
+            disk_metrics
+                .iter()
+                .max_by_key(|d| d.total)
+                .map(|d| (d.total, d.used, d.pct))
+                .unwrap_or((0, 0, 0.0))
+        });
+        if detail {
+            disk_metrics.sort_by(|a, b| {
+                is_root_mount(&b.mountpoint)
+                    .cmp(&is_root_mount(&a.mountpoint))
+                    .then_with(|| a.mountpoint.cmp(&b.mountpoint))
+            });
+        } else {
+            disk_metrics.clear();
+        }
+
+        let mut sum_rx_bps: u64 = 0;
+        let mut sum_tx_bps: u64 = 0;
+        let mut sum_rx_total: u64 = 0;
+        let mut sum_tx_total: u64 = 0;
+        let mut net_ifaces = Vec::new();
+
+        for (name, data) in &self.networks {
+            if skip_nic(name) {
+                continue;
+            }
+            let total_rx = data.total_received();
+            let total_tx = data.total_transmitted();
+            let addrs: Vec<String> = data
+                .ip_networks()
+                .iter()
+                .map(|n| n.addr.to_string())
+                .filter(|s| !s.starts_with("fe80:") && !s.starts_with("127.") && s != "::1")
+                .collect();
+            if total_rx == 0 && total_tx == 0 && addrs.is_empty() {
+                continue;
+            }
+            sum_rx_total = sum_rx_total.saturating_add(total_rx);
+            sum_tx_total = sum_tx_total.saturating_add(total_tx);
+
+            let (rx_bps, tx_bps) = if let Some(prev) = self.net_baselines.get(name) {
+                let elapsed = now.duration_since(prev.at).as_secs_f64();
+                if elapsed > 0.05 {
+                    (
+                        (total_rx.saturating_sub(prev.rx) as f64 / elapsed) as u64,
+                        (total_tx.saturating_sub(prev.tx) as f64 / elapsed) as u64,
+                    )
+                } else {
+                    (0, 0)
+                }
+            } else {
+                (0, 0)
+            };
+            self.net_baselines.insert(
+                name.clone(),
+                NetBaseline {
+                    rx: total_rx,
+                    tx: total_tx,
+                    at: now,
+                },
+            );
+            sum_rx_bps = sum_rx_bps.saturating_add(rx_bps);
+            sum_tx_bps = sum_tx_bps.saturating_add(tx_bps);
+
+            if detail {
+                net_ifaces.push(HostNetMetric {
+                    name: name.clone(),
+                    addrs,
+                    rx_bps,
+                    tx_bps,
+                    total_rx,
+                    total_tx,
+                });
+            }
+        }
+        if detail {
+            net_ifaces.sort_by(|a, b| a.name.cmp(&b.name));
+        }
+
+        // Create Components locally per sample rather than storing it on
+        // TelemetryCollector: on macOS Apple Silicon (aarch64), sysinfo's
+        // Components wraps a !Send IOHIDEventSystemClient handle.
+        let components = Components::new_with_refreshed_list();
+        let mut temperatures = BTreeMap::new();
+        for comp in &components {
+            if let Some(temp) = comp.temperature() {
+                let t = temp as f64;
+                if t > 0.0 && t < 200.0 {
+                    let key = comp.label().trim().to_string();
+                    if !key.is_empty() {
+                        let rounded = two_decimals(t);
+                        temperatures
+                            .entry(key)
+                            .and_modify(|prev: &mut f64| {
+                                if rounded > *prev {
+                                    *prev = rounded;
+                                }
+                            })
+                            .or_insert(rounded);
+                    }
+                }
+            }
+        }
+
+        let gpus = self.gpu.collect();
+        for (k, v) in self.gpu.extra_temperatures() {
+            if v > 0.0 && v < 200.0 {
+                temperatures
+                    .entry(k)
+                    .and_modify(|prev: &mut f64| {
+                        if v > *prev {
+                            *prev = v;
+                        }
+                    })
+                    .or_insert(v);
+            }
+        }
+        let has_gpu_temp = temperatures.keys().any(|k| {
+            let l = k.to_ascii_lowercase();
+            l.contains("gpu")
+                || l.contains("amdgpu")
+                || l.contains("nvidia")
+                || l.contains("radeon")
+                || l.contains("nouveau")
+                || l.contains("gfx")
+        });
+        if !has_gpu_temp {
+            for g in &gpus {
+                if g.temp_c > 0.0 && g.temp_c < 200.0 {
+                    let key = if g.name.is_empty() {
+                        format!("gpu:{}", g.id)
+                    } else {
+                        format!("gpu:{}", g.name)
+                    };
+                    temperatures.insert(key, g.temp_c);
+                }
+            }
+        }
+
+        let client_rss = self
+            .self_pid
+            .map(|pid| {
+                self.sys.refresh_processes_specifics(
+                    ProcessesToUpdate::Some(&[pid]),
+                    false,
+                    ProcessRefreshKind::nothing().with_memory(),
+                );
+                self.sys.process(pid).map(|p| p.memory()).unwrap_or(0)
+            })
+            .unwrap_or(0);
+
+        let disk_io = self.disk_io.sample();
+        let (battery, mac_power_w) = collect_battery_and_power();
+        let (battery_pct, battery_state) = match &battery {
+            Some(b) => (Some(two_decimals(b.percent)), b.state.clone()),
+            None => (None, String::new()),
+        };
+        let rapl_power_w = self.power_tracker.sample();
+        let power_w = if rapl_power_w > 0.0 {
+            rapl_power_w
+        } else if mac_power_w > 0.0 {
+            mac_power_w
+        } else if let Some(b) = &battery {
+            if b.power_w != 0.0 {
+                two_decimals(b.power_w.abs())
+            } else {
+                0.0
+            }
+        } else {
+            0.0
+        };
+
+        HostMetrics {
+            ts,
+            uptime_sec: System::uptime(),
+            cpu,
+            cpu_per_core,
+            load_avg,
+            has_load_avg,
+            mem_total,
+            mem_used,
+            mem_buff_cache,
+            mem_wired: mem_extra.mem_wired,
+            mem_compressed: mem_extra.mem_compressed,
+            mem_pressure: mem_extra.mem_pressure,
+            mem_pressure_level: mem_extra.mem_pressure_level,
+            mem_pct,
+            swap_total,
+            swap_used,
+            disk_total,
+            disk_used,
+            disk_pct,
+            disk_read_bps: disk_io.read_bps,
+            disk_write_bps: disk_io.write_bps,
+            disk_read_ops: disk_io.read_ops,
+            disk_write_ops: disk_io.write_ops,
+            disks: disk_metrics,
+            net_rx_bps: sum_rx_bps,
+            net_tx_bps: sum_tx_bps,
+            net_rx_total: sum_rx_total,
+            net_tx_total: sum_tx_total,
+            net_ifaces,
+            temperatures,
+            battery_pct,
+            battery_state,
+            battery,
+            power_w,
+            gpus,
+            client_rss,
+        }
+    }
+
+    pub fn collect_processes(
+        &mut self,
+        limit: usize,
+    ) -> (Vec<HostProcess>, BTreeMap<String, String>, usize, usize) {
+        let limit = limit.clamp(1, 500);
+        let gpu_by_pid = self.gpu.collect_process_gpu();
+        self.sys.refresh_memory();
+        self.sys.refresh_processes_specifics(
+            ProcessesToUpdate::All,
+            true,
+            ProcessRefreshKind::nothing()
+                .with_cpu()
+                .with_memory()
+                .with_disk_usage()
+                .with_cmd(UpdateKind::OnlyIfNotSet)
+                .with_exe(UpdateKind::OnlyIfNotSet),
+        );
+        let total_mem = self.sys.total_memory().max(1) as f64;
+        let now = Instant::now();
+        let mut next_baselines = HashMap::with_capacity(self.sys.processes().len());
+
+        let mut all: Vec<HostProcess> = Vec::with_capacity(self.sys.processes().len());
+        let mut by_pid: HashMap<i32, usize> = HashMap::with_capacity(self.sys.processes().len());
+
+        for (pid, p) in self.sys.processes() {
+            let pid_i32 = pid.as_u32() as i32;
+            let row = build_host_process(
+                pid_i32,
+                p,
+                total_mem,
+                gpu_by_pid.get(&pid_i32).copied().unwrap_or(0.0),
+                &self.proc_disk_baselines,
+                &mut next_baselines,
+                now,
+            );
+            by_pid.insert(pid_i32, all.len());
+            all.push(row);
+        }
+        self.proc_disk_baselines = next_baselines;
+
+        let total_count = all.len();
+        if total_count == 0 {
+            return (Vec::new(), BTreeMap::new(), 0, 0);
+        }
+
+        let mut order: Vec<usize> = (0..total_count).collect();
+        order.sort_by(|&a, &b| cmp_host_process(&all[a], &all[b]));
+
+        let mut selected: HashSet<i32> = HashSet::with_capacity(total_count.min(limit));
+        if total_count <= limit {
+            for row in &all {
+                selected.insert(row.pid);
+            }
+        } else {
+            for &idx in order.iter().take(limit) {
+                selected.insert(all[idx].pid);
+            }
+            let mut children_of: HashMap<i32, Vec<i32>> = HashMap::new();
+            for row in &all {
+                if row.ppid > 0 && row.ppid != row.pid {
+                    children_of.entry(row.ppid).or_default().push(row.pid);
+                }
+            }
+            let hard_cap = limit + 80;
+            let initial: Vec<i32> = selected.iter().copied().collect();
+            for pid in initial {
+                let mut cur = pid;
+                for _ in 0..16 {
+                    let Some(&idx) = by_pid.get(&cur) else {
+                        break;
+                    };
+                    let ppid = all[idx].ppid;
+                    if ppid <= 0 || ppid == cur || !by_pid.contains_key(&ppid) {
+                        break;
+                    }
+                    if selected.len() < hard_cap {
+                        selected.insert(ppid);
+                    }
+                    cur = ppid;
+                }
+            }
+            for &idx in order.iter().take(30) {
+                if selected.len() >= hard_cap {
+                    break;
+                }
+                if let Some(kids) = children_of.get(&all[idx].pid) {
+                    for &kid in kids {
+                        if selected.len() >= hard_cap {
+                            break;
+                        }
+                        selected.insert(kid);
+                    }
+                }
+            }
+        }
+
+        let mut out = Vec::with_capacity(selected.len());
+        let mut icons = BTreeMap::new();
+        let mut resolved_keys = HashSet::new();
+
+        for &idx in &order {
+            let mut row = all[idx].clone();
+            if !selected.contains(&row.pid) {
+                continue;
+            }
+            if row.user.is_empty() && row.pid > 0 {
+                row.user = lookup_process_user(row.pid as u32);
+            }
+            let key = process_icon_key(&row.name, &row.app_name, &row.exe);
+            if !key.is_empty() {
+                if !resolved_keys.contains(&key) && resolved_keys.len() < 96 {
+                    resolved_keys.insert(key.clone());
+                    let data = resolve_process_icon(&row.name, &row.exe);
+                    if !data.is_empty() {
+                        icons.insert(key.clone(), data);
+                    }
+                }
+                if icons.contains_key(&key) {
+                    row.icon_key = key;
+                }
+            }
+            out.push(row);
+        }
+
+        let restricted = out.iter().filter(|p| p.restricted).count();
+        (out, icons, total_count, restricted)
+    }
+
+    pub fn process_detail(
+        &mut self,
+        pid: i32,
+    ) -> Result<(HostProcessDetail, BTreeMap<String, String>), String> {
+        if pid <= 0 {
+            return Err(format!("invalid pid: {pid}"));
+        }
+        let gpu_by_pid = self.gpu.collect_process_gpu();
+        self.sys.refresh_memory();
+        self.sys.refresh_processes_specifics(
+            ProcessesToUpdate::All,
+            true,
+            ProcessRefreshKind::nothing()
+                .with_cpu()
+                .with_memory()
+                .with_disk_usage()
+                .with_cwd(UpdateKind::Always)
+                .with_cmd(UpdateKind::OnlyIfNotSet)
+                .with_exe(UpdateKind::OnlyIfNotSet),
+        );
+        let total_mem = self.sys.total_memory().max(1) as f64;
+        let now = Instant::now();
+        let target_pid = Pid::from_u32(pid as u32);
+        let Some(p) = self.sys.process(target_pid) else {
+            return Err(format!("process {pid} not found"));
+        };
+
+        let mut next_baselines = HashMap::new();
+        let mut row = build_host_process(
+            pid,
+            p,
+            total_mem,
+            gpu_by_pid.get(&pid).copied().unwrap_or(0.0),
+            &self.proc_disk_baselines,
+            &mut next_baselines,
+            now,
+        );
+        if row.user.is_empty() && row.pid > 0 {
+            row.user = lookup_process_user(row.pid as u32);
+        }
+        for (k, v) in next_baselines {
+            self.proc_disk_baselines.insert(k, v);
+        }
+
+        let mut command_full = p
+            .cmd()
+            .iter()
+            .map(|s| s.to_string_lossy().into_owned())
+            .collect::<Vec<_>>()
+            .join(" ");
+        if command_full.len() > 4096 {
+            let mut cut = 4096;
+            while cut > 0 && !command_full.is_char_boundary(cut) {
+                cut -= 1;
+            }
+            command_full.truncate(cut);
+            command_full.push('…');
+        }
+        let cwd = p
+            .cwd()
+            .map(|c| c.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        let mem_vms = p.virtual_memory();
+        let du = p.disk_usage();
+        let disk_read_total = du.total_read_bytes;
+        let disk_write_total = du.total_written_bytes;
+
+        let mut icons = BTreeMap::new();
+        let mut attach_icon = |hp: &mut HostProcess| {
+            let key = process_icon_key(&hp.name, &hp.app_name, &hp.exe);
+            if key.is_empty() {
+                return;
+            }
+            if !icons.contains_key(&key) {
+                let data = resolve_process_icon(&hp.name, &hp.exe);
+                if !data.is_empty() {
+                    icons.insert(key.clone(), data);
+                }
+            }
+            if icons.contains_key(&key) {
+                hp.icon_key = key;
+            }
+        };
+        attach_icon(&mut row);
+
+        let parent = if row.ppid > 0 && row.ppid != row.pid {
+            self.sys.process(Pid::from_u32(row.ppid as u32)).map(|pp| {
+                let mut dummy = HashMap::new();
+                let mut prow = build_host_process(
+                    row.ppid,
+                    pp,
+                    total_mem,
+                    gpu_by_pid.get(&row.ppid).copied().unwrap_or(0.0),
+                    &self.proc_disk_baselines,
+                    &mut dummy,
+                    now,
+                );
+                if prow.user.is_empty() && prow.pid > 0 {
+                    prow.user = lookup_process_user(prow.pid as u32);
+                }
+                attach_icon(&mut prow);
+                prow
+            })
+        } else {
+            None
+        };
+
+        let mut children = Vec::new();
+        let mut dummy = HashMap::new();
+        for (cpid, cp) in self.sys.processes() {
+            let cpid_i32 = cpid.as_u32() as i32;
+            if cpid_i32 == pid {
+                continue;
+            }
+            let cppid = cp.parent().map(|x| x.as_u32() as i32).unwrap_or(0);
+            if cppid != pid {
+                continue;
+            }
+            let mut crow = build_host_process(
+                cpid_i32,
+                cp,
+                total_mem,
+                gpu_by_pid.get(&cpid_i32).copied().unwrap_or(0.0),
+                &self.proc_disk_baselines,
+                &mut dummy,
+                now,
+            );
+            if crow.user.is_empty() && crow.pid > 0 {
+                crow.user = lookup_process_user(crow.pid as u32);
+            }
+            attach_icon(&mut crow);
+            children.push(crow);
+        }
+        children.sort_by(cmp_host_process);
+        children.truncate(128);
+
+        let (ports, mut connections, open_fds, awake_reasons) = collect_process_extras(pid);
+        connections.truncate(64);
+
+        Ok((
+            HostProcessDetail {
+                process: row,
+                command_full,
+                cwd,
+                parent,
+                children,
+                mem_vms,
+                disk_read_total,
+                disk_write_total,
+                open_fds,
+                ports,
+                connections,
+                awake_reasons,
+                power_w: 0.0,
+                wakeups_per_sec: 0.0,
+            },
+            icons,
+        ))
+    }
+}
+
+fn build_host_process(
+    pid: i32,
+    p: &sysinfo::Process,
+    total_mem: f64,
+    gpu_pct: f64,
+    prev_baselines: &HashMap<(i32, i64), ProcDiskBaseline>,
+    next_baselines: &mut HashMap<(i32, i64), ProcDiskBaseline>,
+    now: Instant,
+) -> HostProcess {
+    let mem_bytes = p.memory();
+    let name = p.name().to_string_lossy().into_owned();
+    record_process_memory_hint(&name, mem_bytes);
+    let mem_pct = two_decimals(clamp_pct((mem_bytes as f64 / total_mem) * 100.0));
+    let full_cmd = p
+        .cmd()
+        .iter()
+        .map(|s| s.to_string_lossy().into_owned())
+        .collect::<Vec<_>>()
+        .join(" ");
+    let mut command = full_cmd.clone();
+    if command.len() > 200 {
+        let mut cut = 200;
+        while cut > 0 && !command.is_char_boundary(cut) {
+            cut -= 1;
+        }
+        command.truncate(cut);
+        command.push('…');
+    }
+    let exe = p
+        .exe()
+        .map(|e| e.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let ppid = p.parent().map(|x| x.as_u32() as i32).unwrap_or(0);
+    let start_time = p.start_time() as i64;
+    let threads = p.tasks().map(|t| t.len() as i32).unwrap_or(0);
+    let cpu_time_sec = two_decimals(p.accumulated_cpu_time() as f64 / 1000.0);
+    let state = normalize_process_status(p.status());
+
+    let du = p.disk_usage();
+    let mut disk_read_bps = 0u64;
+    let mut disk_write_bps = 0u64;
+    let key = (pid, start_time);
+    if let Some(prev) = prev_baselines.get(&key) {
+        let dt = now.duration_since(prev.at).as_secs_f64();
+        if (0.25..=120.0).contains(&dt) {
+            if du.total_read_bytes >= prev.read {
+                disk_read_bps = ((du.total_read_bytes - prev.read) as f64 / dt) as u64;
+            }
+            if du.total_written_bytes >= prev.write {
+                disk_write_bps = ((du.total_written_bytes - prev.write) as f64 / dt) as u64;
+            }
+        }
+    }
+    if du.total_read_bytes > 0 || du.total_written_bytes > 0 {
+        next_baselines.insert(
+            key,
+            ProcDiskBaseline {
+                read: du.total_read_bytes,
+                write: du.total_written_bytes,
+                at: now,
+            },
+        );
+    }
+
+    let (app_name, is_helper) = classify_process_app(&name, &exe, &full_cmd);
+    let restricted = exe.is_empty() && full_cmd.is_empty();
+
+    HostProcess {
+        pid,
+        ppid,
+        name,
+        app_name,
+        is_helper,
+        state,
+        user: String::new(),
+        cpu_pct: two_decimals(p.cpu_usage() as f64),
+        cpu_time_sec,
+        gpu_pct: two_decimals(gpu_pct),
+        mem_bytes,
+        mem_pct,
+        disk_read_bps,
+        disk_write_bps,
+        threads,
+        nice: 0,
+        start_time,
+        exe,
+        icon: String::new(),
+        icon_key: String::new(),
+        command,
+        restricted,
+    }
+}
+
+fn cmp_host_process(a: &HostProcess, b: &HostProcess) -> std::cmp::Ordering {
+    b.cpu_pct
+        .total_cmp(&a.cpu_pct)
+        .then_with(|| b.gpu_pct.total_cmp(&a.gpu_pct))
+        .then_with(|| b.mem_bytes.cmp(&a.mem_bytes))
+        .then_with(|| {
+            (b.disk_read_bps + b.disk_write_bps).cmp(&(a.disk_read_bps + a.disk_write_bps))
+        })
+        .then_with(|| a.pid.cmp(&b.pid))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::Duration;
+
+    #[test]
+    fn collects_profile_and_metrics_with_go_compatible_json() {
+        let mut collector = TelemetryCollector::new();
+        let profile = collector.profile();
+        assert_eq!(profile.client_flavor, "rust");
+        assert!(!profile.os.is_empty());
+        assert!(!profile.arch.is_empty());
+        assert!(profile.memory_total > 0);
+
+        let val = serde_json::to_value(&profile).expect("serialize profile");
+        assert!(val.get("clientFlavor").is_some());
+        assert!(val.get("memoryTotal").is_some());
+
+        std::thread::sleep(Duration::from_millis(80));
+        let metrics = collector.collect(true);
+        assert!(metrics.ts > 0);
+        assert!(metrics.mem_total > 0);
+        assert!((0.0..=100.0).contains(&metrics.cpu));
+        assert!((0.0..=100.0).contains(&metrics.mem_pct));
+
+        let mval = serde_json::to_value(&metrics).expect("serialize metrics");
+        assert!(mval.get("memTotal").is_some());
+        assert!(mval.get("memPct").is_some());
+    }
+}

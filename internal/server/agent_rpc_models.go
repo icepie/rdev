@@ -19,7 +19,7 @@ func describeRPCModel(provider *AgentProvider, model *AgentModelConfig) rpcModel
 	if name == "" {
 		name = model.ID
 	}
-	api := provider.modelAPI(model)
+	api := provider.ModelAPI(model)
 	if api == "" {
 		api = "openai-completions"
 	}

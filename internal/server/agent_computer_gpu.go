@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/lxzan/gws"
+	"rdev/internal/server/cuaskill"
 )
 
 // GPU clients expose native input and on-demand images through their existing
@@ -207,7 +208,7 @@ func (d *gpuAgentDesktop) discoverCuaTools(ctx context.Context, requested string
 		return "", err
 	}
 	if d.cuaInventory != nil {
-		formatted, _, err := cuaToolResult(d.cuaInventory, requested)
+		formatted, _, err := cuaskill.ToolResult(d.cuaInventory, requested)
 		if err != nil {
 			return "", err
 		}
@@ -230,7 +231,7 @@ func (d *gpuAgentDesktop) discoverCuaTools(ctx context.Context, requested string
 	if err := json.Unmarshal([]byte(framed), &envelope); err != nil {
 		return "", err
 	}
-	formatted, discovery, err := cuaToolResult(envelope.Result, requested)
+	formatted, discovery, err := cuaskill.ToolResult(envelope.Result, requested)
 	if err != nil {
 		return "", err
 	}

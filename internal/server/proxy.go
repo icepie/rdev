@@ -109,15 +109,15 @@ func (s *Server) authenticateProxyDeviceFrom(remoteIP, username, password string
 	}
 	// Brute-force throttle keyed per (source IP, deviceID): reject during cooldown without comparing.
 	limitKey := deviceAuthLimitKey(remoteIP, deviceID)
-	if s.authLimiter.wait(limitKey) > 0 {
+	if s.authLimiter.Wait(limitKey) > 0 {
 		return nil, false
 	}
 	// Constant-time compare of fingerprints: do not leak password prefix.
 	if constantTimeEqual(passwordFingerprint(password), passwordFingerprint(client.Password)) {
-		s.authLimiter.success(limitKey)
+		s.authLimiter.Success(limitKey)
 		return client, true
 	}
-	s.authLimiter.fail(limitKey)
+	s.authLimiter.Fail(limitKey)
 	return nil, false
 }
 

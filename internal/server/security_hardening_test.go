@@ -254,7 +254,7 @@ func TestReadFrameLimitRejectsOversizedPreAuthFrame(t *testing.T) {
 func TestEnrollRateLimiterThrottlesNewIdentitiesOnly(t *testing.T) {
 	srv := NewServer()
 	now := time.Now()
-	srv.enrollLimiter.now = func() time.Time { return now }
+	srv.enrollLimiter.SetClock(func() time.Time { return now })
 
 	makeHex := func(prefix byte, idx int) string {
 		b := make([]byte, 32)

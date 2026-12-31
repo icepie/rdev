@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+
+	"rdev/internal/server/agentutil"
 )
 
 // --- grep ---
@@ -58,7 +60,7 @@ func (t *grepTool) Execute(ctx context.Context, raw json.RawMessage) (string, er
 
 	var cmd string
 	if clientOS(t.shell.client) == "windows" {
-		cmd = windowsSearchCommand(args.Pattern, args.Path, true)
+		cmd = agentutil.WindowsSearchCommand(args.Pattern, args.Path, true)
 	} else {
 		var b strings.Builder
 		b.WriteString("grep -rnE")
@@ -123,7 +125,7 @@ func (t *globTool) Execute(ctx context.Context, raw json.RawMessage) (string, er
 
 	var cmd string
 	if clientOS(t.shell.client) == "windows" {
-		cmd = windowsSearchCommand(args.Pattern, args.Path, false)
+		cmd = agentutil.WindowsSearchCommand(args.Pattern, args.Path, false)
 	} else {
 		cmd = fmt.Sprintf("find %s -name %s", shellQuote(args.Path), shellQuote(args.Pattern))
 	}

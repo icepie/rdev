@@ -274,7 +274,7 @@ func (s *Server) authenticateRegistrationFrom(remoteIP, identity, requestedID, p
 		}
 		return existing.ClientID, "", true, nil
 	}
-	if s.enrollLimiter != nil && !s.enrollLimiter.allow(remoteIP) {
+	if s.enrollLimiter != nil && !s.enrollLimiter.Allow(remoteIP) {
 		return "", "", false, errors.New("too many new device registrations from this IP")
 	}
 	s.mu.RLock()

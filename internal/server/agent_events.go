@@ -5,6 +5,7 @@ import (
 	"slices"
 
 	"rdev/internal/agent"
+	"rdev/internal/server/agentutil"
 )
 
 // Apply state and record its replay frame atomically. Late model/tool events
@@ -21,7 +22,7 @@ func (s *Server) emitAgentTurnEvent(entry *agentSessionEntry, th *agentThread, e
 		msg.Op = "assistant_start"
 	case agent.EventUserInput:
 		msg.Op, msg.Text, msg.Display = "steering", event.Text, event.Display
-		msg.ImagePreviews = agentImagePreviews(event.Images)
+		msg.ImagePreviews = agentutil.ImagePreviews(event.Images)
 		if names := agentImageNames(event.Images); len(names) > 0 {
 			msg.Images, _ = json.Marshal(names)
 		}

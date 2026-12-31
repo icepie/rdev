@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"rdev/internal/agent"
+	"rdev/internal/server/agentutil"
 )
 
 // AgentHistoryHealth is an in-memory snapshot; querying it never scans files.
@@ -143,7 +144,7 @@ func renderAgentHistory(msgs []agent.Message) []agentHistoryEntry {
 			if m.Content == "" && len(m.Images) == 0 {
 				continue
 			}
-			entries = append(entries, agentHistoryEntry{MessageID: m.MessageID, Display: m.Display, Role: "user", Text: m.Content, Images: agentImageNames(m.Images), ImagePreviews: agentImagePreviews(m.Images)})
+			entries = append(entries, agentHistoryEntry{MessageID: m.MessageID, Display: m.Display, Role: "user", Text: m.Content, Images: agentImageNames(m.Images), ImagePreviews: agentutil.ImagePreviews(m.Images)})
 		case "assistant":
 			e := agentHistoryEntry{MessageID: m.MessageID, Display: m.Display, Role: "assistant", Text: m.Content, Reasoning: m.Reasoning}
 			// Call IDs are scoped to this response, not the conversation.

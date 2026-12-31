@@ -333,9 +333,12 @@ try {
   const textFrames = () => termFrames.filter((payload) => typeof payload === 'string');
 
   await waitForValue('terminal ready frame', () => textFrames().some((frame) => frame.includes('"op":"ready"')));
+  await waitForValue('terminal initial prompt output', () => binaryText().length > 0, READY_TIMEOUT);
 
-  const terminalCanvas = terminalPage.locator('[data-pane] canvas').first();
-  await terminalCanvas.waitFor({ state: 'visible', timeout: ACTION_TIMEOUT });
+  // Wait for Restty's async Ghostty WASM runtime to finish initializing before
+  // sending keyboard events (Restty drops key events while !wasmReady).
+  const terminalCanvas = terminalPage.locator('[data-pane][data-terminal-ready="true"] canvas').first();
+  await terminalCanvas.waitFor({ state: 'visible', timeout: READY_TIMEOUT });
   await terminalCanvas.focus();
   await terminalCanvas.click({ timeout: ACTION_TIMEOUT, force: true });
   await terminalPage.keyboard.type(`printf '%s\\n' ${MARKER}`);

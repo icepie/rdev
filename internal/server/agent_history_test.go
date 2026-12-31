@@ -1,8 +1,11 @@
 package server
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
+	"image"
+	"image/png"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -12,6 +15,7 @@ import (
 	"time"
 
 	"rdev/internal/agent"
+	"rdev/internal/server/agentutil"
 )
 
 func newTestStore(t *testing.T) *agentSessionStore {
@@ -767,5 +771,31 @@ func TestAgentHistoryAppendsAfterUnterminatedFinalRecord(t *testing.T) {
 				t.Fatal("append joined JSON records")
 			}
 		})
+	}
+}
+
+func TestImagePreviewPersistsWithoutOriginal(t *testing.T) {
+	var buf bytes.Buffer
+	if err := png.Encode(&buf, image.NewRGBA(image.Rect(0, 0, 1200, 800))); err != nil {
+		t.Fatal(err)
+	}
+	preview := agentutil.ImagePreview(buf.Bytes())
+	msg := agent.Message{Display: json.RawMessage(`{"steering":true,"time":1000}`), Role: "user", Images: []agent.MessageImage{{Name: "photo.png", Data: "original-not-persisted", Preview: preview}}}
+	raw := marshalAgentHistoryMsg(msg)
+	if bytes.Contains(raw, []byte("original-not-persisted")) {
+		t.Fatal("original image leaked into history")
+	}
+	var line agentHistoryLine
+	if err := json.Unmarshal(raw, &line); err != nil {
+		t.Fatal(err)
+	}
+	if len(line.ImagePreviews) != 1 || line.ImagePreviews[0] != preview {
+		t.Fatal("preview missing from history")
+	}
+	st := newTestStore(t)
+	st.save("preview-device", "thread", "fixture", []agent.Message{msg})
+	loaded, _, _, _ := st.load("preview-device", "thread")
+	if len(loaded) != 1 || loaded[0].Images[0].Preview != preview || string(loaded[0].Display) != string(msg.Display) {
+		t.Fatal("presentation metadata did not survive reload")
 	}
 }

@@ -14,6 +14,8 @@ import (
 	"unicode/utf8"
 
 	"rdev/internal/protocol"
+	"rdev/internal/server/agentutil"
+	"rdev/internal/server/hashline"
 )
 
 // --- list_dir ---
@@ -147,10 +149,6 @@ func (t *readFileTool) Summary(raw json.RawMessage) string {
 	return toolPathArg(raw)
 }
 
-// readFileDefaultLines caps how many lines one read returns without an
-// explicit limit, so a 10k-line file doesn't dump wholesale into context.
-const readFileDefaultLines = 2000
-
 func (t *readFileTool) Execute(ctx context.Context, raw json.RawMessage) (string, error) {
 	var args struct {
 		Path     string `json:"path"`
@@ -185,54 +183,12 @@ func (t *readFileTool) Execute(ctx context.Context, raw json.RawMessage) (string
 		return "", err
 	}
 	if !utf8.Valid(data) || bytes.IndexByte(sampleBytes(data), 0) >= 0 {
-		if preview := boundedAgentImagePreview(data, 8*1024); preview != "" {
+		if preview := agentutil.BoundedImagePreview(data, 8*1024); preview != "" {
 			return "[image preview]\n" + preview, nil
 		}
 		return fmt.Sprintf("[binary file, %d bytes, base64-encoded]\n%s", len(data), base64.StdEncoding.EncodeToString(data)), nil
 	}
-	return formatReadLines(string(data), args.Offset, args.Limit, args.Anchors), nil
-}
-
-// formatReadLines applies offset/limit paging and optional hashline anchors
-// to downloaded text. A truncated read reports the kept window and the
-// remaining line count so the model can page further.
-func formatReadLines(content string, offset, limit int, anchors bool) string {
-	lines := splitLines(content)
-	total := len(lines)
-	if offset <= 0 {
-		offset = 1
-	}
-	if offset > total {
-		return fmt.Sprintf("[file has %d lines; offset %d is past the end]", total, offset)
-	}
-	if limit <= 0 {
-		limit = readFileDefaultLines
-	}
-	end := offset + limit - 1
-	if end > total {
-		end = total
-	}
-	window := lines[offset-1 : end]
-
-	var b strings.Builder
-	if anchors {
-		for i, line := range window {
-			fmt.Fprintf(&b, "%s|%s\n", formatAnchor(offset+i, line), line)
-		}
-	} else {
-		for _, line := range window {
-			b.WriteString(line)
-			b.WriteByte('\n')
-		}
-	}
-	if offset > 1 || end < total {
-		fmt.Fprintf(&b, "[lines %d-%d of %d", offset, end, total)
-		if end < total {
-			fmt.Fprintf(&b, "; %d more — continue with offset=%d", total-end, end+1)
-		}
-		b.WriteString("]\n")
-	}
-	return b.String()
+	return hashline.FormatReadLines(string(data), args.Offset, args.Limit, args.Anchors), nil
 }
 
 // download fetches a whole device file via the file-transfer protocol,

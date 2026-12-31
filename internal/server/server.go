@@ -17,6 +17,9 @@ import (
 
 	"rdev/internal/geoip"
 	"rdev/internal/protocol"
+	"rdev/internal/server/agentconfig"
+	"rdev/internal/server/agentutil"
+	"rdev/internal/server/ratelimit"
 
 	"github.com/lxzan/gws"
 	gossh "golang.org/x/crypto/ssh"
@@ -26,6 +29,25 @@ import (
 var templateFS embed.FS
 
 const sessionHistoryLimit = 1024 * 1024
+
+// Type aliases preserve the public server API for cmd/rdev-server and tests.
+type (
+	AgentModelConfig = agentconfig.ModelConfig
+	AgentProvider    = agentconfig.Provider
+	AgentConfig      = agentconfig.Config
+)
+
+var (
+	LoadAgentConfig = agentconfig.Load
+
+	requireOrigin      = ratelimit.RequireOrigin
+	requestClientIP    = ratelimit.RequestClientIP
+	remoteAddrIP       = ratelimit.RemoteAddrIP
+	deviceAuthLimitKey = ratelimit.DeviceAuthLimitKey
+	newAuthRateLimiter = ratelimit.NewAuthLimiter
+)
+
+const enrollBurstPerIP = ratelimit.EnrollBurstPerIP
 
 // clientIDPattern whitelists device IDs: the ID is reused as SSH username, URL
 // query parameter, log identifier and map key across the server, so restrict it
@@ -187,15 +209,15 @@ type Server struct {
 	releaseLatestAt         time.Time
 	releaseLatestAssets     map[string]releaseAssetTag
 	upgrader                *gws.Upgrader
-	authLimiter             *authRateLimiter   // per-(IP, device) password brute-force throttle
-	adminLimiter            *authRateLimiter   // per-IP admin token brute-force throttle
-	enrollLimiter           *enrollRateLimiter // per-IP new device identity creation throttle
-	pendingStreamSlots      chan struct{}      // bounds concurrent unregistered TCP/KCP handshakes
-	uploadSlots             chan struct{}      // bounds concurrent 100MB /api/upload bodies
+	authLimiter             *ratelimit.AuthLimiter   // per-(IP, device) password brute-force throttle
+	adminLimiter            *ratelimit.AuthLimiter   // per-IP admin token brute-force throttle
+	enrollLimiter           *ratelimit.EnrollLimiter // per-IP new device identity creation throttle
+	pendingStreamSlots      chan struct{}            // bounds concurrent unregistered TCP/KCP handshakes
+	uploadSlots             chan struct{}            // bounds concurrent 100MB /api/upload bodies
 	agentStoreOnce          sync.Once
 	agentStoreMu            sync.RWMutex
 	agentStoreInst          *agentSessionStore
-	agentFileMutations      agentFileMutations
+	agentFileMutations      agentutil.FileMutations
 	agentSessionsMu         sync.Mutex
 	agentSessions           map[string]*agentSessionEntry // per-device agent state, owned by the server
 	agentEvictOnce          sync.Once
@@ -270,9 +292,9 @@ func NewServer() *Server {
 		WebRTCICEServers:     []protocol.IceServer{{URLs: []string{"stun:stun.l.google.com:19302"}}},
 		MaxForwards:          1024,
 		BatchConcurrency:     runtime.GOMAXPROCS(0) * 8,
-		authLimiter:          newAuthRateLimiter(),
-		adminLimiter:         newAuthRateLimiter(),
-		enrollLimiter:        newEnrollRateLimiter(),
+		authLimiter:          ratelimit.NewAuthLimiter(),
+		adminLimiter:         ratelimit.NewAuthLimiter(),
+		enrollLimiter:        ratelimit.NewEnrollLimiter(),
 		pendingStreamSlots:   make(chan struct{}, 128),
 		uploadSlots:          make(chan struct{}, 8),
 	}
@@ -1020,7 +1042,7 @@ func (s *Server) requireAuth(w http.ResponseWriter, r *http.Request) bool {
 	token := extractAuthToken(r)
 	ip := requestClientIP(r)
 	if token != "" && s.adminLimiter != nil {
-		if wait := s.adminLimiter.wait(ip); wait > 0 {
+		if wait := s.adminLimiter.Wait(ip); wait > 0 {
 			secs := int(wait.Seconds()) + 1
 			w.Header().Set("Retry-After", strconv.Itoa(secs))
 			http.Error(w, "too many authentication attempts", http.StatusTooManyRequests)
@@ -1029,12 +1051,12 @@ func (s *Server) requireAuth(w http.ResponseWriter, r *http.Request) bool {
 	}
 	if token != "" && constantTimeEqual(token, s.AdminToken) {
 		if s.adminLimiter != nil {
-			s.adminLimiter.success(ip)
+			s.adminLimiter.Success(ip)
 		}
 		return true
 	}
 	if token != "" && s.adminLimiter != nil {
-		s.adminLimiter.fail(ip)
+		s.adminLimiter.Fail(ip)
 	}
 	http.Error(w, "unauthorized", http.StatusUnauthorized)
 	return false

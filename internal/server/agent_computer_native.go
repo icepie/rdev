@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"rdev/internal/protocol"
+	"rdev/internal/server/cuaskill"
 )
 
 func (t *computerTool) executeNativeCua(ctx context.Context, client *ClientConn, action computerAction, raw json.RawMessage) (string, error) {
@@ -83,7 +84,7 @@ func (t *computerTool) executeNativeCua(ctx context.Context, client *ClientConn,
 		return "", err
 	}
 	if action.Action == "native_tools" {
-		compact, _, discoverErr := cuaToolResult(result, requestedTool)
+		compact, _, discoverErr := cuaskill.ToolResult(result, requestedTool)
 		if discoverErr != nil {
 			return "", discoverErr
 		}

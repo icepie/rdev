@@ -9,6 +9,8 @@ import (
 	"time"
 
 	"rdev/internal/protocol"
+	"rdev/internal/server/agentconfig"
+	"rdev/internal/server/staticassets"
 )
 
 // Registration metadata is immutable after publication. Snapshot only pointers
@@ -157,8 +159,8 @@ func (s *Server) HandleConfigAPI(w http.ResponseWriter, r *http.Request) {
 		"deviceAuthBypassed": map[bool]string{true: "true", false: "false"}[s.deviceAuthBypassed(r)],
 		"browserEnabled":     map[bool]string{true: "true", false: "false"}[s.BrowserEnabled],
 		"agentEnabled":       map[bool]string{true: "true", false: "false"}[s.Agent != nil && s.Agent.Enabled()],
-		"agentModel":         agentDefaultModel(s.Agent),
-		"agentProviders":     agentProviderIDs(s.Agent),
+		"agentModel":         agentconfig.DefaultModelID(s.Agent),
+		"agentProviders":     agentconfig.ProviderIDs(s.Agent),
 	})
 }
 
@@ -213,7 +215,7 @@ func (s *Server) StaticHandler() http.Handler {
 			s.serveRunner(w, r, sub)
 			return
 		}
-		serveStatic(w, r, sub, strings.TrimPrefix(r.URL.Path, "/"))
+		staticassets.Serve(w, r, sub, strings.TrimPrefix(r.URL.Path, "/"))
 	})
 }
 
@@ -224,6 +226,6 @@ func (s *Server) StaticPageHandler(name string) http.HandlerFunc {
 		return http.NotFound
 	}
 	return func(w http.ResponseWriter, r *http.Request) {
-		serveStatic(w, r, sub, name)
+		staticassets.Serve(w, r, sub, name)
 	}
 }

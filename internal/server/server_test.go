@@ -548,3 +548,47 @@ func TestReverseForwardOpenFailAndRegistry(t *testing.T) {
 		t.Fatalf("reverse forward should be removed, got %#v", got)
 	}
 }
+
+func TestValidClientID(t *testing.T) {
+	for _, id := range []string{"device", "PC-01", "my.host_1", "a", "Z9.-_"} {
+		if !validClientID(id) {
+			t.Fatalf("validClientID(%q) = false, want true", id)
+		}
+	}
+	invalid := []string{
+		"",           // empty
+		"has space",  // space
+		"slash/path", // slash
+		"quote\"id",  // quote
+		"colon:id",   // colon
+		"unié",       // non-ASCII
+		"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", // 65 chars
+	}
+	for _, id := range invalid {
+		if validClientID(id) {
+			t.Fatalf("validClientID(%q) = true, want false", id)
+		}
+	}
+	// Boundary: exactly 64 chars is allowed.
+	sixtyFour := ""
+	for len(sixtyFour) < 64 {
+		sixtyFour += "x"
+	}
+	if !validClientID(sixtyFour) {
+		t.Fatal("validClientID(64 chars) = false, want true")
+	}
+}
+
+func TestStaticPageHandlerFreshHTML(t *testing.T) {
+	srv := &Server{}
+	for _, method := range []string{http.MethodGet, http.MethodHead} {
+		response := httptest.NewRecorder()
+		srv.StaticPageHandler("app.html")(response, httptest.NewRequest(method, "/terminal", nil))
+		if response.Code != 200 || response.Header().Get("Cache-Control") != "no-cache" || !strings.HasPrefix(response.Header().Get("Content-Type"), "text/html") {
+			t.Fatalf("status=%d headers=%v", response.Code, response.Header())
+		}
+		if method == http.MethodHead && response.Body.Len() != 0 {
+			t.Fatal("HEAD page has a body")
+		}
+	}
+}

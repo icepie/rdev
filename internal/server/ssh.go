@@ -214,18 +214,18 @@ func (s *SSHServer) handlePassword(ctx ssh.Context, pass string) bool {
 	}
 	// Brute-force throttle keyed per (source IP, deviceID): reject during cooldown without comparing.
 	limitKey := deviceAuthLimitKey(remoteAddrIP(ctx.RemoteAddr()), clientID)
-	if wait := s.srv.authLimiter.wait(limitKey); wait > 0 {
+	if wait := s.srv.authLimiter.Wait(limitKey); wait > 0 {
 		log.Printf("ssh auth: %s throttled, %s cooldown remaining", clientID, wait.Round(time.Millisecond))
 		return false
 	}
 	// Constant-time compare: do not leak password prefix via timing.
 	if constantTimeEqual(client.Password, pass) {
-		s.srv.authLimiter.success(limitKey)
+		s.srv.authLimiter.Success(limitKey)
 		ctx.SetValue(sshAuthContextKey, &sshAuthRecord{verified: true, client: client})
 		log.Printf("ssh auth: %s authenticated via password", clientID)
 		return true
 	}
-	s.srv.authLimiter.fail(limitKey)
+	s.srv.authLimiter.Fail(limitKey)
 	return false
 }
 
@@ -243,7 +243,7 @@ func (s *SSHServer) handleKeyboardInteractive(ctx ssh.Context, challenger gossh.
 	}
 	// Brute-force throttle keyed per (source IP, deviceID): reject during cooldown without comparing.
 	limitKey := deviceAuthLimitKey(remoteAddrIP(ctx.RemoteAddr()), clientID)
-	if wait := s.srv.authLimiter.wait(limitKey); wait > 0 {
+	if wait := s.srv.authLimiter.Wait(limitKey); wait > 0 {
 		log.Printf("ssh auth: %s throttled, %s cooldown remaining", clientID, wait.Round(time.Millisecond))
 		return false
 	}
@@ -254,12 +254,12 @@ func (s *SSHServer) handleKeyboardInteractive(ctx ssh.Context, challenger gossh.
 	}
 	// Constant-time compare: do not leak password prefix via timing.
 	if constantTimeEqual(client.Password, answers[0]) {
-		s.srv.authLimiter.success(limitKey)
+		s.srv.authLimiter.Success(limitKey)
 		ctx.SetValue(sshAuthContextKey, &sshAuthRecord{verified: true, client: client})
 		log.Printf("ssh auth: %s authenticated via keyboard-interactive", clientID)
 		return true
 	}
-	s.srv.authLimiter.fail(limitKey)
+	s.srv.authLimiter.Fail(limitKey)
 	return false
 }
 

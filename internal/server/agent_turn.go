@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"rdev/internal/agent"
+	"rdev/internal/server/agentutil"
 
 	"github.com/lxzan/gws"
 )
@@ -57,7 +58,7 @@ func (s *Server) startAgentTurnLocked(entry *agentSessionEntry, th *agentThread,
 	}
 	metadata["time"] = th.workingSince.UnixMilli()
 	th.turnDisplay, _ = json.Marshal(metadata)
-	start := agentMsg{MessageID: th.turnMessageID, Display: th.turnDisplay, Op: "turn_start", Text: text, ImagePreviews: agentImagePreviews(images)}
+	start := agentMsg{MessageID: th.turnMessageID, Display: th.turnDisplay, Op: "turn_start", Text: text, ImagePreviews: agentutil.ImagePreviews(images)}
 	if names := agentImageNames(images); len(names) > 0 {
 		if raw, err := json.Marshal(names); err == nil {
 			start.Images = raw

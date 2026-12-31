@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"rdev/internal/protocol"
+	"rdev/internal/server/browsercdp"
 )
 
 func testAutomation(t *testing.T, s *Server, device, thread string) automationTool {
@@ -208,12 +209,12 @@ func TestComputerSourceChangeRefreshesBeforeInput(t *testing.T) {
 }
 func TestBrowserNavigationURL(t *testing.T) {
 	for _, raw := range []string{"file:///etc/passwd", "chrome://settings", "javascript:alert(1)", "http://u:p@example.test", "example.test"} {
-		if browserNavigationURL(raw) == nil {
+		if browsercdp.ValidateNavigationURL(raw) == nil {
 			t.Fatalf("accepted %q", raw)
 		}
 	}
 	for _, raw := range []string{"https://example.test/path", "http://127.0.0.1:9000"} {
-		if err := browserNavigationURL(raw); err != nil {
+		if err := browsercdp.ValidateNavigationURL(raw); err != nil {
 			t.Fatal(err)
 		}
 	}

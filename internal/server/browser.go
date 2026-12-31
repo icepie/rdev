@@ -21,6 +21,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"rdev/internal/server/browsercdp"
 )
 
 //go:embed browser_bridge.js
@@ -48,7 +50,7 @@ type browserSession struct {
 	cancel     context.CancelFunc
 	done       chan struct{}
 	lastUsed   time.Time // guarded by Server.browserMu
-	language   *browserLanguage
+	language   *browsercdp.Language
 }
 
 type browserTarget struct {
@@ -105,7 +107,7 @@ func (s *Server) HandleBrowserAPI(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if in.Lang != "" {
-		if err := b.language.set(r.Context(), in.Lang); err != nil {
+		if err := b.language.Set(r.Context(), in.Lang); err != nil {
 			http.Error(w, err.Error(), 502)
 			return
 		}
@@ -273,12 +275,12 @@ func (s *Server) startBrowser(b *browserSession, client *ClientConn) {
 				continue
 			}
 			b.endpoint, _ = url.Parse("http://127.0.0.1:" + port)
-			b.language, err = newBrowserLanguage(ctx, b)
+			b.language, err = browsercdp.NewLanguage(ctx, b.endpoint)
 			if err != nil {
 				fail(fmt.Errorf("initialize browser language: %w", err))
 				return
 			}
-			defer b.language.close()
+			defer b.language.Close()
 			close(b.ready)
 			ready = true
 		}
@@ -292,7 +294,7 @@ func (s *Server) startBrowser(b *browserSession, client *ClientConn) {
 			return
 		case <-ctx.Done():
 			return
-		case <-b.language.ctx.Done():
+		case <-b.language.Done():
 			return
 		case <-ticker.C:
 			s.browserMu.Lock()
@@ -373,7 +375,7 @@ func (s *Server) HandleBrowserView(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "language must be zh or en", 400)
 			return
 		}
-		if err := b.language.set(r.Context(), in.Lang); err != nil {
+		if err := b.language.Set(r.Context(), in.Lang); err != nil {
 			http.Error(w, err.Error(), 502)
 			return
 		}
@@ -388,7 +390,7 @@ func (s *Server) HandleBrowserView(w http.ResponseWriter, r *http.Request) {
 	}
 	if path == "targets" && r.Method == http.MethodPost {
 		req, _ := http.NewRequestWithContext(r.Context(), http.MethodPut, b.endpoint.String()+"/json/new?about:blank", nil)
-		response, err := (&http.Client{Timeout: 5 * time.Second, Transport: browserTransport}).Do(req)
+		response, err := (&http.Client{Timeout: 5 * time.Second, Transport: browsercdp.Transport}).Do(req)
 		if err != nil {
 			http.Error(w, "Chrome unavailable", 502)
 			return
@@ -405,7 +407,7 @@ func (s *Server) HandleBrowserView(w http.ResponseWriter, r *http.Request) {
 	}
 	if path == "targets" && r.Method == http.MethodGet {
 		req, _ := http.NewRequestWithContext(r.Context(), http.MethodGet, b.endpoint.String()+"/json/list", nil)
-		response, err := (&http.Client{Timeout: 5 * time.Second, Transport: browserTransport}).Do(req)
+		response, err := (&http.Client{Timeout: 5 * time.Second, Transport: browsercdp.Transport}).Do(req)
 		if err != nil {
 			http.Error(w, "Chrome unavailable", 502)
 			return
@@ -431,16 +433,16 @@ func (s *Server) HandleBrowserView(w http.ResponseWriter, r *http.Request) {
 			Target string `json:"target"`
 			URL    string `json:"url"`
 		}
-		if json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&in) != nil || !validBrowserTargetID(in.Target) {
+		if json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&in) != nil || !browsercdp.ValidTargetID(in.Target) {
 			http.Error(w, "invalid browser target", http.StatusBadRequest)
 			return
 		}
-		if err := browserNavigationURL(in.URL); err != nil {
+		if err := browsercdp.ValidateNavigationURL(in.URL); err != nil {
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
 		}
 		var targets []browserTarget
-		if err := browserJSON(r.Context(), b, http.MethodGet, "/json/list", &targets); err != nil {
+		if err := browsercdp.FetchJSON(r.Context(), b.endpoint, http.MethodGet, "/json/list", &targets); err != nil {
 			http.Error(w, "Chrome unavailable", http.StatusBadGateway)
 			return
 		}
@@ -455,16 +457,16 @@ func (s *Server) HandleBrowserView(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "browser tab not found", http.StatusNotFound)
 			return
 		}
-		connection, err := dialBrowserCDP(r.Context(), b, in.Target)
+		connection, err := browsercdp.Dial(r.Context(), b.endpoint, in.Target)
 		if err != nil {
 			http.Error(w, "Chrome unavailable", http.StatusBadGateway)
 			return
 		}
-		defer connection.close()
+		defer connection.Close()
 		var result struct {
 			ErrorText string `json:"errorText"`
 		}
-		if err := connection.call(r.Context(), "Page.navigate", map[string]any{"url": in.URL}, &result); err != nil {
+		if err := connection.Call(r.Context(), "Page.navigate", map[string]any{"url": in.URL}, &result); err != nil {
 			http.Error(w, "Chrome navigation failed", http.StatusBadGateway)
 			return
 		}
@@ -497,7 +499,7 @@ func (s *Server) HandleBrowserView(w http.ResponseWriter, r *http.Request) {
 	preview := inspector && r.URL.Query().Get("rdevPreview") == "1"
 	locale := inspector && (r.URL.Query().Get("rdevLang") == "zh" || r.URL.Query().Get("rdevLang") == "en-US")
 	proxy := httputil.NewSingleHostReverseProxy(b.endpoint)
-	proxy.Transport = browserTransport
+	proxy.Transport = browsercdp.Transport
 	director := proxy.Director
 	proxy.Director = func(req *http.Request) {
 		director(req)
@@ -540,6 +542,3 @@ func (s *Server) HandleBrowserView(w http.ResponseWriter, r *http.Request) {
 	}
 	proxy.ServeHTTP(w, r)
 }
-
-// Never let the host's HTTP_PROXY redirect Chrome's local control traffic.
-var browserTransport = &http.Transport{Proxy: nil, DialContext: (&net.Dialer{Timeout: 5 * time.Second}).DialContext, ResponseHeaderTimeout: 10 * time.Second}
