@@ -25,9 +25,6 @@ func TestHandleClientDownloadsAPI(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
 		t.Fatalf("decode response: %v", err)
 	}
-	if body.SchemePrefix != "rdev://connect" {
-		t.Fatalf("unexpected scheme prefix: %q", body.SchemePrefix)
-	}
 	wantServer := "tcp://rdev.example.com:8081,kcp://rdev.example.com:8082,wss://rdev.example.com"
 	if body.ConnectServer != wantServer {
 		t.Fatalf("connectServer = %q, want %q", body.ConnectServer, wantServer)

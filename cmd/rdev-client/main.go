@@ -11,7 +11,6 @@ import (
 	"time"
 
 	"rdev/internal/client"
-	"rdev/internal/clientui"
 	"rdev/internal/updater"
 )
 
@@ -20,7 +19,6 @@ var version = "dev"
 func main() {
 	var (
 		serverURL      string
-		serverExplicit bool
 		clientID       string
 		displayName    string
 		password       string
@@ -29,9 +27,6 @@ func main() {
 		updateInterval = time.Minute
 		reconnectMin   = time.Second
 		reconnectMax   = 30 * time.Second
-		forceGUI       bool
-		disableGUI     bool
-		initialScheme  string
 	)
 
 	for i := 1; i < len(os.Args); i++ {
@@ -39,7 +34,6 @@ func main() {
 		case "--server", "-s":
 			if i+1 < len(os.Args) {
 				serverURL = os.Args[i+1]
-				serverExplicit = true
 				i++
 			}
 		case "--id", "-i":
@@ -91,9 +85,7 @@ func main() {
 				i++
 			}
 		case "--no-gui":
-			disableGUI = true
-		case "--gui":
-			forceGUI = true
+			// Retained as a compatibility no-op for existing scripts and services.
 		case "--version", "-v":
 			fmt.Println(version)
 			os.Exit(0)
@@ -106,8 +98,6 @@ Options:
   --display-name  Device display name (default: hostname; does not change ID)
   --password, -p  Password for SSH auth (optional, enables password login)
   --shell, -S     Shell to use (default: $SHELL or /bin/sh or cmd.exe)
-  --no-gui        Run in headless CLI mode (disable desktop GUI)
-  --gui           Force desktop GUI mode
   --no-auto-update Disable built-in GitHub release auto-update
   --auto-update    Enable/disable auto-update explicitly (true/false)
   --update-interval Auto-update polling interval (default 1m)
@@ -118,13 +108,10 @@ Options:
 SSH port is auto-detected from server — no need to specify manually.
 
 Examples:
-  rdev-client
-  rdev-client --no-gui -s tcp://1.2.3.4:8081,kcp://1.2.3.4:8082,ws://1.2.3.4:8080 -i mydevice -p secret123
+  rdev-client -s tcp://1.2.3.4:8081,kcp://1.2.3.4:8082,ws://1.2.3.4:8080 -i mydevice -p secret123
   rdev-client -s wss://rdev.example.com -i rpi4 --shell /usr/bin/fish
 
 Environment variables:
-  RDEV_NO_GUI   1/true to disable GUI and run headless
-  RDEV_GUI      1/true to enable GUI, 0/false to disable
   RDEV_SHELL    Shell to use (overrides --shell flag)
   RDEV_SERVER   Server URL (overrides --server flag)
   RDEV_ID       Client ID (overrides --id flag)
@@ -136,18 +123,11 @@ Environment variables:
   RDEV_UPDATE_PROXY comma-separated GitHub proxy prefixes
 `)
 			os.Exit(0)
-		default:
-			if strings.HasPrefix(strings.ToLower(strings.TrimSpace(os.Args[i])), "rdev://") && initialScheme == "" {
-				initialScheme = strings.TrimSpace(os.Args[i])
-			}
 		}
 	}
 
 	if serverURL == "" {
-		if env := os.Getenv("RDEV_SERVER"); env != "" {
-			serverURL = env
-			serverExplicit = true
-		}
+		serverURL = os.Getenv("RDEV_SERVER")
 	}
 	if clientID == "" {
 		clientID = os.Getenv("RDEV_ID")
@@ -172,37 +152,6 @@ Environment variables:
 		if d, err := time.ParseDuration(env); err == nil && d > 0 {
 			reconnectMax = d
 		}
-	}
-
-	useGUI, reason := clientui.ResolveLaunchMode(clientui.ModeFlags{
-		ForceGUI:    forceGUI || initialScheme != "",
-		DisableGUI:  disableGUI,
-		EnvGUI:      os.Getenv("RDEV_GUI"),
-		EnvNoGUI:    os.Getenv("RDEV_NO_GUI"),
-		HasGUIBuilt: clientui.Supported(),
-	})
-	if useGUI {
-		err := clientui.Run(clientui.LaunchOptions{
-			Version:        version,
-			UpdaterApp:     updaterAppName(),
-			ServerURL:      serverURL,
-			ServerExplicit: serverExplicit,
-			ClientID:       clientID,
-			DisplayName:    displayName,
-			Password:       password,
-			Shell:          shell,
-			AutoUpdate:     autoUpdate,
-			UpdateInterval: updateInterval,
-			ReconnectMin:   reconnectMin,
-			ReconnectMax:   reconnectMax,
-			InitialScheme:  initialScheme,
-		})
-		if err == nil {
-			return
-		}
-		log.Printf("GUI unavailable (%v), falling back to CLI mode", err)
-	} else if !disableGUI && os.Getenv("RDEV_NO_GUI") == "" && os.Getenv("RDEV_GUI") == "" {
-		log.Printf("GUI disabled (%s), running in CLI mode", reason)
 	}
 
 	if serverURL == "" {

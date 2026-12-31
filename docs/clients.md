@@ -18,14 +18,14 @@ NX 发行资产是免安装的独立文件。解压后直接在终端运行对�
 
 ## 使用二进制文件
 
-下载后将 Go 二进制重命名为 `rdev-client`。在 Linux 或 macOS 的 Bash 中执行以下命令。Windows 可以运行 `rdev-client.exe` 使用图形界面，或加 `--no-gui` 使用命令行。
+下载后将 Go 二进制重命名为 `rdev-client`，在终端中直接运行：
 
 ```bash
 chmod +x rdev-client
 read -rsp '设备密码: ' device_password
 echo
 ./rdev-client --server wss://rdev.example.com --id build-01 \
-  --display-name 构建节点 --password "${device_password:?请设置非空密码}" --no-gui
+  --display-name 构建节点 --password "${device_password:?请设置非空密码}"
 ```
 
 | 参数 | 环境变量 | 用法 |

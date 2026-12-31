@@ -267,8 +267,8 @@ type Server struct {
 	enrollLimiter           *ratelimit.EnrollLimiter // per-IP new device identity creation throttle
 	rejectLogMu             sync.Mutex
 	rejectLog               map[string]*rejectLogEntry
-	pendingStreamSlots      chan struct{}            // bounds concurrent unregistered TCP/KCP handshakes
-	uploadSlots             chan struct{}            // bounds concurrent 100MB /api/upload bodies
+	pendingStreamSlots      chan struct{} // bounds concurrent unregistered TCP/KCP handshakes
+	uploadSlots             chan struct{} // bounds concurrent 100MB /api/upload bodies
 	agentStoreOnce          sync.Once
 	agentStoreMu            sync.RWMutex
 	agentStoreInst          *agentSessionStore

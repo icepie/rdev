@@ -7,8 +7,7 @@ license = "MIT"
 publish = false
 
 [features]
-default = ["gui", "airhand"]
-gui = ["dep:cpui"]
+default = ["airhand"]
 airhand = [
     "dep:image",
     "dep:openh264",
@@ -30,7 +29,6 @@ cua-native = ["embedded-rdev-desktop", "rdev-desktop/cua-native", "dep:rdev-cua-
 anyhow = "1.0.102"
 bytes = "1"
 base64 = "0.22.1"
-cpui = { version = "0.3", optional = true }
 ed25519-dalek = { version = "2.2.0", default-features = false, features = ["alloc"] }
 rdev-desktop = { path = "vendor/rdev-desktop", optional = true, default-features = false }
 rdev-cua-bridge = { path = "cua-driver-bridge", optional = true, default-features = false }

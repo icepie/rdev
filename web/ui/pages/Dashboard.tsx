@@ -122,7 +122,6 @@ export function DashboardPage() {
   const [downloadItems, setDownloadItems] = useState<ClientDownloadItem[]>(() =>
     fallbackDownloadItems(),
   );
-  const [serverConnectHint, setServerConnectHint] = useState("");
   const [configError, setConfigError] = useState("");
   const [latestReleaseTag, setLatestReleaseTag] = useState("");
   const [updatingDevices, setUpdatingDevices] = useState<Record<string, boolean>>({});
@@ -142,10 +141,8 @@ export function DashboardPage() {
       .then(async (res) => {
         if (!res || !res.ok) return;
         const data = (await res.json()) as {
-          connectServer?: string;
           items?: ClientDownloadItem[];
         };
-        if (data.connectServer) setServerConnectHint(data.connectServer);
         if (Array.isArray(data.items) && data.items.length > 0) {
           setDownloadItems(data.items);
         }
@@ -747,8 +744,6 @@ export function DashboardPage() {
 
       {/* One-click install */}
       <InstallCard
-        cfg={cfg}
-        serverConnectHint={serverConnectHint}
         downloadItems={downloadItems}
         copiedId={copiedId}
         onCopy={copy}

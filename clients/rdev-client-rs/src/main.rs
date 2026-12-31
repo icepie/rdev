@@ -14,7 +14,6 @@ use rdev_client_rs::{
     files::FileManager,
     forward::ForwardManager,
     gpu_tunnel,
-    gui::{self, ClientStatusSnapshot, ConnectionState, GuiCommand, GuiLaunch, LogRing},
     identity::{self, new_instance_id},
     module_runtime::{spawn_runtime, ModuleRuntime},
     protocol::{
@@ -231,81 +230,12 @@ fn registration_message(args: &Args, instance_id: &str) -> Message {
     }
 }
 
-struct GuiLogLayer {
-    ring: LogRing,
-}
-
-#[derive(Default)]
-struct MessageVisitor(String);
-
-impl tracing::field::Visit for MessageVisitor {
-    fn record_debug(&mut self, field: &tracing::field::Field, value: &dyn std::fmt::Debug) {
-        if field.name() == "message" {
-            self.0 = format!("{value:?}");
-        } else if !self.0.is_empty() {
-            self.0.push_str(&format!(" {}={value:?}", field.name()));
-        } else {
-            self.0 = format!("{}={value:?}", field.name());
-        }
-    }
-
-    fn record_str(&mut self, field: &tracing::field::Field, value: &str) {
-        if field.name() == "message" {
-            self.0 = value.to_string();
-        } else if !self.0.is_empty() {
-            self.0.push_str(&format!(" {}={value}", field.name()));
-        } else {
-            self.0 = format!("{}={value}", field.name());
-        }
-    }
-}
-
-impl<S: tracing::Subscriber> tracing_subscriber::Layer<S> for GuiLogLayer {
-    fn on_event(
-        &self,
-        event: &tracing::Event<'_>,
-        _ctx: tracing_subscriber::layer::Context<'_, S>,
-    ) {
-        let mut visitor = MessageVisitor::default();
-        event.record(&mut visitor);
-        if visitor.0.is_empty() {
-            return;
-        }
-        let level = match *event.metadata().level() {
-            tracing::Level::ERROR => "ERROR",
-            tracing::Level::WARN => "WARN",
-            _ => "INFO",
-        };
-        self.ring.push(level, visitor.0);
-    }
-}
-
-fn init_tracing(gui_logs: Option<LogRing>) {
+fn init_tracing() {
     let filter = EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info"));
-    if let Some(ring) = gui_logs {
-        let _ = tracing_subscriber::registry()
-            .with(tracing_subscriber::fmt::layer())
-            .with(GuiLogLayer { ring })
-            .with(filter)
-            .try_init();
-    } else {
-        let _ = tracing_subscriber::registry()
-            .with(tracing_subscriber::fmt::layer())
-            .with(filter)
-            .try_init();
-    }
-}
-
-fn cli_server_explicit() -> bool {
-    if std::env::var("RDEV_SERVER")
-        .map(|v| !v.trim().is_empty())
-        .unwrap_or(false)
-    {
-        return true;
-    }
-    std::env::args().skip(1).any(|arg| {
-        arg == "-s" || arg == "--server" || arg.starts_with("--server=") || arg.starts_with("-s=")
-    })
+    let _ = tracing_subscriber::registry()
+        .with(tracing_subscriber::fmt::layer())
+        .with(filter)
+        .try_init();
 }
 
 fn main() -> Result<()> {
@@ -314,95 +244,6 @@ fn main() -> Result<()> {
         println!("{}", version::VERSION);
         return Ok(());
     }
-
-    let initial_scheme = args
-        .scheme_url
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| s.to_ascii_lowercase().starts_with("rdev://"))
-        .map(str::to_string);
-    let server_explicit = cli_server_explicit();
-
-    let (use_gui, reason) =
-        gui::resolve_launch_mode(args.gui, args.no_gui, initial_scheme.is_some());
-    if use_gui {
-        #[cfg(windows)]
-        updater::wait_for_update_parent();
-        install_default_tls_provider();
-
-        let logs = LogRing::new(1000);
-        init_tracing(Some(logs.clone()));
-
-        #[cfg(all(target_os = "macos", feature = "cua-native"))]
-        if !args.no_desktop {
-            rdev_cua_bridge::initialize_cursor_host()?;
-        }
-
-        let (cmd_tx, mut cmd_rx) = mpsc::unbounded_channel::<GuiCommand>();
-        let (status_tx, status_rx) = watch::channel(ClientStatusSnapshot {
-            desktop_enabled: !args.no_desktop,
-            ..Default::default()
-        });
-
-        let runtime = tokio::runtime::Builder::new_multi_thread()
-            .enable_all()
-            .build()?;
-        let status_tx_bg = status_tx.clone();
-        std::thread::Builder::new()
-            .name("rdev-client-gui-runtime".into())
-            .spawn(move || {
-                runtime.block_on(async move {
-                    let mut active_task: Option<tokio::task::JoinHandle<()>> = None;
-                    while let Some(cmd) = cmd_rx.recv().await {
-                        if let Some(handle) = active_task.take() {
-                            handle.abort();
-                        }
-                        match cmd {
-                            GuiCommand::Disconnect => {
-                                let mut snap = status_tx_bg.borrow().clone();
-                                snap.state = ConnectionState::Disconnected;
-                                snap.last_error.clear();
-                                let _ = status_tx_bg.send(snap);
-                            }
-                            GuiCommand::Connect(connect_args) => {
-                                let tx = status_tx_bg.clone();
-                                active_task = Some(tokio::spawn(async move {
-                                    if let Err(err) =
-                                        run_client_core(*connect_args, Some(tx.clone())).await
-                                    {
-                                        warn!("client session error: {err:#}");
-                                        let mut snap = tx.borrow().clone();
-                                        snap.state = ConnectionState::Disconnected;
-                                        snap.last_error = format!("{err:#}");
-                                        let _ = tx.send(snap);
-                                    }
-                                }));
-                            }
-                        }
-                    }
-                    if let Some(handle) = active_task.take() {
-                        handle.abort();
-                    }
-                });
-            })?;
-
-        match gui::run(GuiLaunch {
-            initial_args: args.clone(),
-            server_explicit,
-            initial_scheme,
-            cmd_tx,
-            status_rx,
-            logs,
-        }) {
-            Ok(()) => return Ok(()),
-            Err(err) => {
-                warn!("GUI unavailable ({err:#}), falling back to CLI mode");
-            }
-        }
-    } else if !args.no_gui {
-        eprintln!("rdev-client-rs: GUI disabled ({reason}), running in CLI mode");
-    }
-
     run_headless(args)
 }
 
@@ -448,14 +289,11 @@ async fn run(args: Args) -> Result<()> {
     #[cfg(windows)]
     updater::wait_for_update_parent();
     install_default_tls_provider();
-    init_tracing(None);
-    run_client_core(args, None).await
+    init_tracing();
+    run_client_core(args).await
 }
 
-async fn run_client_core(
-    mut args: Args,
-    status_tx: Option<watch::Sender<ClientStatusSnapshot>>,
-) -> Result<()> {
+async fn run_client_core(mut args: Args) -> Result<()> {
     if args.version {
         println!("{}", version::VERSION);
         return Ok(());
@@ -505,27 +343,6 @@ async fn run_client_core(
         gpu_tunnel_device_rx.clone(),
         airhand_addr,
     );
-    let _status_bridge = status_tx.clone().map(|tx| {
-        let mut dev_rx = gpu_tunnel_device_rx;
-        let server = args.server.clone();
-        let display_name = args.display_name.clone();
-        tokio::spawn(async move {
-            while dev_rx.changed().await.is_ok() {
-                if let Some(assigned_id) = dev_rx.borrow().clone() {
-                    let mut snap = tx.borrow().clone();
-                    snap.state = ConnectionState::Connected;
-                    snap.server_url = server.clone();
-                    snap.active_endpoint =
-                        server.split(',').next().unwrap_or("").trim().to_string();
-                    snap.client_id = assigned_id;
-                    snap.display_name = display_name.clone();
-                    snap.desktop_enabled = desktop_enabled;
-                    snap.last_error.clear();
-                    let _ = tx.send(snap);
-                }
-            }
-        })
-    });
     let _rdev_desktop_service = rdev_desktop_service;
     #[cfg(feature = "airhand")]
     let _airhand_service = airhand_service;
@@ -533,31 +350,7 @@ async fn run_client_core(
     let mut reconnect_backoff =
         ReconnectBackoff::new(args.reconnect_delay, Duration::from_secs(30));
 
-    let push_status = |state: ConnectionState, err: String| {
-        if let Some(tx) = &status_tx {
-            let mut snap = tx.borrow().clone();
-            snap.state = state;
-            snap.server_url = args.server.clone();
-            snap.active_endpoint = args
-                .server
-                .split(',')
-                .next()
-                .unwrap_or("")
-                .trim()
-                .to_string();
-            snap.client_id = gpu_tunnel_device_tx
-                .borrow()
-                .clone()
-                .unwrap_or_else(|| args.id.clone());
-            snap.display_name = args.display_name.clone();
-            snap.desktop_enabled = desktop_enabled;
-            snap.last_error = err;
-            let _ = tx.send(snap);
-        }
-    };
-
     loop {
-        push_status(ConnectionState::Connecting, String::new());
         match run_once_any(
             &args,
             &instance_id,
@@ -574,11 +367,9 @@ async fn run_client_core(
                     reconnect_backoff.reset();
                 }
                 info!("connection closed");
-                push_status(ConnectionState::Reconnecting, "connection closed".into());
             }
             Err(err) => {
                 warn!("connection failed: {err:#}");
-                push_status(ConnectionState::Reconnecting, format!("{err:#}"));
             }
         }
         let delay = reconnect_backoff.next();

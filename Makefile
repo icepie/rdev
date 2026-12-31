@@ -34,17 +34,13 @@ server: web
 client:
 	$(call CLIENT_GO_BUILD,$(shell go env GOARCH)) $(GO264_TAGS) -ldflags "$(LDFLAGS)" -o rdev-client ./cmd/rdev-client
 
-client-nogui:
-	$(call CLIENT_GO_BUILD,$(shell go env GOARCH)) -tags "nogui $(strip $(GO264_TAGS))" -ldflags "$(LDFLAGS)" -o rdev-client ./cmd/rdev-client
-
-
 clean:
 	rm -f $(BINS) $(BINS)-*
 	rm -rf clients/rdev-client-rs/target $(WIN7_SERVICE_DIST)
 
 win7-go-client:
 	mkdir -p $(WIN7_SERVICE_DIST)
-	CGO_ENABLED=0 GOOS=windows GOARCH=amd64 $(GO_WIN7) build $(GO_BUILD_FLAGS) -tags "nogui $(strip $(GO264_TAGS))" -ldflags "$(LDFLAGS)" -o $(WIN7_SERVICE_DIST)/rdev-client.exe ./cmd/rdev-client
+	CGO_ENABLED=0 GOOS=windows GOARCH=amd64 $(GO_WIN7) build $(GO_BUILD_FLAGS) $(GO264_TAGS) -ldflags "$(LDFLAGS)" -o $(WIN7_SERVICE_DIST)/rdev-client.exe ./cmd/rdev-client
 
 win7-service-wrapper:
 	mkdir -p $(WIN7_SERVICE_DIST)
@@ -52,9 +48,6 @@ win7-service-wrapper:
 
 rust-client-rs:
 	RDEV_VERSION=$(VERSION) cargo build --release --manifest-path $(RUST_CLIENT_RS_MANIFEST) --features embedded-rdev-desktop
-
-rust-client-rs-nogui:
-	RDEV_VERSION=$(VERSION) cargo build --release --manifest-path $(RUST_CLIENT_RS_MANIFEST) --no-default-features --features embedded-rdev-desktop
 
 rust-client-rs-linux-desktop-package:
 	clients/rdev-client-rs/scripts/package-linux-desktop.sh linux
