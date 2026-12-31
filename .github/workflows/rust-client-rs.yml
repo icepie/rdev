@@ -7,6 +7,15 @@ on:
   pull_request:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      macos_runner:
+        description: 'Runner mode for macOS jobs (auto uses repo var USE_SELF_HOSTED_MACOS)'
+        type: choice
+        default: auto
+        options:
+          - auto
+          - self-hosted
+          - github-hosted
 
 permissions:
   contents: write
@@ -74,7 +83,10 @@ jobs:
 
   build:
     name: Build ${{ matrix.name }}
-    runs-on: ${{ matrix.os }}
+    runs-on: >-
+      ${{ matrix.macos == true &&
+      (inputs.macos_runner == 'self-hosted' || (inputs.macos_runner != 'github-hosted' && vars.USE_SELF_HOSTED_MACOS == 'true')) &&
+      fromJSON('["self-hosted","macOS","ARM64","macmini"]') || matrix.os }}
     # Intel macOS builds take longer when Homebrew lacks prebuilt bottles.
     timeout-minutes: 150
     strategy:
@@ -211,6 +223,7 @@ jobs:
             win7: true
           - name: darwin-amd64
             os: macos-26-intel
+            macos: true
             target: x86_64-apple-darwin
             artifact: rdev-client-rs
             asset: rdev-client-rs-darwin-amd64
@@ -218,6 +231,7 @@ jobs:
             desktop_features: embedded-rdev-desktop,cua-native
           - name: darwin-arm64
             os: macos-26
+            macos: true
             target: aarch64-apple-darwin
             artifact: rdev-client-rs
             asset: rdev-client-rs-darwin-arm64
@@ -256,6 +270,18 @@ jobs:
         working-directory: clients/rdev-client-rs
     steps:
       - uses: actions/checkout@v7
+
+      - name: Configure self-hosted macOS environment
+        if: runner.os == 'macOS' && runner.environment == 'self-hosted'
+        env:
+          MATRIX_NAME: ${{ matrix.name }}
+        run: |
+          for dir in /opt/homebrew/bin /usr/local/bin "$HOME/.cargo/bin"; do
+            [ -d "$dir" ] && echo "$dir" >> "$GITHUB_PATH"
+          done
+          cache_dir="$HOME/.cache/rdev-ci/cargo-target/${MATRIX_NAME}"
+          mkdir -p "$cache_dir"
+          echo "CARGO_TARGET_DIR=$cache_dir" >> "$GITHUB_ENV"
 
       - name: Install Rust
         uses: dtolnay/rust-toolchain@stable
@@ -394,6 +420,7 @@ jobs:
           fi
 
       - name: Cache Cargo
+        if: runner.environment != 'self-hosted'
         uses: Swatinem/rust-cache@v2
         with:
           workspaces: clients/rdev-client-rs -> target
@@ -565,8 +592,10 @@ jobs:
             echo "rdev-client-rs ${GITHUB_REF_NAME}" > "dist/${{ matrix.asset }}/VERSION.txt"
             zip_deflate "dist/${{ matrix.asset }}" "dist/${{ matrix.asset }}.zip"
           else
+            target_root="${CARGO_TARGET_DIR:-target}"
+            rm -rf "dist/${{ matrix.asset }}" "dist/${{ matrix.asset }}.tar.gz"
             mkdir -p "dist/${{ matrix.asset }}"
-            cp "target/${{ matrix.target }}/release/${{ matrix.artifact }}" "dist/${{ matrix.asset }}/rdev-client-rs"
+            cp "${target_root}/${{ matrix.target }}/release/${{ matrix.artifact }}" "dist/${{ matrix.asset }}/rdev-client-rs"
             chmod +x "dist/${{ matrix.asset }}/rdev-client-rs"
             if [[ "${{ matrix.target }}" == *apple-darwin ]]; then
               xcrun swift-stdlib-tool --copy \
@@ -586,7 +615,11 @@ jobs:
             if command -v otool >/dev/null 2>&1; then
               otool -L "dist/${{ matrix.asset }}/rdev-client-rs" > "dist/${{ matrix.asset }}/BUILD_INFO.txt" || true
             fi
-            "dist/${{ matrix.asset }}/rdev-client-rs" --version
+            if [[ "${{ matrix.target }}" == "x86_64-apple-darwin" && "$(uname -m)" == "arm64" ]] && ! /usr/bin/arch -x86_64 /usr/bin/true >/dev/null 2>&1; then
+              file "dist/${{ matrix.asset }}/rdev-client-rs" | grep -q 'x86_64'
+            else
+              "dist/${{ matrix.asset }}/rdev-client-rs" --version
+            fi
             GZIP=-9 tar -C dist -czf "dist/${{ matrix.asset }}.tar.gz" "${{ matrix.asset }}"
           fi
 
@@ -659,7 +692,9 @@ jobs:
   sign-darwin:
     name: Sign ${{ matrix.asset }}
     needs: build
-    runs-on: macos-15
+    runs-on: >-
+      ${{ (inputs.macos_runner == 'self-hosted' || (inputs.macos_runner != 'github-hosted' && vars.USE_SELF_HOSTED_MACOS == 'true')) &&
+      fromJSON('["self-hosted","macOS","ARM64","macmini"]') || 'macos-15' }}
     if: >-
       ${{ vars.ENABLE_MACOS_SIGNING == 'true' &&
       (startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch') }}
@@ -709,7 +744,10 @@ jobs:
       - name: Remove temporary signing material
         if: always()
         run: |
-          security delete-keychain "${APPLE_NOTARY_KEYCHAIN}" || true
+          if [ -n "${APPLE_NOTARY_KEYCHAIN:-}" ]; then
+            security delete-keychain "${APPLE_NOTARY_KEYCHAIN}" || true
+          fi
+          security list-keychains -d user -s "$HOME/Library/Keychains/login.keychain-db" || true
           rm -f "${RUNNER_TEMP}/rdev-signing.p12" "${RUNNER_TEMP}/rdev-notary.p8"
 
   windows-smoke:

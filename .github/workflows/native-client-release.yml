@@ -9,6 +9,14 @@ on:
         description: 'Skip macOS build and sign only Linux/Windows artifacts'
         type: boolean
         default: false
+      macos_runner:
+        description: 'Runner mode for macOS jobs (auto uses repo var USE_SELF_HOSTED_MACOS)'
+        type: choice
+        default: auto
+        options:
+          - auto
+          - self-hosted
+          - github-hosted
 
 permissions:
   contents: write
@@ -109,11 +117,19 @@ jobs:
 
   build-macos:
     if: ${{ !inputs.skip_macos }}
-    runs-on: macos-15
+    runs-on: >-
+      ${{ (inputs.macos_runner == 'self-hosted' || (inputs.macos_runner != 'github-hosted' && vars.USE_SELF_HOSTED_MACOS == 'true')) &&
+      fromJSON('["self-hosted","macOS","ARM64","macmini"]') || 'macos-15' }}
     steps:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
+      - name: Configure self-hosted macOS PATH
+        if: runner.environment == 'self-hosted'
+        run: |
+          for dir in /opt/homebrew/bin /usr/local/bin; do
+            [ -d "$dir" ] && echo "$dir" >> "$GITHUB_PATH"
+          done
       - uses: actions/setup-go@v6
         with:
           go-version-file: go.mod
@@ -141,6 +157,14 @@ jobs:
           name: native-macos
           path: rdev-native-darwin-arm64
           if-no-files-found: error
+      - name: Remove temporary signing material
+        if: always()
+        run: |
+          if [ -n "${APPLE_NOTARY_KEYCHAIN:-}" ]; then
+            security delete-keychain "${APPLE_NOTARY_KEYCHAIN}" || true
+          fi
+          security list-keychains -d user -s "$HOME/Library/Keychains/login.keychain-db" || true
+          rm -f "${RUNNER_TEMP}/rdev-signing.p12" "${RUNNER_TEMP}/rdev-notary.p8"
 
   sign:
     needs: [build-linux, build-windows, build-macos]

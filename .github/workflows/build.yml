@@ -6,6 +6,16 @@ on:
     tags: ['v*']
   pull_request:
     branches: [main]
+  workflow_dispatch:
+    inputs:
+      macos_runner:
+        description: 'Runner mode for macOS jobs (auto uses repo var USE_SELF_HOSTED_MACOS)'
+        type: choice
+        default: auto
+        options:
+          - auto
+          - self-hosted
+          - github-hosted
 
 permissions:
   contents: write
@@ -216,7 +226,9 @@ jobs:
   sign-darwin:
     name: Sign ${{ matrix.artifact }}
     needs: build
-    runs-on: macos-15
+    runs-on: >-
+      ${{ (inputs.macos_runner == 'self-hosted' || (inputs.macos_runner != 'github-hosted' && vars.USE_SELF_HOSTED_MACOS == 'true')) &&
+      fromJSON('["self-hosted","macOS","ARM64","macmini"]') || 'macos-15' }}
     if: >-
       ${{ vars.ENABLE_MACOS_SIGNING == 'true' &&
       (startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch') }}
@@ -256,7 +268,10 @@ jobs:
       - name: Remove temporary signing material
         if: always()
         run: |
-          security delete-keychain "${APPLE_NOTARY_KEYCHAIN}" || true
+          if [ -n "${APPLE_NOTARY_KEYCHAIN:-}" ]; then
+            security delete-keychain "${APPLE_NOTARY_KEYCHAIN}" || true
+          fi
+          security list-keychains -d user -s "$HOME/Library/Keychains/login.keychain-db" || true
           rm -f "${RUNNER_TEMP}/rdev-signing.p12" "${RUNNER_TEMP}/rdev-notary.p8"
 
   # ── Android/Termux client builds (Bionic + libc DNS) ─────────
