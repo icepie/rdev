@@ -27,7 +27,7 @@ export function CodeBlock({
     return (
       <pre
         className={cn(
-          "overflow-x-auto rounded-md border border-border-seam bg-surface-recessed px-3 py-2 font-mono text-xs leading-5 whitespace-pre text-foreground select-all",
+          "overflow-x-auto rounded-[12px] border border-border/70 bg-[var(--raised)] px-3.5 py-2 font-mono text-xs leading-5 whitespace-pre text-foreground select-all",
           className,
         )}
       >
@@ -38,7 +38,7 @@ export function CodeBlock({
   return (
     <div
       className={cn(
-        "overflow-hidden rounded-md border border-border-seam bg-surface-recessed",
+        "overflow-hidden rounded-[14px] border border-border/70 bg-[var(--surface)]",
         className,
       )}
     >

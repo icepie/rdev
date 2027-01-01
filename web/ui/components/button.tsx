@@ -6,15 +6,16 @@ import { cn } from "../lib/utils";
 import { CONTROL_HOVER_TRANSITION } from "./motion.js";
 
 const buttonVariants = cva(
-  `inline-flex cursor-pointer items-center justify-center gap-2 whitespace-nowrap rounded-md text-sm font-medium ${CONTROL_HOVER_TRANSITION} focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50 [&_[data-icon-root]]:pointer-events-none [&_[data-icon-root]]:size-4 [&_[data-icon-root]]:shrink-0`,
+  `inline-flex cursor-pointer items-center justify-center gap-2 whitespace-nowrap rounded-[10px] text-sm font-medium ${CONTROL_HOVER_TRANSITION} active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 disabled:pointer-events-none disabled:opacity-50 [&_[data-icon-root]]:pointer-events-none [&_[data-icon-root]]:size-4 [&_[data-icon-root]]:shrink-0`,
   {
     variants: {
       variant: {
-        default: "bg-foreground text-background hover:bg-foreground/90",
+        default:
+          "bg-primary text-primary-foreground shadow-xs hover:bg-[var(--primary-hover)]",
         destructive:
-          "bg-destructive text-destructive-foreground hover:bg-destructive/90",
+          "bg-destructive text-destructive-foreground shadow-xs hover:bg-destructive/90",
         outline:
-          "border border-input bg-transparent hover:bg-state-hover hover:text-foreground",
+          "border border-border bg-[var(--raised)] text-foreground shadow-2xs hover:bg-accent hover:text-foreground",
         secondary:
           "bg-secondary text-secondary-foreground hover:bg-secondary/80",
         ghost:
@@ -23,8 +24,8 @@ const buttonVariants = cva(
       },
       size: {
         default: "h-9 px-4 py-2 max-md:pointer-coarse:h-10",
-        sm: "h-8 rounded-md px-3 text-xs max-md:pointer-coarse:h-10",
-        lg: "h-10 rounded-md px-8",
+        sm: "h-8 rounded-[9px] px-3 text-xs max-md:pointer-coarse:h-10",
+        lg: "h-10 rounded-[12px] px-6",
         icon: "h-9 w-9 max-md:pointer-coarse:h-10 max-md:pointer-coarse:w-10",
       },
     },

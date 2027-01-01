@@ -33,9 +33,9 @@ const Switch = React.forwardRef<HTMLButtonElement, SwitchProps>(
       disabled={disabled}
       data-state={checked ? "checked" : "unchecked"}
       className={cn(
-        `peer inline-flex shrink-0 cursor-pointer items-center rounded-full border border-transparent bg-input shadow-xs ${CONTROL_HOVER_TRANSITION} outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background disabled:cursor-not-allowed disabled:opacity-50 data-[state=checked]:bg-foreground data-[state=unchecked]:border-input data-[state=unchecked]:bg-muted`,
-        size === "default" && "h-5 w-9",
-        size === "sm" && "h-4 w-7",
+        `peer inline-flex shrink-0 cursor-pointer items-center rounded-full border border-transparent p-0.5 ${CONTROL_HOVER_TRANSITION} outline-none focus-visible:ring-2 focus-visible:ring-ring/40 disabled:cursor-not-allowed disabled:opacity-50 data-[state=checked]:bg-primary data-[state=unchecked]:bg-[var(--surface-2)] data-[state=unchecked]:ring-1 data-[state=unchecked]:ring-border`,
+        size === "default" && "h-6 w-10",
+        size === "sm" && "h-5 w-8",
         className,
       )}
       onClick={(event) => {
@@ -49,9 +49,9 @@ const Switch = React.forwardRef<HTMLButtonElement, SwitchProps>(
         aria-hidden
         data-state={checked ? "checked" : "unchecked"}
         className={cn(
-          "pointer-events-none block rounded-full bg-background ring-0 transition-transform data-[state=unchecked]:bg-foreground data-[state=unchecked]:translate-x-0",
-          size === "default" && "size-4 data-[state=checked]:translate-x-4",
-          size === "sm" && "size-3 data-[state=checked]:translate-x-3",
+          "pointer-events-none block rounded-full bg-white shadow-xs ring-0 transition-transform data-[state=unchecked]:translate-x-0",
+          size === "default" && "size-5 data-[state=checked]:translate-x-4",
+          size === "sm" && "size-4 data-[state=checked]:translate-x-3",
         )}
       />
     </button>

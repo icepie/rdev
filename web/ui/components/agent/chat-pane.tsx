@@ -1065,9 +1065,9 @@ export function ChatPaneView({
         {/* bb prompt-stack banner: the todo checklist card sits directly
          * above the composer. */}
         {todos.length > 0 && <TodoCard todos={todos} t={t} />}
-        <div className="relative w-full rounded-xl border border-border bg-background shadow-lift">
+        <div className="relative w-full rounded-[22px] border border-border/70 bg-[var(--raised)] shadow-[var(--shadow-rest)]">
           {slashOpen && (
-            <div id={slashListId} role="listbox" aria-label={t("agent.slashCommands")} className="absolute inset-x-2 bottom-full z-20 mb-1 max-h-[min(20rem,45dvh)] overflow-y-auto rounded-lg border border-border bg-surface-raised-solid shadow-lift">
+            <div id={slashListId} role="listbox" aria-label={t("agent.slashCommands")} className="absolute inset-x-2 bottom-full z-20 mb-2 max-h-[min(20rem,45dvh)] overflow-y-auto rounded-[16px] border border-border/60 bg-popover p-1 shadow-[var(--shadow-float)]">
               <div className="px-2.5 pt-1.5 pb-1 text-2xs tracking-wide text-muted-foreground uppercase">
                 {t("agent.slashCommands")}
               </div>
@@ -1081,10 +1081,10 @@ export function ChatPaneView({
                   tabIndex={-1}
                   onMouseDown={(e) => e.preventDefault()}
                   className={cn(
-                    "flex w-full items-center gap-2 px-2.5 py-1.5 text-left text-sm transition-colors",
+                    "flex w-full items-center gap-2 rounded-[10px] px-2.5 py-1.5 text-left text-sm transition-colors",
                     i === Math.min(slashIndex, slashFiltered.length - 1)
                       ? "bg-state-active text-foreground"
-                      : "text-muted-foreground hover:bg-sidebar-accent",
+                      : "text-muted-foreground hover:bg-sidebar-hover hover:text-foreground",
                   )}
                   onMouseEnter={() => setSlashIndex(i)}
                   onClick={() => acceptSlash(cmd)}

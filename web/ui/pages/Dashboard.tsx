@@ -456,7 +456,7 @@ export function DashboardPage() {
         <div className="flex flex-wrap items-center gap-2 text-xs">
           <Link
             to="/sessions"
-            className="inline-flex h-8 items-center gap-1.5 rounded-md border border-border-seam bg-card px-2.5 text-muted-foreground transition-colors hover:bg-state-hover hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring max-md:pointer-coarse:h-10"
+            className="inline-flex h-8 items-center gap-1.5 rounded-full border border-border/70 bg-[var(--surface)] px-3 text-muted-foreground transition-colors hover:bg-[var(--surface-2)] hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 max-md:pointer-coarse:h-10"
           >
             <Icon name="Terminal" className="size-3.5" />
             <span>{t("index.activeSessions")}</span>
@@ -467,10 +467,10 @@ export function DashboardPage() {
           {latestReleaseTag && (
             <span
               className={cn(
-                "inline-flex h-8 items-center gap-1.5 rounded-md border px-2.5 font-mono text-2xs font-medium",
+                "inline-flex h-8 items-center gap-1.5 rounded-full border px-3 font-mono text-2xs font-medium",
                 outdatedDevices.length > 0
-                  ? "border-attention/40 bg-attention/10 text-warning-text"
-                  : "border-border-seam bg-card text-muted-foreground",
+                  ? "border-transparent bg-[var(--waiting-tint)] text-[var(--waiting)]"
+                  : "border-border/70 bg-[var(--surface)] text-muted-foreground",
               )}
             >
               {t("index.latestRelease", { version: latestReleaseTag })}

@@ -152,7 +152,7 @@ export function TerminalMobileBar({
   return (
     <div
       data-terminal-keyboard-bar="true"
-      className="flex shrink-0 flex-col border-t border-border/60 bg-sidebar pb-[var(--app-safe-area-bottom,0px)]"
+      className="flex shrink-0 flex-col border-t border-border/70 bg-[var(--surface)]/95 pb-[var(--app-safe-area-bottom,0px)] backdrop-blur-sm"
     >
       {composerOpen && (
         <form
@@ -210,10 +210,10 @@ export function TerminalMobileBar({
             });
           }}
           className={cn(
-            "flex min-h-[34px] min-w-10 shrink-0 cursor-pointer items-center justify-center gap-1 rounded-lg border px-2 text-xs font-medium pointer-coarse:min-h-10",
+            "flex min-h-[34px] min-w-10 shrink-0 cursor-pointer items-center justify-center gap-1 rounded-[10px] border px-2.5 text-xs font-medium shadow-[var(--shadow-small)] transition-all active:scale-[0.97] pointer-coarse:min-h-10",
             composerOpen
               ? "border-primary bg-primary text-primary-foreground"
-              : "border-border bg-background text-foreground",
+              : "border-border/70 bg-[var(--raised)] text-foreground",
           )}
         >
           <Icon name="Terminal" className="size-3.5" />
@@ -229,10 +229,10 @@ export function TerminalMobileBar({
             if (!composerOpen) onFocusTerminal();
           }}
           className={cn(
-            "min-h-[34px] min-w-11 shrink-0 cursor-pointer rounded-lg border px-2.5 py-1.5 text-[0.8rem] font-medium pointer-coarse:min-h-10",
+            "min-h-[34px] min-w-11 shrink-0 cursor-pointer rounded-[10px] border px-2.5 py-1.5 text-[0.8rem] font-medium shadow-[var(--shadow-small)] transition-all active:scale-[0.97] pointer-coarse:min-h-10",
             modifiers.ctrl
               ? "border-primary bg-primary text-primary-foreground"
-              : "border-border bg-background text-foreground",
+              : "border-border/70 bg-[var(--raised)] text-foreground",
           )}
         >
           Ctrl
@@ -247,10 +247,10 @@ export function TerminalMobileBar({
             if (!composerOpen) onFocusTerminal();
           }}
           className={cn(
-            "min-h-[34px] min-w-11 shrink-0 cursor-pointer rounded-lg border px-2.5 py-1.5 text-[0.8rem] font-medium pointer-coarse:min-h-10",
+            "min-h-[34px] min-w-11 shrink-0 cursor-pointer rounded-[10px] border px-2.5 py-1.5 text-[0.8rem] font-medium shadow-[var(--shadow-small)] transition-all active:scale-[0.97] pointer-coarse:min-h-10",
             modifiers.alt
               ? "border-primary bg-primary text-primary-foreground"
-              : "border-border bg-background text-foreground",
+              : "border-border/70 bg-[var(--raised)] text-foreground",
           )}
         >
           Alt
@@ -266,7 +266,7 @@ export function TerminalMobileBar({
               onSendData(k.key);
               if (!composerOpen) onFocusTerminal();
             }}
-            className="min-h-[34px] min-w-11 shrink-0 cursor-pointer rounded-lg border border-border bg-background px-2.5 py-1.5 text-[0.8rem] text-foreground active:bg-state-active pointer-coarse:min-h-10"
+            className="min-h-[34px] min-w-11 shrink-0 cursor-pointer rounded-[10px] border border-border/70 bg-[var(--raised)] px-2.5 py-1.5 font-mono text-[0.78rem] text-foreground shadow-[var(--shadow-small)] transition-all active:scale-[0.97] active:bg-state-active pointer-coarse:min-h-10"
           >
             {k.label}
           </button>
