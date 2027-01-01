@@ -1,6 +1,7 @@
 import { isImeComposing } from "../lib/keyboard";
 import { useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { MobileNavContext } from "../shell/AppShell";
+import { ShellSidebarTrigger } from "../lib/shell-sidebar";
 import { useI18n } from "../lib/i18n";
 import {
   apiJSON,
@@ -603,17 +604,7 @@ export function BatchPage() {
     <div className="h-full overflow-y-auto">
       <div className="page-content">
         <header className="flex items-center gap-2">
-          <button
-            type="button"
-            aria-label={t("nav.label")}
-            onClick={() => openMobileNav()}
-            className={cn(
-              COARSE_POINTER_HEADER_ICON_BUTTON_CLASS,
-              "flex shrink-0 cursor-pointer items-center justify-center text-muted-foreground transition-colors hover:bg-state-hover hover:text-foreground md:hidden",
-            )}
-          >
-            <Icon name="PanelLeft" className="size-5" />
-          </button>
+          <ShellSidebarTrigger onFallbackClick={() => openMobileNav()} />
           <h1 className="page-title">
             <span>{t("nav.batch")}</span>
           </h1>

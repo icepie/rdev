@@ -310,7 +310,7 @@ export function InstallCard({
           </TabsContent>
 
           <TabsContent value="linux" className="pt-3">
-            <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
+            <div className="flex flex-col gap-3.5">
               <CmdGroup
                 label={t("index.curlLabel", { password: pwPlaceholder })}
                 icon="Package"
@@ -337,7 +337,7 @@ export function InstallCard({
           </TabsContent>
 
           <TabsContent value="win" className="pt-3">
-            <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
+            <div className="flex flex-col gap-3.5">
               <CmdGroup
                 label={t("index.psLabel", { password: pwPlaceholder })}
                 icon="Package"

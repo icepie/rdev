@@ -1300,7 +1300,7 @@ export function TabAuthOverlay({
   useEffect(() => { inputRef.current?.focus(); }, [deviceId, error]);
 
   return (
-    <div className="absolute inset-0 z-10 flex overflow-y-auto bg-background/90 p-3">
+    <div className="absolute inset-0 z-10 flex overflow-y-auto bg-background/80 p-3 backdrop-blur-sm">
       <div className="page-empty-card">
         <h3 className="mb-1.5 flex items-center justify-center gap-1.5 text-base text-timeline-accent">
           <Icon name="Lock" className="size-4" />

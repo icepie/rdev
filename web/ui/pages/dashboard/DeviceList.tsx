@@ -521,7 +521,7 @@ const DeviceRow = memo(function DeviceRow(props: DeviceProps & {
         </div>
       </TableCell>
       <TableCell className="col-span-2 block whitespace-nowrap md:hidden lg:table-cell">
-        <div className="inline-flex flex-wrap items-center gap-1.5 whitespace-nowrap">
+        <div className="inline-flex flex-nowrap items-center gap-1.5 whitespace-nowrap">
           <Badge
             variant="outline"
             className={cn(

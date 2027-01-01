@@ -1,4 +1,5 @@
 import { MobileWorkspaceNavigation } from "../shell/AppShell";
+import { ShellSidebarTrigger, useShellSidebar } from "../lib/shell-sidebar";
 import { Button } from "./button";
 import { Icon } from "./icon";
 import { COARSE_POINTER_HEADER_ICON_BUTTON_CLASS } from "./coarse-pointer-sizing";
@@ -24,10 +25,14 @@ import {
 
 const MobileSidebarContext = createContext<{ open: boolean; show: () => void } | null>(null);
 
-/** Place the one mobile navigation entry in the page's existing toolbar. */
+/** Place the one navigation entry in the page's existing toolbar. */
 export function MobileSidebarTrigger() {
+  const shell = useShellSidebar();
   const sidebar = useContext(MobileSidebarContext);
   const { t } = useI18n();
+  if (shell.isUnified) {
+    return <ShellSidebarTrigger />;
+  }
   if (!sidebar) return null;
   return (
     <Button variant="ghost" size="icon"
@@ -38,8 +43,53 @@ export function MobileSidebarTrigger() {
   );
 }
 
-/** Pixel-sized BB sidebar. Children stay mounted through resizing and folding. */
+/** Unified workspace host. Inside AppShell, delegates device picking to the
+ * single Veynode sidebar (eliminating double sidebars). Standalone callers
+ * (tests) retain the self-contained resizable rail. */
 export function SplitPageShell({
+  storageKey,
+  onDevicePick,
+  selectedDevice,
+  children,
+}: {
+  storageKey: string;
+  onDevicePick: (deviceId: string) => void;
+  selectedDevice?: string;
+  children: ReactNode;
+}) {
+  const shell = useShellSidebar();
+  const onDevicePickRef = useRef(onDevicePick);
+  onDevicePickRef.current = onDevicePick;
+
+  useEffect(() => {
+    if (!shell.isUnified) return;
+    shell.registerDevicePicker({
+      selectedDevice,
+      onDevicePick: (id) => onDevicePickRef.current(id),
+    });
+    return () => shell.registerDevicePicker(null);
+  }, [shell.isUnified, shell.registerDevicePicker, selectedDevice]);
+
+  if (shell.isUnified) {
+    return (
+      <div className="relative flex h-full min-h-0 flex-1 flex-col overflow-hidden">
+        {children}
+      </div>
+    );
+  }
+
+  return (
+    <StandaloneSplitPageShell
+      storageKey={storageKey}
+      onDevicePick={onDevicePick}
+      selectedDevice={selectedDevice}
+    >
+      {children}
+    </StandaloneSplitPageShell>
+  );
+}
+
+function StandaloneSplitPageShell({
   storageKey,
   onDevicePick,
   selectedDevice,
