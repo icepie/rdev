@@ -8,7 +8,14 @@ import {
 } from "react";
 import { useSearchParams } from "react-router-dom";
 import { MobileNavContext } from "../shell/AppShell";
-import { Terminal, FitAddon, WebLinksAddon, WebglAddon, ImageAddon } from "../lib/xterm-terminal";
+import {
+  Terminal,
+  FitAddon,
+  WebLinksAddon,
+  ImageAddon,
+  TERMINAL_RENDERER_EVENT,
+  type TerminalRendererMode,
+} from "../lib/xterm-terminal";
 import { useI18n } from "../lib/i18n";
 import {
   apiJSON,
@@ -377,6 +384,7 @@ export function SessionsPage() {
   const resizeTimer = useRef<number | undefined>(undefined);
   const lastResize = useRef<{ rows: number; cols: number } | null>(null);
   const themeObserver = useRef<MutationObserver | null>(null);
+  const rendererListenerRef = useRef<((ev: Event) => void) | null>(null);
 
   /* ── Session list polling (3s, same as vanilla) ── */
 
@@ -478,6 +486,10 @@ export function SessionsPage() {
   const teardownTerminal = useCallback(() => {
     themeObserver.current?.disconnect();
     themeObserver.current = null;
+    if (rendererListenerRef.current) {
+      window.removeEventListener(TERMINAL_RENDERER_EVENT, rendererListenerRef.current);
+      rendererListenerRef.current = null;
+    }
     const ws = wsRef.current;
     if (ws) {
       wsRef.current = null;
@@ -571,21 +583,24 @@ export function SessionsPage() {
         );
       }
 
-      const isCoarsePointer = window.matchMedia?.("(pointer: coarse)").matches ?? false;
-      if (!isCoarsePointer && localStorage.getItem("rdevTerminal.webgl") === "true") {
-        try {
-          const webgl = new WebglAddon();
-          webgl.onContextLoss(() => webgl.dispose());
-          term.loadAddon(webgl);
-        } catch {
-          /* fallback to DOM renderer is automatic */
-        }
-      }
       try {
         fit.fit();
       } catch {
         /* noop */
       }
+
+      const onRendererChange = (ev: Event) => {
+        const nextMode = (ev as CustomEvent<TerminalRendererMode>).detail;
+        if (!nextMode) return;
+        term.switchRenderer(nextMode);
+        try {
+          fit.fit();
+        } catch {
+          /* noop */
+        }
+      };
+      window.addEventListener(TERMINAL_RENDERER_EVENT, onRendererChange);
+      rendererListenerRef.current = onRendererChange;
 
       termRef.current = term;
       fitRef.current = fit;

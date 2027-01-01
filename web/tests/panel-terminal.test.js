@@ -5,12 +5,18 @@ import { expect, it, vi } from "vitest";
 
 const terminals = vi.hoisted(() => []);
 const auth = vi.hoisted(() => ({ current: null }));
-vi.mock("../ui/lib/xterm-terminal", () => ({ Terminal: class {
-  rows = 42; cols = 132;
-  options = {}; focus = vi.fn(); write = vi.fn(); reset = vi.fn(); dispose = vi.fn();
-  constructor() { terminals.push(this); }
-  loadAddon() {} open() {} onData(handler) { this.input = handler; } onResize(handler) { this.resize = handler; }
-} , FitAddon: class { fit() {} }, WebLinksAddon: class {}, ImageAddon: class {} }));
+vi.mock("../ui/lib/xterm-terminal", () => ({
+  TERMINAL_RENDERER_EVENT: "rdev-terminal-renderer-change",
+  Terminal: class {
+    rows = 42; cols = 132;
+    options = {}; focus = vi.fn(); write = vi.fn(); reset = vi.fn(); dispose = vi.fn(); switchRenderer = vi.fn();
+    constructor() { terminals.push(this); }
+    loadAddon() {} open() {} onData(handler) { this.input = handler; } onResize(handler) { this.resize = handler; }
+  },
+  FitAddon: class { fit() {} },
+  WebLinksAddon: class {},
+  ImageAddon: class {},
+}));
 vi.mock("../ui/lib/api", () => ({ wsURL: path => path, rememberDevicePassword() {}, forgetDevicePassword() {} }));
 vi.mock("../ui/lib/xterm-theme", () => ({ readXtermTheme: () => ({}), readTerminalFontFamily: () => "monospace" }));
 vi.mock("../ui/lib/terminal-images", () => ({ createKittyImageWriter: () => ({}), hasTerminalImageSequence: () => false }));

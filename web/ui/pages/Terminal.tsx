@@ -10,7 +10,31 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 import { useSearchParams } from "react-router-dom";
-import { Terminal as XTerm, FitAddon, WebLinksAddon, WebglAddon, ImageAddon } from "../lib/xterm-terminal";
+import {
+  Terminal as XTerm,
+  FitAddon,
+  WebLinksAddon,
+  ImageAddon,
+  getTerminalRendererPreference,
+  setTerminalRendererPreference,
+  resolveInitialEngine,
+  TERMINAL_RENDERER_EVENT,
+  type TerminalRendererMode,
+  type ActiveTerminalEngine,
+} from "../lib/xterm-terminal";
+import {
+  TerminalMobileBar,
+  applyMobileTerminalModifiers,
+  type MobileTerminalModifiers,
+} from "../components/terminal-mobile-bar";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "../components/dropdown-menu";
 import { useI18n } from "../lib/i18n";
 import { useDevices } from "../lib/devices";
 import {
@@ -91,10 +115,26 @@ interface TabMeta {
   authRound: number;
 }
 
-/** Mirrors the legacy localStorage flag: webgl renderer is opt-in. */
-const WEBGL_KEY = "rdevTerminal.webgl";
 const SPLIT_LAYOUT_KEY = "rdev.terminal.splitLayout";
 const MAX_TERMINAL_PANES = 8;
+
+const RENDERER_OPTIONS: { mode: TerminalRendererMode; key: string }[] = [
+  { mode: "auto", key: "terminal.rendererAuto" },
+  { mode: "restty", key: "terminal.rendererRestty" },
+  { mode: "xterm-webgl", key: "terminal.rendererWebgl" },
+  { mode: "xterm-dom", key: "terminal.rendererDom" },
+];
+
+function engineBadgeKey(engine: ActiveTerminalEngine): string {
+  switch (engine) {
+    case "restty":
+      return "terminal.rendererBadgeRestty";
+    case "xterm-webgl":
+      return "terminal.rendererBadgeWebgl";
+    default:
+      return "terminal.rendererBadgeDom";
+  }
+}
 
 /* One pane's tab strip: ordered tab ids plus which one is shown. */
 interface PaneTabs {
@@ -108,18 +148,6 @@ function closeTerminalRTC(tab: TermTab) {
   tab.rtc = null;
 }
 const terminalInputEncoder = new TextEncoder();
-
-const MOBILE_KEYS: { label: string; key: string }[] = [
-  { label: "Esc", key: "\u001b" },
-  { label: "Tab", key: "\t" },
-  { label: "Ctrl+C", key: "\u0003" },
-  { label: "Ctrl+D", key: "\u0004" },
-  { label: "↑", key: "\u001b[A" },
-  { label: "↓", key: "\u001b[B" },
-  { label: "←", key: "\u001b[D" },
-  { label: "→", key: "\u001b[C" },
-  { label: "Enter", key: "\r" },
-];
 
 /* ── Layout helpers (ported from terminal.html) ── */
 
@@ -162,6 +190,18 @@ export function TerminalPage() {
   const [searchParams] = useSearchParams();
 
   const [metas, setMetas] = useState<TabMeta[]>([]);
+  const [rendererMode, setRendererMode] = useState<TerminalRendererMode>(
+    () => getTerminalRendererPreference(),
+  );
+  const [activeEngine, setActiveEngine] = useState<ActiveTerminalEngine>(
+    () => resolveInitialEngine(getTerminalRendererPreference()),
+  );
+  const [mobileModifiers, setMobileModifiers] = useState<MobileTerminalModifiers>({
+    ctrl: false,
+    alt: false,
+  });
+  const mobileModifiersRef = useRef<MobileTerminalModifiers>(mobileModifiers);
+  mobileModifiersRef.current = mobileModifiers;
 
   const tabsRef = useRef(new Map<number, TermTab>());
   const counterRef = useRef(0);
@@ -395,6 +435,16 @@ export function TerminalPage() {
       if (!tab.handlersBound) {
         tab.handlersBound = true;
         tab.term.onData((data) => {
+          const mods = mobileModifiersRef.current;
+          if (mods.ctrl || mods.alt) {
+            const { out, consumed } = applyMobileTerminalModifiers(data, mods);
+            if (consumed) {
+              mobileModifiersRef.current = { ctrl: false, alt: false };
+              setMobileModifiers({ ctrl: false, alt: false });
+            }
+            sendTerminalData(tab, out);
+            return;
+          }
           sendTerminalData(tab, data);
         });
         tab.term.onResize(({ cols, rows }) => {
@@ -693,24 +743,43 @@ export function TerminalPage() {
   useEffect(() => {
     for (const tab of tabsRef.current.values()) {
       if (tab.opened || !tab.pane) continue;
+      tab.term.onEngineChange((engine) => {
+        if (tab.id === activeTabIdRef.current) {
+          setActiveEngine(engine);
+        }
+        prepareTerminalInput(tab, () => doResize(tab));
+        refreshTerminalLayout(tab);
+      });
       tab.term.open(tab.pane);
 
-      // DOM renderer is the default for universal Android/WebView/iOS/desktop
-      // compatibility. Opt-in WebGL is only allowed on non-touch desktop devices.
-      const isCoarsePointer = window.matchMedia?.("(pointer: coarse)").matches ?? false;
-      if (!isCoarsePointer && localStorage.getItem(WEBGL_KEY) === "true") {
-        try {
-          const webgl = new WebglAddon();
-          webgl.onContextLoss(() => {
-            webgl.dispose();
-          });
-          tab.term.loadAddon(webgl);
-        } catch {
-          /* fallback to DOM renderer is automatic */
-        }
-      }
-
+      // Distinguish vertical scroll swipes from taps on touchscreens so
+      // scrolling terminal history never accidentally pops up the soft keyboard.
+      let touchStartY = 0;
+      let touchMoved = false;
+      tab.pane.addEventListener(
+        "touchstart",
+        (ev) => {
+          if (ev.touches.length === 1) {
+            touchStartY = ev.touches[0].clientY;
+            touchMoved = false;
+          }
+        },
+        { passive: true },
+      );
+      tab.pane.addEventListener(
+        "touchmove",
+        (ev) => {
+          if (ev.touches.length === 1 && Math.abs(ev.touches[0].clientY - touchStartY) > 10) {
+            touchMoved = true;
+          }
+        },
+        { passive: true },
+      );
       tab.pane.addEventListener("click", (ev) => {
+        if (touchMoved) {
+          touchMoved = false;
+          return;
+        }
         const target = ev.target as HTMLElement | null;
         if (target?.closest("a, button, input, form")) return;
         if (tab.opened && !tab.authOpen) tab.term.focus();
@@ -721,10 +790,35 @@ export function TerminalPage() {
       refreshTerminalLayout(tab);
       connectTab(tab);
       if (tab.id === activeTabIdRef.current) {
+        setActiveEngine(tab.term.activeEngine);
         setTimeout(() => tab.term.focus(), 0);
       }
     }
   }, [metas, connectTab]);
+
+  const handleSelectRenderer = useCallback((nextMode: TerminalRendererMode) => {
+    setTerminalRendererPreference(nextMode);
+    setRendererMode(nextMode);
+    for (const tab of tabsRef.current.values()) {
+      tab.term.switchRenderer(nextMode);
+      refreshTerminalLayout(tab, true);
+    }
+    const active = activeTabIdRef.current != null
+      ? tabsRef.current.get(activeTabIdRef.current)
+      : undefined;
+    setActiveEngine(active?.term.activeEngine ?? resolveInitialEngine(nextMode));
+    if (active) setTimeout(() => active.term.focus(), 30);
+  }, []);
+
+  useEffect(() => {
+    const onRendererEvent = (ev: Event) => {
+      const nextMode = (ev as CustomEvent<TerminalRendererMode>).detail;
+      if (!nextMode) return;
+      setRendererMode(nextMode);
+    };
+    window.addEventListener(TERMINAL_RENDERER_EVENT, onRendererEvent);
+    return () => window.removeEventListener(TERMINAL_RENDERER_EVENT, onRendererEvent);
+  }, []);
 
   /* A pane is never empty: on load, every restored pane opens a tab
    * immediately — ?device= if given, otherwise the first device once the
@@ -953,8 +1047,41 @@ export function TerminalPage() {
                       <Icon name="Plus" className="size-3.5" />
                     </button>
                   </div>
-                  {/* Pane split / close (agent-page style). */}
+                  {/* Renderer switcher + Pane split / close (agent-page style). */}
                   <div className="flex shrink-0 items-center gap-0.5">
+                    {paneId === focusedPane && (
+                      <DropdownMenu>
+                        <DropdownMenuTrigger asChild>
+                          <button
+                            type="button"
+                            aria-label={t("terminal.renderer")}
+                            title={t("terminal.renderer")}
+                            className="mr-0.5 flex h-7 shrink-0 cursor-pointer items-center gap-1 rounded-md border border-border-seam bg-card px-2 text-[11px] font-medium text-muted-foreground transition-colors hover:bg-state-hover hover:text-foreground max-md:pointer-coarse:h-8"
+                          >
+                            <Icon name="SlidersHorizontal" className="size-3 shrink-0" />
+                            <span>{t(engineBadgeKey(activeEngine))}</span>
+                          </button>
+                        </DropdownMenuTrigger>
+                        <DropdownMenuContent align="end" className="w-56">
+                          <DropdownMenuLabel className="text-xs">
+                            {t("terminal.renderer")}
+                          </DropdownMenuLabel>
+                          <DropdownMenuSeparator />
+                          {RENDERER_OPTIONS.map((opt) => (
+                            <DropdownMenuItem
+                              key={opt.mode}
+                              onSelect={() => handleSelectRenderer(opt.mode)}
+                              className="flex items-center justify-between gap-2 text-xs"
+                            >
+                              <span>{t(opt.key)}</span>
+                              {rendererMode === opt.mode && (
+                                <Icon name="Check" className="size-3.5 text-primary" />
+                              )}
+                            </DropdownMenuItem>
+                          ))}
+                        </DropdownMenuContent>
+                      </DropdownMenu>
+                    )}
                     <button
                       type="button"
                       aria-label={t("split.right")}
@@ -1022,26 +1149,38 @@ export function TerminalPage() {
         })}
       </div>
 
-      {/* Mobile helper keys */}
-      <div className="scrollbar-none hidden shrink-0 gap-1.5 overflow-x-auto border-t border-border/50 bg-sidebar px-2 py-1.5 max-md:flex">
-        {MOBILE_KEYS.map((k) => (
-          <button
-            key={k.label}
-            type="button"
-            onClick={() => {
-              const tab = activeTab();
-              sendTerminalData(tab, k.key);
-              if (tab) {
-                tab.term.focus();
-                setTimeout(() => doResize(tab), 50);
-              }
-            }}
-            className="min-h-[34px] min-w-11 shrink-0 cursor-pointer rounded-lg border border-border bg-background px-2.5 py-1.5 text-[0.8rem] text-foreground max-md:pointer-coarse:min-h-10"
-          >
-            {k.label}
-          </button>
-        ))}
-      </div>
+      {/* Mobile accessory keys & IME input bar */}
+      <TerminalMobileBar
+        modifiers={mobileModifiers}
+        onToggleModifier={(mod) =>
+          setMobileModifiers((prev) => ({ ...prev, [mod]: !prev[mod] }))
+        }
+        onSendData={(data) => {
+          const tab = activeTab();
+          if (!tab) return;
+          const mods = mobileModifiersRef.current;
+          if (mods.ctrl || mods.alt) {
+            const { out, consumed } = applyMobileTerminalModifiers(data, mods);
+            if (consumed) {
+              mobileModifiersRef.current = { ctrl: false, alt: false };
+              setMobileModifiers({ ctrl: false, alt: false });
+            }
+            sendTerminalData(tab, out);
+          } else {
+            sendTerminalData(tab, data);
+          }
+          tab.term.scrollToBottom();
+          setTimeout(() => doResize(tab), 50);
+        }}
+        onFocusTerminal={() => {
+          const tab = activeTab();
+          if (tab) {
+            tab.term.focus();
+            setTimeout(() => doResize(tab), 50);
+          }
+        }}
+        t={t}
+      />
     </div>
     </SplitPageShell>
   );

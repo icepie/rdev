@@ -23,8 +23,8 @@ require (
 	github.com/quic-go/quic-go v0.67.0
 	github.com/robfig/cron/v3 v3.0.1
 	github.com/santhosh-tekuri/jsonschema/v6 v6.0.3
-	github.com/shirou/gopsutil/v4 v4.26.11
-	github.com/xtaci/kcp-go/v5 v5.7.12
+	github.com/shirou/gopsutil/v4 v4.26.12
+	github.com/xtaci/kcp-go/v5 v5.7.15
 	golang.design/x/clipboard v0.11.0
 	golang.org/x/crypto v0.62.0
 	golang.org/x/image v0.49.0

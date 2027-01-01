@@ -8,7 +8,14 @@ import { createTerminalLayout } from "../../lib/terminal-layout";
  * switches; a page reload or panel unmount ends the session and the next
  * mount reconnects with a fresh shell. */
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Terminal as XTerm, FitAddon, WebLinksAddon, ImageAddon } from "../../lib/xterm-terminal";
+import {
+  Terminal as XTerm,
+  FitAddon,
+  WebLinksAddon,
+  ImageAddon,
+  TERMINAL_RENDERER_EVENT,
+  type TerminalRendererMode,
+} from "../../lib/xterm-terminal";
 import {
   wsURL,
   rememberDevicePassword,
@@ -257,8 +264,17 @@ export function PanelTerminal({
       attributeFilter: ["class", "data-theme-preset"],
     });
 
+    const onRendererChange = (ev: Event) => {
+      const nextMode = (ev as CustomEvent<TerminalRendererMode>).detail;
+      if (!nextMode) return;
+      term.switchRenderer?.(nextMode);
+      layout.request(true);
+    };
+    window.addEventListener(TERMINAL_RENDERER_EVENT, onRendererChange);
+
     connect();
     return () => {
+      window.removeEventListener(TERMINAL_RENDERER_EVENT, onRendererChange);
       themeObserver.disconnect();
       const ws = wsRef.current;
       if (ws) {

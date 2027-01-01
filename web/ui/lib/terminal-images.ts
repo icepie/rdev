@@ -6,7 +6,7 @@
  * an absolutely-positioned layer over the terminal, everything else passes
  * through to term.write() where the ImageAddon handles SIXEL/IIP. */
 
-import type { Terminal } from "@xterm/xterm";
+import type { Terminal } from "./xterm-terminal";
 
 const ESC = "\x1b";
 const START = ESC + "_G";
