@@ -6,44 +6,49 @@ import {
 import { applyMobileTerminalModifiers } from "../ui/components/terminal-mobile-bar";
 
 describe("terminal dual-engine selection", () => {
-  const desktopGpu = {
-    isMobile: false,
-    isWebView: false,
+  const webgpuCapable = {
+    hasWasm: true,
     hasWebGPU: true,
     hasWebGL2: true,
     hasHardwareWebGL2: true,
-    resttyRecommended: true,
+    resttySupported: true,
     gpuRendererLabel: "ANGLE (Apple, Apple M4, Metal)",
   };
 
-  const desktopWebglOnly = {
-    isMobile: false,
-    isWebView: false,
+  const hardwareWebglOnly = {
+    hasWasm: true,
     hasWebGPU: false,
     hasWebGL2: true,
     hasHardwareWebGL2: true,
-    resttyRecommended: true,
-    gpuRendererLabel: "NVIDIA GeForce RTX 4090",
+    resttySupported: true,
+    gpuRendererLabel: "Adreno (TM) 740",
   };
 
-  const desktopSoftware = {
-    isMobile: false,
-    isWebView: false,
+  const softwareGpu = {
+    hasWasm: true,
     hasWebGPU: false,
     hasWebGL2: true,
     hasHardwareWebGL2: false,
-    resttyRecommended: false,
+    resttySupported: false,
     gpuRendererLabel: "Google SwiftShader",
   };
 
-  const androidMobile = {
-    isMobile: true,
-    isWebView: false,
+  const noGpuBrowser = {
+    hasWasm: true,
+    hasWebGPU: false,
+    hasWebGL2: false,
+    hasHardwareWebGL2: false,
+    resttySupported: false,
+    gpuRendererLabel: "",
+  };
+
+  const noWasmBrowser = {
+    hasWasm: false,
     hasWebGPU: true,
     hasWebGL2: true,
     hasHardwareWebGL2: true,
-    resttyRecommended: false,
-    gpuRendererLabel: "Adreno (TM) 740",
+    resttySupported: false,
+    gpuRendererLabel: "NVIDIA GeForce RTX 4090",
   };
 
   it("normalizes stored renderer preference modes", () => {
@@ -56,24 +61,21 @@ describe("terminal dual-engine selection", () => {
     expect(normalizeRendererMode("unknown")).toBe("auto");
   });
 
-  it("selects GPU Restty on compatible desktop and DOM on Android/software GPU in auto mode", () => {
-    expect(resolveInitialEngine("auto", desktopGpu)).toBe("restty");
-    expect(resolveInitialEngine("auto", desktopWebglOnly)).toBe("restty");
-    expect(resolveInitialEngine("auto", desktopSoftware)).toBe("xterm-dom");
-    expect(resolveInitialEngine("auto", androidMobile)).toBe("xterm-dom");
+  it("selects GPU Restty on any WASM+GPU capable browser and falls back based on capabilities, not OS/UA", () => {
+    expect(resolveInitialEngine("auto", webgpuCapable)).toBe("restty");
+    expect(resolveInitialEngine("auto", hardwareWebglOnly)).toBe("restty");
+    expect(resolveInitialEngine("auto", softwareGpu)).toBe("xterm-dom");
+    expect(resolveInitialEngine("auto", noGpuBrowser)).toBe("xterm-dom");
+    expect(resolveInitialEngine("auto", noWasmBrowser)).toBe("xterm-webgl");
   });
 
   it("honors explicit user renderer overrides with safe fallbacks", () => {
-    expect(resolveInitialEngine("restty", androidMobile)).toBe("restty");
-    expect(resolveInitialEngine("xterm-webgl", androidMobile)).toBe("xterm-webgl");
-    expect(resolveInitialEngine("xterm-dom", desktopGpu)).toBe("xterm-dom");
-    expect(
-      resolveInitialEngine("restty", {
-        ...desktopSoftware,
-        hasWebGPU: false,
-        hasWebGL2: false,
-      }),
-    ).toBe("xterm-dom");
+    expect(resolveInitialEngine("restty", hardwareWebglOnly)).toBe("restty");
+    expect(resolveInitialEngine("xterm-webgl", hardwareWebglOnly)).toBe("xterm-webgl");
+    expect(resolveInitialEngine("xterm-dom", webgpuCapable)).toBe("xterm-dom");
+    expect(resolveInitialEngine("restty", noGpuBrowser)).toBe("xterm-dom");
+    expect(resolveInitialEngine("restty", noWasmBrowser)).toBe("xterm-dom");
+    expect(resolveInitialEngine("xterm-webgl", noGpuBrowser)).toBe("xterm-dom");
   });
 });
 

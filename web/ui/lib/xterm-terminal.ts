@@ -18,22 +18,52 @@ export type ActiveTerminalEngine = "restty" | "xterm-webgl" | "xterm-dom";
 
 export const TERMINAL_RENDERER_STORAGE_KEY = "rdevTerminal.renderer";
 export const TERMINAL_RENDERER_EVENT = "rdev-terminal-renderer-change";
+const RESTTY_SESSION_FAILED_KEY = "rdevTerminal.resttyFailed";
 
 const RESTTY_WASM_READY_PROBE = "\u0000__rdev_wasm_ready_probe__";
-const RESTTY_READY_TIMEOUT_MS = 3500;
+const RESTTY_INIT_TIMEOUT_MS = 4500;
+const RESTTY_FRAME_VERIFY_TIMEOUT_MS = 1200;
+const RESTTY_RECOVERY_BUFFER_MAX_BYTES = 64 * 1024;
 
 export interface TerminalCapabilities {
-  isMobile: boolean;
-  isWebView: boolean;
+  hasWasm: boolean;
   hasWebGPU: boolean;
   hasWebGL2: boolean;
   hasHardwareWebGL2: boolean;
-  resttyRecommended: boolean;
+  resttySupported: boolean;
   gpuRendererLabel: string;
 }
 
 let cachedCaps: TerminalCapabilities | null = null;
 let resttySessionFailed = false;
+
+function isResttySessionFailed(): boolean {
+  if (resttySessionFailed) return true;
+  try {
+    if (typeof sessionStorage !== "undefined" && sessionStorage.getItem(RESTTY_SESSION_FAILED_KEY) === "1") {
+      resttySessionFailed = true;
+      return true;
+    }
+  } catch {
+    /* sessionStorage unavailable */
+  }
+  return false;
+}
+
+function markResttySessionFailed(failed: boolean): void {
+  resttySessionFailed = failed;
+  try {
+    if (typeof sessionStorage !== "undefined") {
+      if (failed) {
+        sessionStorage.setItem(RESTTY_SESSION_FAILED_KEY, "1");
+      } else {
+        sessionStorage.removeItem(RESTTY_SESSION_FAILED_KEY);
+      }
+    }
+  } catch {
+    /* sessionStorage unavailable */
+  }
+}
 
 function isSoftwareRenderer(renderer: string): boolean {
   const lower = renderer.toLowerCase();
@@ -48,32 +78,26 @@ function isSoftwareRenderer(renderer: string): boolean {
 }
 
 /**
- * Inspects browser & GPU capabilities to decide whether GPU-accelerated
- * Restty / xterm-webgl is safe or whether xterm DOM should be used.
+ * Inspects actual browser & GPU capabilities (device/OS-agnostic) to decide
+ * whether GPU-accelerated Restty / xterm-webgl can be used or whether xterm
+ * DOM compatibility mode should be selected immediately.
  */
 export function detectTerminalCapabilities(): TerminalCapabilities {
   if (cachedCaps) return cachedCaps;
   if (typeof window === "undefined" || typeof navigator === "undefined") {
     return {
-      isMobile: false,
-      isWebView: false,
+      hasWasm: false,
       hasWebGPU: false,
       hasWebGL2: false,
       hasHardwareWebGL2: false,
-      resttyRecommended: false,
+      resttySupported: false,
       gpuRendererLabel: "",
     };
   }
-  const ua = navigator.userAgent || "";
-  const isAndroid = /Android/i.test(ua);
-  const isIOS = /iPhone|iPad|iPod/i.test(ua) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
-  const isWebView =
-    /\bwv\b|WebView|MicroMessenger|WeChat|DingTalk|QQ\/|UCBrowser|Quark|VivoBrowser|HeyTapBrowser|MiuiBrowser/i.test(ua);
-  const isCoarse = window.matchMedia?.("(pointer: coarse)").matches ?? false;
-  const isSmallScreen = Math.min(window.screen?.width || 1024, window.screen?.height || 1024) <= 900;
-  const isMobile = isAndroid || isIOS || isWebView || (isCoarse && isSmallScreen);
 
-  const hasWebGPU = typeof (navigator as Navigator & { gpu?: unknown }).gpu !== "undefined";
+  const hasWasm = typeof WebAssembly !== "undefined";
+  const gpuObj = (navigator as Navigator & { gpu?: { requestAdapter?: unknown } }).gpu;
+  const hasWebGPU = typeof gpuObj?.requestAdapter === "function";
 
   let hasWebGL2 = false;
   let hasHardwareWebGL2 = false;
@@ -108,18 +132,17 @@ export function detectTerminalCapabilities(): TerminalCapabilities {
     /* WebGL2 unavailable */
   }
 
-  // Restty requires hardware GPU (WebGPU or WebGL2) on non-mobile desktop
-  // browsers. Android/iOS/WebView browsers frequently exhibit black WebGPU
-  // swapchains or fail remote font fetches without window.queryLocalFonts().
-  const resttyRecommended = !isMobile && !isWebView && (hasHardwareWebGL2 || hasWebGPU);
+  // Feature-based eligibility: any browser/device with WASM + real GPU (WebGPU
+  // or hardware WebGL2) can run Restty; runtime health verification will
+  // automatically fall back to xterm.js if GPU/font/frame rendering fails.
+  const resttySupported = hasWasm && (hasWebGPU || hasHardwareWebGL2);
 
   cachedCaps = {
-    isMobile,
-    isWebView,
+    hasWasm,
     hasWebGPU,
     hasWebGL2,
     hasHardwareWebGL2,
-    resttyRecommended,
+    resttySupported,
     gpuRendererLabel,
   };
   return cachedCaps;
@@ -127,7 +150,7 @@ export function detectTerminalCapabilities(): TerminalCapabilities {
 
 export function resetTerminalCapabilityCacheForTests() {
   cachedCaps = null;
-  resttySessionFailed = false;
+  markResttySessionFailed(false);
 }
 
 export function normalizeRendererMode(raw: string | null | undefined): TerminalRendererMode {
@@ -159,7 +182,7 @@ export function getTerminalRendererPreference(): TerminalRendererMode {
 export function setTerminalRendererPreference(mode: TerminalRendererMode): void {
   const normalized = normalizeRendererMode(mode);
   if (normalized === "restty") {
-    resttySessionFailed = false;
+    markResttySessionFailed(false);
   }
   try {
     localStorage.setItem(TERMINAL_RENDERER_STORAGE_KEY, normalized);
@@ -180,14 +203,32 @@ export function resolveInitialEngine(
   if (mode === "xterm-dom") return "xterm-dom";
   if (mode === "xterm-webgl") return caps.hasWebGL2 ? "xterm-webgl" : "xterm-dom";
   if (mode === "restty") {
-    if (!caps.hasWebGPU && !caps.hasWebGL2) return "xterm-dom";
+    if (!caps.hasWasm || (!caps.hasWebGPU && !caps.hasWebGL2)) return "xterm-dom";
     return "restty";
   }
-  // Auto mode: GPU accelerated by default where compatible, DOM fallback on mobile/incompatible.
-  if (caps.isMobile || caps.isWebView) return "xterm-dom";
-  if (caps.resttyRecommended && !resttySessionFailed) return "restty";
+  // Auto mode (device/OS-agnostic): GPU-accelerated Restty when supported and
+  // not previously failed in this browser session; otherwise xterm WebGL GPU
+  // if hardware WebGL2 is available, falling back to universal xterm DOM.
+  if (caps.resttySupported && !isResttySessionFailed()) return "restty";
   if (caps.hasHardwareWebGL2) return "xterm-webgl";
   return "xterm-dom";
+}
+
+interface ResttyRuntimeEvent {
+  type: string;
+  backend?: "webgpu" | "webgl2" | "none";
+  state?: "initializing" | "ready" | "failed" | "destroyed";
+  cols?: number;
+  rows?: number;
+}
+
+interface ResttyPaneLike {
+  getBackend?: () => "webgpu" | "webgl2" | "none";
+  runtime?: {
+    events?: {
+      subscribe?: (listener: (event: ResttyRuntimeEvent) => void) => () => void;
+    };
+  };
 }
 
 interface ResttyTerminalLike {
@@ -197,6 +238,7 @@ interface ResttyTerminalLike {
   options: Record<string, unknown>;
   restty?: {
     sendInput(text: string, source?: string): void;
+    getActivePane?: () => ResttyPaneLike | null | undefined;
   } | null;
   open(parent: HTMLElement): void;
   write(data: string, callback?: () => void): void;
@@ -232,9 +274,13 @@ export class Terminal {
   private xtermWebgl: XTermWebglAddon | null = null;
   private resttyTerm: ResttyTerminalLike | null = null;
   private resttyReady = false;
+  private resttyFrameVerified = false;
   private resttyProbeTimer: ReturnType<typeof setInterval> | null = null;
   private resttyWatchdogTimer: ReturnType<typeof setTimeout> | null = null;
+  private resttyFrameVerifyTimer: ReturnType<typeof setTimeout> | null = null;
   private preReadyWrites: string[] = [];
+  private resttyRecoveryReplay: string[] = [];
+  private resttyRecoveryBytes = 0;
   private dataListeners = new Set<(data: string) => void>();
   private resizeListeners = new Set<(size: { cols: number; rows: number }) => void>();
   private engineListeners = new Set<(engine: ActiveTerminalEngine, fallbackReason?: string) => void>();
@@ -415,6 +461,9 @@ export class Terminal {
    */
   switchRenderer(nextMode: TerminalRendererMode): void {
     if (this.disposed) return;
+    if (nextMode === "restty") {
+      markResttySessionFailed(false);
+    }
     this.mode = nextMode;
     const nextEngine = resolveInitialEngine(nextMode);
     if (!this.hostEl) {
@@ -463,12 +512,35 @@ export class Terminal {
       clearTimeout(this.resttyWatchdogTimer);
       this.resttyWatchdogTimer = null;
     }
+    if (this.resttyFrameVerifyTimer !== null) {
+      clearTimeout(this.resttyFrameVerifyTimer);
+      this.resttyFrameVerifyTimer = null;
+    }
+  }
+
+  private recordResttyRecoveryChunk(chunk: string) {
+    if (!chunk || this.resttyFrameVerified) return;
+    this.resttyRecoveryReplay.push(chunk);
+    this.resttyRecoveryBytes += chunk.length;
+    while (
+      this.resttyRecoveryBytes > RESTTY_RECOVERY_BUFFER_MAX_BYTES &&
+      this.resttyRecoveryReplay.length > 1
+    ) {
+      const dropped = this.resttyRecoveryReplay.shift() || "";
+      this.resttyRecoveryBytes -= dropped.length;
+    }
+  }
+
+  private clearResttyRecoveryBuffer() {
+    this.resttyRecoveryReplay.length = 0;
+    this.resttyRecoveryBytes = 0;
   }
 
   private teardownBackend() {
     this.mountGen += 1;
     this.clearResttyTimers();
     this.resttyReady = false;
+    this.resttyFrameVerified = false;
     for (const d of this.backendDisposables.splice(0)) {
       try {
         d.dispose();
@@ -620,15 +692,18 @@ export class Terminal {
     }
   }
 
-  private fallbackFromRestty(reason: string) {
+  private fallbackFromRestty(reason: string, allowWebgl = true) {
     if (this.disposed || !this.hostEl) return;
     console.warn(`[RDev Terminal] Restty unavailable (${reason}); falling back to xterm.js`);
-    resttySessionFailed = true;
+    markResttySessionFailed(true);
     const caps = detectTerminalCapabilities();
     const fallbackEngine: ActiveTerminalEngine =
-      !caps.isMobile && !caps.isWebView && caps.hasHardwareWebGL2
-        ? "xterm-webgl"
-        : "xterm-dom";
+      allowWebgl && caps.hasHardwareWebGL2 ? "xterm-webgl" : "xterm-dom";
+    const replay = this.resttyRecoveryReplay.splice(0);
+    this.resttyRecoveryBytes = 0;
+    if (replay.length > 0) {
+      this.preReadyWrites = [...replay, ...this.preReadyWrites];
+    }
     this.teardownBackend();
     this.engine = fallbackEngine;
     this.mountXterm(this.hostEl, fallbackEngine === "xterm-webgl");
@@ -638,6 +713,8 @@ export class Terminal {
   private async mountRestty(parent: HTMLElement, gen: number) {
     parent.removeAttribute("data-terminal-ready");
     parent.replaceChildren();
+    this.resttyFrameVerified = false;
+    this.clearResttyRecoveryBuffer();
     try {
       const mod = await import("restty/xterm");
       if (this.disposed || gen !== this.mountGen || this.hostEl !== parent) return;
@@ -646,10 +723,124 @@ export class Terminal {
       ) => ResttyTerminalLike;
 
       let markReady: (() => void) | null = null;
+      let observedBackend: "webgpu" | "webgl2" | "none" | null = null;
+      let attachedPane: ResttyPaneLike | null = null;
+      let frameVerifyArmed = false;
+
+      const scheduleWhenVisible = (cb: () => void) => {
+        if (
+          typeof document === "undefined" ||
+          document.visibilityState === "visible"
+        ) {
+          cb();
+          return;
+        }
+        const onVisible = () => {
+          if (document.visibilityState !== "visible") return;
+          document.removeEventListener("visibilitychange", onVisible);
+          if (!this.disposed && gen === this.mountGen) {
+            cb();
+          }
+        };
+        document.addEventListener("visibilitychange", onVisible);
+        this.backendDisposables.push({
+          dispose: () => document.removeEventListener("visibilitychange", onVisible),
+        });
+      };
+
+      const armFrameVerification = () => {
+        if (frameVerifyArmed || this.resttyFrameVerified || this.disposed || gen !== this.mountGen) {
+          return;
+        }
+        frameVerifyArmed = true;
+        scheduleWhenVisible(() => {
+          if (this.resttyFrameVerified || this.disposed || gen !== this.mountGen) return;
+          this.resttyFrameVerifyTimer = setTimeout(() => {
+            if (this.resttyFrameVerified || this.disposed || gen !== this.mountGen) return;
+            // If container is hidden (0x0), defer rather than falsely falling back.
+            if (parent.clientWidth <= 0 || parent.clientHeight <= 0) {
+              frameVerifyArmed = false;
+              return;
+            }
+            const backend = attachedPane?.getBackend?.() ?? observedBackend;
+            if (backend !== "webgpu" && backend !== "webgl2") {
+              this.fallbackFromRestty("Restty GPU backend inactive", false);
+              return;
+            }
+            this.fallbackFromRestty(
+              "Restty rendered no frame (font load failed or GPU incompatible)",
+              true,
+            );
+          }, RESTTY_FRAME_VERIFY_TIMEOUT_MS);
+        });
+      };
+
+      const attachPane = (pane: ResttyPaneLike | null | undefined) => {
+        if (!pane || attachedPane === pane || this.disposed || gen !== this.mountGen) return;
+        attachedPane = pane;
+        const currentBackend = pane.getBackend?.();
+        if (currentBackend) {
+          observedBackend = currentBackend;
+        }
+        const unsubscribe = pane.runtime?.events?.subscribe?.((ev) => {
+          if (this.disposed || gen !== this.mountGen) return;
+          if (ev.type === "backend") {
+            observedBackend = ev.backend ?? null;
+            if (ev.backend === "none") {
+              this.fallbackFromRestty("Restty GPU backend unavailable (backend=none)", false);
+            }
+            return;
+          }
+          if (ev.type === "state") {
+            if (ev.state === "failed") {
+              this.fallbackFromRestty("Restty runtime initialization failed", true);
+              return;
+            }
+            if (ev.state === "ready") {
+              const backend = pane.getBackend?.() ?? observedBackend;
+              if (backend !== "webgpu" && backend !== "webgl2") {
+                this.fallbackFromRestty("Restty has no active GPU backend", false);
+                return;
+              }
+              armFrameVerification();
+            }
+            return;
+          }
+          if (ev.type === "term-size" && (ev.cols ?? 0) > 0 && (ev.rows ?? 0) > 0) {
+            // Restty only emits term-size inside tickWebGPU/tickWebGL AFTER
+            // GPU backend, parsed font (fontState.font), and WASM all succeed.
+            const backend = pane.getBackend?.() ?? observedBackend;
+            if (backend === "webgpu" || backend === "webgl2") {
+              this.resttyFrameVerified = true;
+              this.clearResttyRecoveryBuffer();
+              if (this.resttyFrameVerifyTimer !== null) {
+                clearTimeout(this.resttyFrameVerifyTimer);
+                this.resttyFrameVerifyTimer = null;
+              }
+              if (this.resttyWatchdogTimer !== null) {
+                clearTimeout(this.resttyWatchdogTimer);
+                this.resttyWatchdogTimer = null;
+              }
+              markReady?.();
+            }
+          }
+        });
+        if (typeof unsubscribe === "function") {
+          this.backendDisposables.push({ dispose: unsubscribe });
+        }
+      };
+
       const instance = new GhosttyTerminal({
         ...this.initOptions,
         cols: this._cols,
         rows: this._rows,
+        surface: {
+          events: {
+            onPaneCreated: (pane: ResttyPaneLike) => {
+              attachPane(pane);
+            },
+          },
+        },
         services: {
           beforeRenderOutput: (payload: { text: string }) => {
             markReady?.();
@@ -664,18 +855,26 @@ export class Terminal {
 
       const onReady = () => {
         if (this.resttyReady || this.disposed || gen !== this.mountGen) return;
+        const backend = attachedPane?.getBackend?.() ?? observedBackend;
+        if (backend === "none") {
+          this.fallbackFromRestty("Restty GPU backend unavailable (backend=none)", false);
+          return;
+        }
         this.resttyReady = true;
-        this.clearResttyTimers();
-        // Verify canvas actually attached & has non-zero context; otherwise fallback.
+        if (this.resttyProbeTimer !== null) {
+          clearInterval(this.resttyProbeTimer);
+          this.resttyProbeTimer = null;
+        }
+        // Verify canvas actually attached; otherwise fallback.
         const canvas = parent.querySelector("canvas");
         if (!canvas) {
-          this.fallbackFromRestty("Restty canvas did not initialize");
+          this.fallbackFromRestty("Restty canvas did not initialize", false);
           return;
         }
         const onContextLost = (ev: Event) => {
           ev.preventDefault();
           if (!this.disposed && gen === this.mountGen) {
-            this.fallbackFromRestty("Restty GPU context lost");
+            this.fallbackFromRestty("Restty GPU context lost", false);
           }
         };
         canvas.addEventListener("webglcontextlost", onContextLost, { once: true });
@@ -687,11 +886,15 @@ export class Terminal {
         if (this.preReadyWrites.length > 0) {
           const queued = this.preReadyWrites.splice(0);
           for (const chunk of queued) {
+            this.recordResttyRecoveryChunk(chunk);
             instance.write(chunk);
           }
         }
         this.fitCurrent();
         this.emitEngineChange();
+        if (attachedPane && !this.resttyFrameVerified) {
+          armFrameVerification();
+        }
       };
       markReady = onReady;
 
@@ -707,10 +910,14 @@ export class Terminal {
       );
 
       instance.open(parent);
+      attachPane(instance.restty?.getActivePane?.());
 
       const probe = () => {
         if (this.resttyReady || this.disposed || gen !== this.mountGen) {
-          this.clearResttyTimers();
+          if (this.resttyProbeTimer !== null) {
+            clearInterval(this.resttyProbeTimer);
+            this.resttyProbeTimer = null;
+          }
           return;
         }
         try {
@@ -722,15 +929,23 @@ export class Terminal {
       probe();
       if (!this.resttyReady) {
         this.resttyProbeTimer = setInterval(probe, 40);
-        this.resttyWatchdogTimer = setTimeout(() => {
-          if (!this.resttyReady && !this.disposed && gen === this.mountGen) {
-            this.fallbackFromRestty("Restty GPU/WASM initialization timed out");
-          }
-        }, RESTTY_READY_TIMEOUT_MS);
+      }
+      if (!this.resttyFrameVerified) {
+        scheduleWhenVisible(() => {
+          if (this.resttyFrameVerified || this.disposed || gen !== this.mountGen) return;
+          this.resttyWatchdogTimer = setTimeout(() => {
+            if (this.disposed || gen !== this.mountGen) return;
+            if (!this.resttyReady) {
+              this.fallbackFromRestty("Restty GPU/WASM initialization timed out", true);
+            } else if (attachedPane && !this.resttyFrameVerified && parent.clientWidth > 0 && parent.clientHeight > 0) {
+              this.fallbackFromRestty("Restty failed to produce a rendered frame", true);
+            }
+          }, RESTTY_INIT_TIMEOUT_MS);
+        });
       }
     } catch (err) {
       if (this.disposed || gen !== this.mountGen) return;
-      this.fallbackFromRestty(err instanceof Error ? err.message : String(err));
+      this.fallbackFromRestty(err instanceof Error ? err.message : String(err), true);
     }
   }
 
@@ -763,6 +978,7 @@ export class Terminal {
       return;
     }
     if (this.resttyTerm && this.resttyReady) {
+      this.recordResttyRecoveryChunk(data);
       this.resttyTerm.write(data, callback);
       return;
     }
