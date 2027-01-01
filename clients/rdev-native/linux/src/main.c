@@ -948,6 +948,12 @@ int main(int argc, char **argv) {
     if (strcmp(argv[1], "rdev") == 0) {
         return cmd_up(argc - 2, argv + 2, true);
     }
+    /* When switched in-place from Go or Rust clients, argv[0] keeps the
+     * original binary name (e.g. "rdev-client" or "rdev-client-rs") while
+     * argv[1] is a flag like "--server" or "-s". Enter RDev mode directly. */
+    if (argv[1][0] == '-') {
+        return cmd_up(argc - 1, argv + 1, true);
+    }
     fprintf(stderr, "Unknown command: %s\n\n", argv[1]);
     print_help();
     return 1;
