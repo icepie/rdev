@@ -129,8 +129,13 @@ func availableClientFlavors(c *ClientConn) []string {
 	if summary := c.telemetrySummary(); summary != nil {
 		arch = normalizeClientArch(summary.Arch)
 	}
+	_, osID := c.telemetryOSInfo()
 	switch osName {
 	case "linux":
+		switch strings.ToLower(strings.TrimSpace(osID)) {
+		case "openwrt", "alpine":
+			return []string{"go"}
+		}
 		switch arch {
 		case "amd64":
 			return []string{"go", "rust", "nx"}

@@ -203,6 +203,29 @@ impl ModuleRuntimes {
     }
 }
 
+fn canonical_restart_args(args: &Args) -> Vec<String> {
+    let mut out = vec!["--server".to_string(), args.server.clone()];
+    if !args.id.trim().is_empty() {
+        out.push("--id".to_string());
+        out.push(args.id.clone());
+    }
+    if !args.password.is_empty() {
+        out.push("--password".to_string());
+        out.push(args.password.clone());
+    }
+    if !args.display_name.trim().is_empty() {
+        out.push("--display-name".to_string());
+        out.push(args.display_name.clone());
+    }
+    if let Some(shell) = args.shell.as_deref() {
+        if !shell.trim().is_empty() {
+            out.push("--shell".to_string());
+            out.push(shell.to_string());
+        }
+    }
+    out
+}
+
 fn registration_message(args: &Args, instance_id: &str) -> Message {
     Message {
         ty: Some(MessageType::Register),
@@ -924,6 +947,7 @@ async fn handle_text(
                 msg.update_server_url
             };
             let server_only = msg.server_update_only || cached_server_only;
+            let canonical_args = canonical_restart_args(args);
             let tx = out_tx.clone();
             tokio::spawn(async move {
                 let flavor_for_err = flavor.clone();
@@ -950,6 +974,7 @@ async fn handle_text(
                                 current_version: version::client_version(),
                                 target_version: String::new(),
                                 target_flavor: flavor_for_err,
+                                executable_path: None,
                                 updated: false,
                                 message: format!("{err:#}"),
                             },
@@ -962,6 +987,7 @@ async fn handle_text(
                             current_version: version::client_version(),
                             target_version: String::new(),
                             target_flavor: flavor_for_err,
+                            executable_path: None,
                             updated: false,
                             message: format!("update task failed: {err}"),
                         },
@@ -980,11 +1006,21 @@ async fn handle_text(
                 }
                 if should_restart {
                     info!(
-                        "remote update applied ({} -> {}); restarting rdev-client-rs",
-                        result.current_version, result.target_version
+                        "remote update applied ({} -> {}, flavor={}); restarting client",
+                        result.current_version, result.target_version, result.target_flavor
                     );
-                    tokio::time::sleep(Duration::from_millis(300)).await;
-                    if let Err(err) = updater::restart_self_current() {
+                    tokio::time::sleep(Duration::from_millis(500)).await;
+                    let cross_flavor =
+                        !result.target_flavor.is_empty() && result.target_flavor != "rust";
+                    let restart_args = if cross_flavor {
+                        Some(canonical_args.as_slice())
+                    } else {
+                        None
+                    };
+                    if let Err(err) = updater::restart_self_with_args(
+                        result.executable_path.as_deref(),
+                        restart_args,
+                    ) {
                         warn!("remote update restart failed: {err:#}");
                     }
                 }
@@ -1305,6 +1341,18 @@ mod tests {
     #[test]
     fn registration_reports_os_without_desktop() {
         let args = Args::try_parse_from(["rdev-client-rs", "--no-desktop"]).unwrap();
+        let compat = Args::try_parse_from([
+            "rdev-client-rs",
+            "rdev",
+            "--server",
+            "wss://example.com",
+            "--ssh-port",
+            "1122",
+            "--gui",
+        ])
+        .unwrap();
+        assert_eq!(compat.server, "wss://example.com");
+        assert_eq!(compat.ssh_port.as_deref(), Some("1122"));
         let wire = protocol::encode_message(&registration_message(&args, "test-instance")).unwrap();
         let message: serde_json::Value = serde_json::from_str(&wire).unwrap();
         let expected = if cfg!(target_os = "macos") {

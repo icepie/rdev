@@ -403,8 +403,10 @@ export function DashboardPage() {
           version,
         }),
       });
-      window.setTimeout(() => refreshDevices(), 4000);
-      window.setTimeout(() => refreshDevices(), 10000);
+      window.setTimeout(() => refreshDevices(), 2500);
+      window.setTimeout(() => refreshDevices(), 6000);
+      window.setTimeout(() => refreshDevices(), 12000);
+      window.setTimeout(() => refreshDevices(), 20000);
     },
     [latestReleaseTag, refreshDevices, t],
   );

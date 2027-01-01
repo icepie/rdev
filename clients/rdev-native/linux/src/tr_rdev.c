@@ -581,17 +581,58 @@ static char *rd_json_escape(const char *value) {
     return (char *)out.data;
 }
 
-static char *rd_ws_url(const char *server, const char *path, const char *query) {
+/* Pick the best HTTP/WS endpoint from a comma-separated server list
+ * (e.g. "tcp://host:8481,kcp://host:8482,wss://host"). Prefer wss/https,
+ * then ws/http, and only treat a bare host without scheme as ws://. Never
+ * prepend ws:// onto tcp://, kcp://, or udp:// endpoints. */
+static char *rd_select_ws_base(const char *server) {
     if (!server || !server[0]) return NULL;
-    const char *start = server;
-    while (*start == ' ' || *start == '\t') start++;
-    const char *comma = strchr(start, ',');
-    size_t len = comma ? (size_t)(comma - start) : strlen(start);
-    while (len > 0 && (start[len - 1] == ' ' || start[len - 1] == '\t')) len--;
-    char *base = (char *)malloc(len + 1);
+    const char *best_start = NULL;
+    size_t best_len = 0;
+    int best_prio = 0;
+    const char *p = server;
+    while (*p) {
+        while (*p == ' ' || *p == '\t' || *p == ',') p++;
+        if (!*p) break;
+        const char *comma = strchr(p, ',');
+        const char *end = comma ? comma : p + strlen(p);
+        while (end > p && (end[-1] == ' ' || end[-1] == '\t')) end--;
+        size_t len = (size_t)(end - p);
+        if (len > 0) {
+            int prio = 0;
+            if ((len > 6 && strncasecmp(p, "wss://", 6) == 0) ||
+                (len > 8 && strncasecmp(p, "https://", 8) == 0)) {
+                prio = 3;
+            } else if ((len > 5 && strncasecmp(p, "ws://", 5) == 0) ||
+                       (len > 7 && strncasecmp(p, "http://", 7) == 0)) {
+                prio = 2;
+            } else if ((len > 6 && strncasecmp(p, "tcp://", 6) == 0) ||
+                       (len > 6 && strncasecmp(p, "kcp://", 6) == 0) ||
+                       (len > 6 && strncasecmp(p, "udp://", 6) == 0)) {
+                prio = 0;
+            } else if (!strstr(p, "://") || (comma && strstr(p, "://") > comma)) {
+                prio = 1;
+            }
+            if (prio > best_prio) {
+                best_prio = prio;
+                best_start = p;
+                best_len = len;
+            }
+        }
+        p = comma ? comma + 1 : end;
+    }
+    if (!best_start || best_len == 0) return NULL;
+    while (best_len > 0 && best_start[best_len - 1] == '/') best_len--;
+    char *base = (char *)malloc(best_len + 1);
     if (!base) return NULL;
-    memcpy(base, start, len);
-    base[len] = '\0';
+    memcpy(base, best_start, best_len);
+    base[best_len] = '\0';
+    return base;
+}
+
+static char *rd_ws_url(const char *server, const char *path, const char *query) {
+    char *base = rd_select_ws_base(server);
+    if (!base) return NULL;
     char *url = NULL;
     if (strncasecmp(base, "http://", 7) == 0) {
         if (asprintf(&url, "ws://%s%s%s%s", base + 7, path, query ? "?" : "", query ? query : "") < 0) url = NULL;
@@ -2841,26 +2882,119 @@ static bool rd_verify_update_signature(const unsigned char *data, size_t len,
 }
 
 static char *rd_update_base_url(tr_rdev_t *rdev, const char *override) {
-    const char *src = override && override[0] ? override : (rdev ? rdev->server : NULL);
-    if (!src || !src[0]) return NULL;
+    const char *raw = override && override[0] ? override : (rdev ? rdev->server : NULL);
+    char *src = rd_select_ws_base(raw);
+    if (!src) return NULL;
     const char *rest = NULL;
-    if (strncmp(src, "wss://", 6) == 0) { rest = src + 6; }
-    else if (strncmp(src, "ws://", 5) == 0) { rest = src + 5; }
-    else if (strncmp(src, "https://", 8) == 0) { rest = src + 8; }
-    else if (strncmp(src, "http://", 7) == 0) { rest = src + 7; }
-    else return NULL;
+    const char *scheme = NULL;
+    if (strncasecmp(src, "wss://", 6) == 0) { rest = src + 6; scheme = "https://"; }
+    else if (strncasecmp(src, "ws://", 5) == 0) { rest = src + 5; scheme = "http://"; }
+    else if (strncasecmp(src, "https://", 8) == 0) { rest = src + 8; scheme = "https://"; }
+    else if (strncasecmp(src, "http://", 7) == 0) { rest = src + 7; scheme = "http://"; }
+    else { free(src); return NULL; }
     size_t n = strcspn(rest, "/?");
-    const char *scheme = (strncmp(src, "wss://", 6) == 0 || strncmp(src, "https://", 8) == 0) ? "https://" : "http://";
     char *out = NULL;
-    if (asprintf(&out, "%s%.*s", scheme, (int)n, rest) < 0) return NULL;
+    if (n > 0 && asprintf(&out, "%s%.*s", scheme, (int)n, rest) < 0) out = NULL;
+    free(src);
     return out;
 }
 
-static bool rd_replace_self(const unsigned char *data, size_t len) {
+static bool rd_preflight_binary(const char *bin_path, char *err_out, size_t err_cap) {
+    if (err_out && err_cap > 0) err_out[0] = '\0';
+    int pfd[2];
+    if (pipe(pfd) != 0) return false;
+    pid_t pid = fork();
+    if (pid == 0) {
+        close(pfd[0]);
+        dup2(pfd[1], STDOUT_FILENO);
+        dup2(pfd[1], STDERR_FILENO);
+        close(pfd[1]);
+        execl(bin_path, bin_path, "--version", (char *)NULL);
+        _exit(127);
+    }
+    close(pfd[1]);
+    if (pid < 0) {
+        close(pfd[0]);
+        return false;
+    }
+    char out_buf[512];
+    size_t out_len = 0;
+    out_buf[0] = '\0';
+    int flags = fcntl(pfd[0], F_GETFL, 0);
+    if (flags >= 0) fcntl(pfd[0], F_SETFL, flags | O_NONBLOCK);
+
+    int status = 0;
+    bool exited = false;
+    int64_t deadline = rd_now_ms() + 10000;
+    while (rd_now_ms() < deadline) {
+        ssize_t n = read(pfd[0], out_buf + out_len, sizeof(out_buf) - 1 - out_len);
+        if (n > 0) {
+            out_len += (size_t)n;
+            out_buf[out_len] = '\0';
+        }
+        pid_t w = waitpid(pid, &status, WNOHANG);
+        if (w == pid) {
+            exited = true;
+            break;
+        }
+        struct timespec ts = { .tv_sec = 0, .tv_nsec = 50000000L };
+        nanosleep(&ts, NULL);
+    }
+    if (!exited) {
+        kill(pid, SIGKILL);
+        waitpid(pid, &status, 0);
+        close(pfd[0]);
+        if (err_out && err_cap > 0) snprintf(err_out, err_cap, "pre-flight check timed out");
+        return false;
+    }
+    for (;;) {
+        if (out_len >= sizeof(out_buf) - 1) break;
+        ssize_t n = read(pfd[0], out_buf + out_len, sizeof(out_buf) - 1 - out_len);
+        if (n <= 0) break;
+        out_len += (size_t)n;
+        out_buf[out_len] = '\0';
+    }
+    close(pfd[0]);
+    if (WIFEXITED(status) && WEXITSTATUS(status) == 0) return true;
+    while (out_len > 0 && (out_buf[out_len - 1] == '\n' || out_buf[out_len - 1] == '\r')) {
+        out_buf[--out_len] = '\0';
+    }
+    if (err_out && err_cap > 0) {
+        if (out_len > 0) snprintf(err_out, err_cap, "pre-flight failed: %.240s", out_buf);
+        else snprintf(err_out, err_cap, "pre-flight failed (exit %d)", WIFEXITED(status) ? WEXITSTATUS(status) : -1);
+    }
+    return false;
+}
+
+static bool rd_resolve_install_exe(char *out, size_t cap) {
     char exe[PATH_MAX];
     ssize_t n = readlink("/proc/self/exe", exe, sizeof(exe) - 1);
-    if (n <= 0) return false;
-    exe[n] = '\0';
+    if (n > 0) {
+        exe[n] = '\0';
+        const char *del = strstr(exe, " (deleted)");
+        if (!del) {
+            snprintf(out, cap, "%s", exe);
+            return true;
+        }
+    }
+    const char *home = getenv("HOME");
+    if (home && home[0]) {
+        char dir[PATH_MAX];
+        snprintf(dir, sizeof(dir), "%s/.local/share/rdev/bin", home);
+        char mk1[PATH_MAX], mk2[PATH_MAX], mk3[PATH_MAX];
+        snprintf(mk1, sizeof(mk1), "%s/.local", home);
+        snprintf(mk2, sizeof(mk2), "%s/.local/share", home);
+        snprintf(mk3, sizeof(mk3), "%s/.local/share/rdev", home);
+        mkdir(mk1, 0755); mkdir(mk2, 0755); mkdir(mk3, 0755); mkdir(dir, 0755);
+        snprintf(out, cap, "%s/rdev-client", dir);
+        return true;
+    }
+    return false;
+}
+
+static bool rd_replace_self(const unsigned char *data, size_t len, char *installed_out, size_t installed_cap) {
+    char exe[PATH_MAX];
+    if (!rd_resolve_install_exe(exe, sizeof(exe))) return false;
     char tmp[PATH_MAX + 32];
     snprintf(tmp, sizeof(tmp), "%s.rdev-new", exe);
     int fd = open(tmp, O_WRONLY | O_CREAT | O_TRUNC, 0755);
@@ -2878,11 +3012,41 @@ static bool rd_replace_self(const unsigned char *data, size_t len) {
     close(fd);
     if (!ok || chmod(tmp, 0755) != 0) { unlink(tmp); return false; }
     if (rename(tmp, exe) != 0) { unlink(tmp); return false; }
+    if (installed_out && installed_cap > 0) snprintf(installed_out, installed_cap, "%s", exe);
     return true;
 }
 
-static void rd_restart_self(void) {
+static void rd_restart_self(tr_rdev_t *rdev, const char *installed_exe, bool flavor_switch) {
     char exe[PATH_MAX];
+    if (installed_exe && installed_exe[0]) {
+        snprintf(exe, sizeof(exe), "%s", installed_exe);
+    } else {
+        ssize_t n = readlink("/proc/self/exe", exe, sizeof(exe) - 1);
+        if (n <= 0) _exit(127);
+        exe[n] = '\0';
+    }
+    if (flavor_switch && rdev && rdev->server && rdev->server[0]) {
+        char *argv[16];
+        int argc = 0;
+        argv[argc++] = exe;
+        argv[argc++] = (char *)"--server";
+        argv[argc++] = rdev->server;
+        if (rdev->client_id && rdev->client_id[0]) {
+            argv[argc++] = (char *)"--id";
+            argv[argc++] = rdev->client_id;
+        }
+        if (rdev->password && rdev->password[0]) {
+            argv[argc++] = (char *)"--password";
+            argv[argc++] = rdev->password;
+        }
+        if (rdev->display_name && rdev->display_name[0]) {
+            argv[argc++] = (char *)"--display-name";
+            argv[argc++] = rdev->display_name;
+        }
+        argv[argc] = NULL;
+        execv(exe, argv);
+        _exit(127);
+    }
     char buf[16384];
     FILE *fp = fopen("/proc/self/cmdline", "rb");
     size_t len = fp ? fread(buf, 1, sizeof(buf) - 1, fp) : 0;
@@ -2896,13 +3060,6 @@ static void rd_restart_self(void) {
             argv[argc++] = buf + pos;
             pos += strlen(buf + pos) + 1;
         }
-    }
-    if (argc > 0 && argv[0][0] && access(argv[0], X_OK) == 0) {
-        snprintf(exe, sizeof(exe), "%s", argv[0]);
-    } else {
-        ssize_t n = readlink("/proc/self/exe", exe, sizeof(exe) - 1);
-        if (n <= 0) _exit(127);
-        exe[n] = '\0';
     }
     if (argc == 0) argv[argc++] = exe;
     argv[0] = exe;
@@ -2950,10 +3107,15 @@ static const char *rd_linux_rs_suffix(const char *arch) {
     return "";
 }
 
-static bool rd_extract_rust_tar_and_replace(const char *asset, const unsigned char *data, size_t len) {
+static bool rd_extract_rust_tar_and_replace(const char *asset, const unsigned char *data, size_t len,
+                                            char *installed_out, size_t installed_cap,
+                                            char *err_out, size_t err_cap) {
     char tmpl[] = "/tmp/rdev-switch-XXXXXX";
     char *dir = mkdtemp(tmpl);
-    if (!dir) return false;
+    if (!dir) {
+        if (err_out && err_cap > 0) snprintf(err_out, err_cap, "mkdtemp failed");
+        return false;
+    }
     char archive_path[PATH_MAX];
     snprintf(archive_path, sizeof(archive_path), "%s/pkg.tar.gz", dir);
     int fd = open(archive_path, O_CREAT | O_WRONLY | O_TRUNC, 0600);
@@ -2973,6 +3135,7 @@ static bool rd_extract_rust_tar_and_replace(const char *asset, const unsigned ch
     int status = 0;
     if (pid < 0 || waitpid(pid, &status, 0) < 0 || !WIFEXITED(status) || WEXITSTATUS(status) != 0) {
         unlink(archive_path);
+        if (err_out && err_cap > 0) snprintf(err_out, err_cap, "tar extraction failed");
         return false;
     }
     char pkg_name[128];
@@ -2981,6 +3144,12 @@ static bool rd_extract_rust_tar_and_replace(const char *asset, const unsigned ch
     if (dot) *dot = '\0';
     char bin_path[PATH_MAX];
     snprintf(bin_path, sizeof(bin_path), "%s/%s/rdev-client-rs", dir, pkg_name);
+    chmod(bin_path, 0755);
+    if (!rd_preflight_binary(bin_path, err_out, err_cap)) {
+        unlink(bin_path);
+        unlink(archive_path);
+        return false;
+    }
     FILE *fp = fopen(bin_path, "rb");
     if (!fp) return false;
     if (fseek(fp, 0, SEEK_END) != 0) { fclose(fp); return false; }
@@ -2991,10 +3160,29 @@ static bool rd_extract_rust_tar_and_replace(const char *asset, const unsigned ch
     if (!bin) { fclose(fp); return false; }
     bool ok = fread(bin, 1, (size_t)sz, fp) == (size_t)sz;
     fclose(fp);
-    if (ok) ok = rd_replace_self(bin, (size_t)sz);
+    if (ok) ok = rd_replace_self(bin, (size_t)sz, installed_out, installed_cap);
     free(bin);
     unlink(bin_path);
     unlink(archive_path);
+    return ok;
+}
+
+static bool rd_preflight_raw_binary(const unsigned char *data, size_t len, char *err_out, size_t err_cap) {
+    char tmpl[] = "/tmp/rdev-preflight-XXXXXX";
+    int fd = mkstemp(tmpl);
+    if (fd < 0) return true;
+    size_t off = 0;
+    bool ok = true;
+    while (off < len) {
+        ssize_t w = write(fd, data + off, len - off);
+        if (w <= 0) { ok = false; break; }
+        off += (size_t)w;
+    }
+    close(fd);
+    if (ok && chmod(tmpl, 0755) == 0) {
+        ok = rd_preflight_binary(tmpl, err_out, err_cap);
+    }
+    unlink(tmpl);
     return ok;
 }
 
@@ -3028,76 +3216,120 @@ static void rd_handle_client_update(tr_rdev_t *rdev, rd_ws_t *ws, const char *js
     }
     bool flavor_switch = strcmp(flavor, "nx") != 0;
     bool is_archive = false;
-    char asset[128];
+    char candidates[3][128];
+    int candidate_count = 0;
     if (strcmp(flavor, "go") == 0) {
-        snprintf(asset, sizeof(asset), "rdev-client-linux-%s", arch);
+        snprintf(candidates[candidate_count++], 128, "rdev-client-linux-%s", arch);
     } else if (strcmp(flavor, "rust") == 0) {
-        snprintf(asset, sizeof(asset), "rdev-client-rs-linux-%s%s.tar.gz", arch, rd_linux_rs_suffix(arch));
         is_archive = true;
+        const char *primary = rd_linux_rs_suffix(arch);
+        snprintf(candidates[candidate_count++], 128, "rdev-client-rs-linux-%s%s.tar.gz", arch, primary);
+        if (strcmp(primary, "-debian12") != 0 && strcmp(primary, "-debian11") != 0 &&
+            strcmp(primary, "-centos8") != 0 && strcmp(primary, "-centos7") != 0) {
+            snprintf(candidates[candidate_count++], 128, "rdev-client-rs-linux-%s-debian12.tar.gz", arch);
+        }
+        snprintf(candidates[candidate_count++], 128, "rdev-client-rs-linux-%s-headless.tar.gz", arch);
     } else {
-        snprintf(asset, sizeof(asset), "rdev-native-linux-%s", arch);
+        snprintf(candidates[candidate_count++], 128, "rdev-native-linux-%s", arch);
     }
-    char tag[160];
-    snprintf(tag, sizeof(tag), "%s", target);
-    if (!tag[0] || strcmp(tag, "latest") == 0) {
-        char url[2048];
-        snprintf(url, sizeof(url), "%s/api/release/latest?asset=%s", base, asset);
-        rd_http_buf_t body;
-        long status = 0;
-        if (!rd_http_get(url, &body, &status)) {
-            char msg[256];
-            snprintf(msg, sizeof(msg), "release lookup failed: HTTP %ld", status);
-            rd_send_update_result(ws, request_id, "error", tag, msg, flavor);
+
+    char installed_exe[PATH_MAX] = {0};
+    char tag[160] = {0};
+    char last_err[256] = "update failed";
+    char preflight_err[256] = {0};
+    bool applied = false;
+    const char *used_asset = candidates[0];
+
+    for (int ci = 0; ci < candidate_count; ++ci) {
+        const char *asset = candidates[ci];
+        used_asset = asset;
+        snprintf(tag, sizeof(tag), "%s", target);
+        if (!tag[0] || strcmp(tag, "latest") == 0) {
+            char url[2048];
+            snprintf(url, sizeof(url), "%s/api/release/latest?asset=%s", base, asset);
+            rd_http_buf_t body;
+            long status = 0;
+            if (!rd_http_get(url, &body, &status)) {
+                snprintf(last_err, sizeof(last_err), "release lookup failed: HTTP %ld", status);
+                continue;
+            }
+            if (!rd_json_string(body.data, "tag", tag, sizeof(tag))) {
+                snprintf(last_err, sizeof(last_err), "release lookup returned empty tag");
+                free(body.data);
+                continue;
+            }
+            free(body.data);
+        }
+        if (!flavor_switch && !rd_version_newer(tag, TAILREMOTE_VERSION)) {
+            rd_send_update_result(ws, request_id, "up_to_date", tag, "already on latest version", flavor);
             free(base);
             return;
         }
-        if (!rd_json_string(body.data, "tag", tag, sizeof(tag))) {
-            rd_send_update_result(ws, request_id, "error", "", "release lookup returned empty tag", flavor);
-            free(body.data); free(base);
-            return;
+        char asset_url[2048], sig_url[2048];
+        snprintf(asset_url, sizeof(asset_url), "%s/download-release-proxy?asset=%s&tag=%s", base, asset, tag);
+        snprintf(sig_url, sizeof(sig_url), "%s/download-release-proxy?asset=%s.sig&tag=%s", base, asset, tag);
+        rd_http_buf_t data, sig;
+        long status = 0;
+        if (!rd_http_get(asset_url, &data, &status) || data.len == 0) {
+            snprintf(last_err, sizeof(last_err), "download %s failed: HTTP %ld", asset, status);
+            continue;
         }
-        free(body.data);
+        if (!rd_http_get(sig_url, &sig, &status) || sig.len == 0) {
+            snprintf(last_err, sizeof(last_err), "signature download failed");
+            free(data.data);
+            continue;
+        }
+        if (!rd_verify_update_signature((const unsigned char *)data.data, data.len, sig.data)) {
+            rd_send_update_result(ws, request_id, "error", tag, "signature verification failed", flavor);
+            free(data.data); free(sig.data); free(base); return;
+        }
+        char pf_msg[256] = {0};
+        bool replaced = false;
+        if (is_archive) {
+            replaced = rd_extract_rust_tar_and_replace(asset, (const unsigned char *)data.data, data.len,
+                                                       installed_exe, sizeof(installed_exe),
+                                                       pf_msg, sizeof(pf_msg));
+        } else {
+            if (rd_preflight_raw_binary((const unsigned char *)data.data, data.len, pf_msg, sizeof(pf_msg))) {
+                replaced = rd_replace_self((const unsigned char *)data.data, data.len,
+                                           installed_exe, sizeof(installed_exe));
+                if (!replaced) snprintf(pf_msg, sizeof(pf_msg), "failed to replace executable");
+            }
+        }
+        free(data.data);
+        free(sig.data);
+        if (replaced) {
+            applied = true;
+            break;
+        }
+        if (pf_msg[0]) {
+            snprintf(preflight_err, sizeof(preflight_err), "%s: %s", asset, pf_msg);
+            snprintf(last_err, sizeof(last_err), "%s", preflight_err);
+        } else {
+            snprintf(last_err, sizeof(last_err), "failed to install %s", asset);
+        }
     }
-    if (!flavor_switch && !rd_version_newer(tag, TAILREMOTE_VERSION)) {
-        rd_send_update_result(ws, request_id, "up_to_date", tag, "already on latest version", flavor);
+
+    if (!applied) {
+        rd_send_update_result(ws, request_id, "error", tag,
+                              preflight_err[0] ? preflight_err : last_err, flavor);
         free(base);
         return;
     }
-    char asset_url[2048], sig_url[2048];
-    snprintf(asset_url, sizeof(asset_url), "%s/download-release-proxy?asset=%s&tag=%s", base, asset, tag);
-    snprintf(sig_url, sizeof(sig_url), "%s/download-release-proxy?asset=%s.sig&tag=%s", base, asset, tag);
-    rd_http_buf_t data, sig;
-    long status = 0;
-    if (!rd_http_get(asset_url, &data, &status) || data.len == 0) {
-        char msg[256]; snprintf(msg, sizeof(msg), "download failed: HTTP %ld", status);
-        rd_send_update_result(ws, request_id, "error", tag, msg, flavor);
-        free(base); return;
-    }
-    if (!rd_http_get(sig_url, &sig, &status) || sig.len == 0) {
-        rd_send_update_result(ws, request_id, "error", tag, "signature download failed", flavor);
-        free(data.data); free(base); return;
-    }
-    if (!rd_verify_update_signature((const unsigned char *)data.data, data.len, sig.data)) {
-        rd_send_update_result(ws, request_id, "error", tag, "signature verification failed", flavor);
-        free(data.data); free(sig.data); free(base); return;
-    }
-    bool replaced = is_archive
-        ? rd_extract_rust_tar_and_replace(asset, (const unsigned char *)data.data, data.len)
-        : rd_replace_self((const unsigned char *)data.data, data.len);
-    if (!replaced) {
-        rd_send_update_result(ws, request_id, "error", tag, "failed to replace executable", flavor);
-        free(data.data); free(sig.data); free(base); return;
-    }
     char ok_msg[256];
     if (flavor_switch) {
-        snprintf(ok_msg, sizeof(ok_msg), "switched client to %s (%s), restarting", flavor, tag);
+        if (strstr(used_asset, "-headless")) {
+            snprintf(ok_msg, sizeof(ok_msg), "switched client to %s headless (%s), restarting", flavor, tag);
+        } else {
+            snprintf(ok_msg, sizeof(ok_msg), "switched client to %s (%s), restarting", flavor, tag);
+        }
     } else {
         snprintf(ok_msg, sizeof(ok_msg), "update applied, restarting client");
     }
     rd_send_update_result(ws, request_id, "updating", tag, ok_msg, flavor);
-    free(data.data); free(sig.data); free(base);
-    usleep(300000);
-    rd_restart_self();
+    free(base);
+    usleep(500000);
+    rd_restart_self(rdev, installed_exe, flavor_switch);
 }
 
 static void rd_handle_control_text(tr_rdev_t *rdev, rd_ws_t *ws, const char *json, bool from_io) {

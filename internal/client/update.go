@@ -3,6 +3,7 @@ package client
 import (
 	"context"
 	"log"
+	"os"
 	"strings"
 	"time"
 
@@ -15,6 +16,25 @@ func (c *Client) updaterAppOrDefault() string {
 		return app
 	}
 	return "client"
+}
+
+func (c *Client) canonicalRestartArgs() []string {
+	args := []string{"--server", c.serverURL}
+	if id := strings.TrimSpace(c.requestedID); id != "" {
+		args = append(args, "--id", id)
+	} else if id := strings.TrimSpace(c.clientID); id != "" {
+		args = append(args, "--id", id)
+	}
+	if c.password != "" {
+		args = append(args, "--password", c.password)
+	}
+	if name := strings.TrimSpace(c.displayName); name != "" {
+		args = append(args, "--display-name", name)
+	}
+	if sh := strings.TrimSpace(c.shell); sh != "" {
+		args = append(args, "--shell", sh)
+	}
+	return args
 }
 
 func (c *Client) handleClientUpdate(msg *protocol.Message) {
@@ -66,10 +86,14 @@ func (c *Client) handleClientUpdate(msg *protocol.Message) {
 	})
 
 	if res.Updated {
-		log.Printf("remote update applied (%s -> %s); restarting client", res.CurrentVersion, res.TargetVersion)
-		time.Sleep(300 * time.Millisecond)
+		log.Printf("remote update applied (%s -> %s, flavor=%s); restarting client", res.CurrentVersion, res.TargetVersion, res.TargetFlavor)
+		time.Sleep(500 * time.Millisecond)
 		c.releaseInstanceLock()
-		if restartErr := updater.RestartSelf(); restartErr != nil {
+		restartArgs := os.Args[1:]
+		if res.TargetFlavor != "" && res.TargetFlavor != "go" {
+			restartArgs = c.canonicalRestartArgs()
+		}
+		if restartErr := updater.RestartWithArgs(res.ExecutablePath, restartArgs); restartErr != nil {
 			log.Printf("remote update restart failed: %v", restartErr)
 		}
 	}

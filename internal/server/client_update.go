@@ -4,6 +4,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
+	"log"
 	"net/http"
 	"strconv"
 	"strings"
@@ -13,7 +14,7 @@ import (
 	"rdev/internal/updater"
 )
 
-const clientUpdateTimeout = 90 * time.Second
+const clientUpdateTimeout = 180 * time.Second
 
 type clientUpdateWaiter struct {
 	clientID string
@@ -192,6 +193,8 @@ func (s *Server) HandleClientUpdate(w http.ResponseWriter, r *http.Request) {
 	if serverBaseURL == "" {
 		serverBaseURL, _ = s.serverUpdateTarget()
 	}
+	log.Printf("client update dispatch: device=%s current=%s target=%s flavor=%s base=%s serverOnly=%v",
+		client.ID, currentVersion, target, targetFlavor, serverBaseURL, s.ReleaseDir != "")
 	if err := client.Send(&protocol.Message{
 		Type:             protocol.MsgClientUpdate,
 		RequestID:        reqID,
@@ -200,6 +203,7 @@ func (s *Server) HandleClientUpdate(w http.ResponseWriter, r *http.Request) {
 		UpdateServerURL:  serverBaseURL,
 		ServerUpdateOnly: s.ReleaseDir != "",
 	}); err != nil {
+		log.Printf("client update send failed: device=%s flavor=%s err=%v", client.ID, targetFlavor, err)
 		writeClientUpdateJSON(w, http.StatusBadGateway, &protocol.ClientUpdateResult{
 			Status:         "error",
 			CurrentVersion: currentVersion,
@@ -224,10 +228,14 @@ func (s *Server) HandleClientUpdate(w http.ResponseWriter, r *http.Request) {
 		if res.TargetFlavor == "" && targetFlavor != "" {
 			res.TargetFlavor = targetFlavor
 		}
+		log.Printf("client update result: device=%s status=%s target=%s flavor=%s msg=%q",
+			client.ID, res.Status, res.TargetVersion, res.TargetFlavor, res.Message)
 		writeClientUpdateJSON(w, http.StatusOK, res)
 	case <-r.Context().Done():
+		log.Printf("client update canceled by caller: device=%s flavor=%s", client.ID, targetFlavor)
 		return
 	case <-timer.C:
+		log.Printf("client update timeout: device=%s flavor=%s after %s", client.ID, targetFlavor, clientUpdateTimeout)
 		writeClientUpdateJSON(w, http.StatusGatewayTimeout, &protocol.ClientUpdateResult{
 			Status:         "error",
 			CurrentVersion: currentVersion,

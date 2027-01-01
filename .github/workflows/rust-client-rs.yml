@@ -153,6 +153,18 @@ jobs:
             linux_features: embedded-rdev-desktop
             enable_vaapi: n
             arch: amd64
+          - name: linux-amd64-headless
+            os: ubuntu-latest
+            target: x86_64-unknown-linux-gnu
+            artifact: rdev-client-rs
+            asset: rdev-client-rs-linux-amd64-headless
+            package_linux: true
+            linux_distro: centos7
+            linux_image: centos:7
+            builder_suffix: centos7-amd64
+            linux_features: none
+            enable_vaapi: n
+            arch: amd64
           - name: linux-arm64-debian13
             os: ubuntu-24.04-arm
             target: aarch64-unknown-linux-gnu
@@ -199,6 +211,18 @@ jobs:
             linux_image: rockylinux:8
             builder_suffix: centos8-arm64
             linux_features: embedded-rdev-desktop
+            enable_vaapi: n
+            arch: arm64
+          - name: linux-arm64-headless
+            os: ubuntu-24.04-arm
+            target: aarch64-unknown-linux-gnu
+            artifact: rdev-client-rs
+            asset: rdev-client-rs-linux-arm64-headless
+            package_linux: true
+            linux_distro: centos8
+            linux_image: rockylinux:8
+            builder_suffix: centos8-arm64
+            linux_features: none
             enable_vaapi: n
             arch: arm64
           - name: windows-amd64

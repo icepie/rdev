@@ -226,7 +226,7 @@ if [ "${RDEV_GPU_INSTALL_DEPS:-auto}" != "n" ]; then
     echo "Install X11/DRM/DBus/pkg-config/nasm/yasm build dependencies first, or run in the CI container matrix." >&2
   fi
 fi
-if [ "$(id -u)" -eq 0 ] && ! pkg-config --exists libpulse opus 2>/dev/null; then
+if [ "$FEATURES" != "none" ] && [ "$(id -u)" -eq 0 ] && ! pkg-config --exists libpulse opus 2>/dev/null; then
   if command -v apt-get >/dev/null 2>&1; then
     export DEBIAN_FRONTEND=noninteractive
     apt-get update
@@ -268,11 +268,19 @@ export TMPDIR=${TMPDIR:-/tmp}
 rm -rf "$DIST_DIR"
 mkdir -p "$DIST_DIR"
 
-cargo build \
-  --release \
-  --manifest-path "$CRATE_DIR/Cargo.toml" \
-  --features "$FEATURES" \
-  --target "$TARGET"
+if [ "$FEATURES" = "none" ]; then
+  cargo build \
+    --release \
+    --manifest-path "$CRATE_DIR/Cargo.toml" \
+    --no-default-features \
+    --target "$TARGET"
+else
+  cargo build \
+    --release \
+    --manifest-path "$CRATE_DIR/Cargo.toml" \
+    --features "$FEATURES" \
+    --target "$TARGET"
+fi
 
 cp "$CARGO_TARGET_DIR/$TARGET/release/rdev-client-rs" "$DIST_DIR/rdev-client-rs"
 chmod +x "$DIST_DIR/rdev-client-rs"

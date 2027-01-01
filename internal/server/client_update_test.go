@@ -215,4 +215,18 @@ func TestHandleClientUpdateFlavorSwitching(t *testing.T) {
 	if receivedUpdate == nil || receivedUpdate.UpdateFlavor != "rust" {
 		t.Fatalf("expected UpdateFlavor=rust, got %+v", receivedUpdate)
 	}
+
+	// 5. Musl Linux (OpenWrt/Alpine) only offers "go" flavor
+	openwrtClient := &ClientConn{
+		ID:      "openwrt-1",
+		OS:      "linux",
+		Version: "go/v0.2.205",
+		Telemetry: &deviceTelemetry{
+			profile: &protocol.HostProfile{Arch: "x86_64", OSID: "openwrt", ClientFlavor: "go"},
+		},
+	}
+	gotFlavors := availableClientFlavors(openwrtClient)
+	if len(gotFlavors) != 1 || gotFlavors[0] != "go" {
+		t.Fatalf("openwrt availableClientFlavors = %v, want [go]", gotFlavors)
+	}
 }

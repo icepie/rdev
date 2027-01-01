@@ -187,14 +187,38 @@ static std::string modtime_iso(const FILETIME& ft) {
     return buf;
 }
 
+static std::string select_http_or_ws_base(const std::string& server) {
+    std::string best;
+    int best_prio = 0;
+    size_t pos = 0;
+    while (pos < server.size()) {
+        size_t comma = server.find(',', pos);
+        std::string part = server.substr(pos, comma == std::string::npos ? std::string::npos : comma - pos);
+        pos = (comma == std::string::npos) ? server.size() : comma + 1;
+        size_t b = part.find_first_not_of(" \t\r\n");
+        if (b == std::string::npos) continue;
+        size_t e = part.find_last_not_of(" \t\r\n");
+        part = part.substr(b, e - b + 1);
+        while (!part.empty() && part.back() == '/') part.pop_back();
+        if (part.empty()) continue;
+        std::string lower = part;
+        for (char& c : lower) c = (char)std::tolower((unsigned char)c);
+        int prio = 0;
+        if (lower.rfind("wss://", 0) == 0 || lower.rfind("https://", 0) == 0) prio = 3;
+        else if (lower.rfind("ws://", 0) == 0 || lower.rfind("http://", 0) == 0) prio = 2;
+        else if (lower.rfind("tcp://", 0) == 0 || lower.rfind("kcp://", 0) == 0 || lower.rfind("udp://", 0) == 0) prio = 0;
+        else if (lower.find("://") == std::string::npos) prio = 1;
+        if (prio > best_prio) {
+            best_prio = prio;
+            best = part;
+        }
+    }
+    return best;
+}
+
 static std::string ws_url(const std::string& server, const std::string& path, const std::string& query = {}) {
-    std::string base = server;
-    auto comma = base.find(',');
-    if (comma != std::string::npos) base.resize(comma);
-    size_t begin = base.find_first_not_of(" \t");
-    if (begin == std::string::npos) return {};
-    base.erase(0, begin);
-    while (!base.empty() && base.back() == '/') base.pop_back();
+    std::string base = select_http_or_ws_base(server);
+    if (base.empty()) return {};
     if (base.rfind("http://", 0) == 0) base.replace(0, 7, "ws://");
     else if (base.rfind("https://", 0) == 0) base.replace(0, 8, "wss://");
     else if (base.rfind("ws://", 0) != 0 && base.rfind("wss://", 0) != 0) base = "ws://" + base;
@@ -1658,7 +1682,8 @@ static bool win_http_get(const std::string& url, std::string& out, long& status)
 }
 
 static std::string win_update_base(const std::string& override_url, const std::string& server) {
-    std::string src = override_url.empty() ? server : override_url;
+    std::string src = select_http_or_ws_base(override_url.empty() ? server : override_url);
+    if (src.empty()) return {};
     std::string rest, scheme;
     if (src.rfind("wss://", 0) == 0) { rest = src.substr(6); scheme = "https://"; }
     else if (src.rfind("ws://", 0) == 0) { rest = src.substr(5); scheme = "http://"; }
@@ -1696,12 +1721,56 @@ static void send_update_result(Ws* ws, const std::string& request_id, const std:
                   ",\"message\":\"" + json_escape(message) + "\"}}");
 }
 
-static bool win_replace_self(const std::string& data) {
+static bool win_preflight_binary(const std::wstring& bin_path, std::string& err_out) {
+    std::wstring cmd = L"\"" + bin_path + L"\" --version";
+    std::wstring work_dir = parent_wide(bin_path);
+    STARTUPINFOW si{};
+    si.cb = sizeof(si);
+    PROCESS_INFORMATION pi{};
+    if (!CreateProcessW(nullptr, cmd.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr,
+                        work_dir.empty() ? nullptr : work_dir.c_str(), &si, &pi)) {
+        err_out = "pre-flight spawn failed (err " + std::to_string(GetLastError()) + ")";
+        return false;
+    }
+    DWORD wait_rc = WaitForSingleObject(pi.hProcess, 10000);
+    DWORD exit_code = 1;
+    if (wait_rc == WAIT_OBJECT_0) {
+        GetExitCodeProcess(pi.hProcess, &exit_code);
+    } else {
+        TerminateProcess(pi.hProcess, 1);
+        err_out = "pre-flight check timed out";
+    }
+    CloseHandle(pi.hThread);
+    CloseHandle(pi.hProcess);
+    if (wait_rc == WAIT_OBJECT_0 && exit_code == 0) return true;
+    if (err_out.empty()) err_out = "pre-flight failed (exit " + std::to_string(exit_code) + ")";
+    return false;
+}
+
+static std::wstring win_resolve_install_exe(const std::string& flavor) {
     wchar_t exe[MAX_PATH];
-    if (!GetModuleFileNameW(nullptr, exe, MAX_PATH)) return false;
-    std::wstring base = exe;
-    std::wstring tmp = base + L".rdev-new";
-    std::wstring old = base + L".old";
+    if (!GetModuleFileNameW(nullptr, exe, MAX_PATH)) return {};
+    std::wstring cur = exe;
+    std::wstring lower = cur;
+    for (wchar_t& c : lower) c = towlower(c);
+    if (lower.find(L"\\rdev-run-") != std::wstring::npos || lower.find(L"\\rdev-run.") != std::wstring::npos) {
+        wchar_t local[MAX_PATH] = {0};
+        DWORD n = GetEnvironmentVariableW(L"LOCALAPPDATA", local, MAX_PATH);
+        if (n > 0 && n < MAX_PATH) {
+            std::wstring dir = std::wstring(local) + L"\\rdev";
+            CreateDirectoryW(dir.c_str(), nullptr);
+            dir += L"\\runtime";
+            CreateDirectoryW(dir.c_str(), nullptr);
+            std::string name = flavor.empty() ? "rdev-client.exe" : ("rdev-" + flavor + ".exe");
+            return dir + L"\\" + wide_from_utf8(name);
+        }
+    }
+    return cur;
+}
+
+static bool win_replace_exe_at(const std::wstring& target, const std::string& data) {
+    std::wstring tmp = target + L".rdev-new";
+    std::wstring old = target + L".old";
     HANDLE h = CreateFileW(tmp.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
     if (h == INVALID_HANDLE_VALUE) return false;
     bool ok = true;
@@ -1715,35 +1784,61 @@ static bool win_replace_self(const std::string& data) {
     if (ok) FlushFileBuffers(h);
     CloseHandle(h);
     if (!ok) { DeleteFileW(tmp.c_str()); return false; }
-    DeleteFileW(old.c_str());
-    if (!MoveFileExW(base.c_str(), old.c_str(), MOVEFILE_REPLACE_EXISTING)) {
-        DeleteFileW(tmp.c_str());
-        return false;
+    if (GetFileAttributesW(target.c_str()) != INVALID_FILE_ATTRIBUTES) {
+        DeleteFileW(old.c_str());
+        if (!MoveFileExW(target.c_str(), old.c_str(), MOVEFILE_REPLACE_EXISTING)) {
+            DeleteFileW(tmp.c_str());
+            return false;
+        }
+        if (!MoveFileExW(tmp.c_str(), target.c_str(), MOVEFILE_REPLACE_EXISTING)) {
+            MoveFileExW(old.c_str(), target.c_str(), MOVEFILE_REPLACE_EXISTING);
+            DeleteFileW(tmp.c_str());
+            return false;
+        }
+        return true;
     }
-    if (!MoveFileExW(tmp.c_str(), base.c_str(), MOVEFILE_REPLACE_EXISTING)) {
-        MoveFileExW(old.c_str(), base.c_str(), MOVEFILE_REPLACE_EXISTING);
+    if (!MoveFileExW(tmp.c_str(), target.c_str(), MOVEFILE_REPLACE_EXISTING)) {
         DeleteFileW(tmp.c_str());
         return false;
     }
     return true;
 }
 
-static void win_restart_self() {
-    wchar_t* cmd = _wcsdup(GetCommandLineW());
-    if (cmd) {
-        STARTUPINFOW si{};
-        si.cb = sizeof(si);
-        PROCESS_INFORMATION pi{};
-        if (CreateProcessW(nullptr, cmd, nullptr, nullptr, FALSE, 0, nullptr, nullptr, &si, &pi)) {
-            CloseHandle(pi.hThread);
-            CloseHandle(pi.hProcess);
-        }
-        free(cmd);
+static std::wstring quote_win_arg(const std::string& s) {
+    std::wstring w = wide_from_utf8(s);
+    std::wstring out = L"\"";
+    for (wchar_t c : w) {
+        if (c == L'"') out += L"\\\"";
+        else out.push_back(c);
+    }
+    out += L"\"";
+    return out;
+}
+
+static void win_restart_self(const std::wstring& target_exe, const Runtime& rt, bool flavor_switch) {
+    std::wstring cmdline;
+    if (flavor_switch && !rt.server.empty()) {
+        cmdline = L"\"" + target_exe + L"\" --server " + quote_win_arg(rt.server);
+        if (!rt.client_id.empty()) cmdline += L" --id " + quote_win_arg(rt.client_id);
+        if (!rt.password.empty()) cmdline += L" --password " + quote_win_arg(rt.password);
+        if (!rt.display_name.empty()) cmdline += L" --display-name " + quote_win_arg(rt.display_name);
+        if (!rt.shell.empty()) cmdline += L" --shell " + quote_win_arg(rt.shell);
+    } else {
+        cmdline = GetCommandLineW();
+    }
+    std::wstring mutable_cmd = cmdline;
+    STARTUPINFOW si{};
+    si.cb = sizeof(si);
+    PROCESS_INFORMATION pi{};
+    if (CreateProcessW(nullptr, mutable_cmd.data(), nullptr, nullptr, FALSE, 0, nullptr, nullptr, &si, &pi)) {
+        CloseHandle(pi.hThread);
+        CloseHandle(pi.hProcess);
     }
     ExitProcess(0);
 }
 
-static bool win_extract_rust_zip_and_replace(const std::string& asset, const std::string& zip_data) {
+static bool win_extract_rust_zip_and_replace(const std::string& asset, const std::string& zip_data,
+                                             const std::wstring& target_exe, std::string& err_out) {
     wchar_t temp_root[MAX_PATH];
     if (!GetTempPathW(MAX_PATH, temp_root)) return false;
     std::wstring stage = std::wstring(temp_root) + L"rdev-switch-" + std::to_wstring(GetCurrentProcessId()) + L"-" + std::to_wstring(GetTickCount64());
@@ -1787,7 +1882,7 @@ static bool win_extract_rust_zip_and_replace(const std::string& asset, const std
             CloseHandle(ppi.hThread); CloseHandle(ppi.hProcess);
         }
     }
-    if (exit_code != 0) { cleanup(); return false; }
+    if (exit_code != 0) { err_out = "zip extraction failed"; cleanup(); return false; }
 
     std::string pkg_name = asset;
     if (pkg_name.size() > 4 && pkg_name.substr(pkg_name.size() - 4) == ".zip") {
@@ -1797,12 +1892,12 @@ static bool win_extract_rust_zip_and_replace(const std::string& asset, const std
     std::wstring pkg_dir = stage + L"\\" + wpkg;
     std::wstring bin_path = pkg_dir + L"\\rdev-client-rs.exe";
 
-    wchar_t exe[MAX_PATH];
-    if (!GetModuleFileNameW(nullptr, exe, MAX_PATH)) { cleanup(); return false; }
-    std::wstring exe_dir = exe;
-    size_t slash = exe_dir.find_last_of(L"\\/");
-    if (slash != std::wstring::npos) exe_dir.resize(slash);
+    if (!win_preflight_binary(bin_path, err_out)) {
+        cleanup();
+        return false;
+    }
 
+    std::wstring exe_dir = parent_wide(target_exe);
     WIN32_FIND_DATAW fd{};
     HANDLE hf = FindFirstFileW((pkg_dir + L"\\*.dll").c_str(), &fd);
     if (hf != INVALID_HANDLE_VALUE) {
@@ -1832,7 +1927,26 @@ static bool win_extract_rust_zip_and_replace(const std::string& asset, const std
     }
     CloseHandle(hb);
     cleanup();
-    return ok && win_replace_self(bin_bytes);
+    return ok && win_replace_exe_at(target_exe, bin_bytes);
+}
+
+static bool win_preflight_raw_exe(const std::string& data, std::string& err_out) {
+    wchar_t temp_root[MAX_PATH];
+    if (!GetTempPathW(MAX_PATH, temp_root)) return true;
+    std::wstring path = std::wstring(temp_root) + L"rdev-pf-" + std::to_wstring(GetCurrentProcessId()) + L"-" + std::to_wstring(GetTickCount64()) + L".exe";
+    HANDLE h = CreateFileW(path.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (h == INVALID_HANDLE_VALUE) return true;
+    size_t off = 0;
+    while (off < data.size()) {
+        DWORD wrote = 0;
+        DWORD want = (DWORD)std::min<size_t>(data.size() - off, 1 << 20);
+        if (!WriteFile(h, data.data() + off, want, &wrote, nullptr) || wrote == 0) break;
+        off += wrote;
+    }
+    CloseHandle(h);
+    bool ok = win_preflight_binary(path, err_out);
+    DeleteFileW(path.c_str());
+    return ok;
 }
 
 static void perform_client_update(Runtime& rt, Ws* ws, const std::string& request_id,
@@ -1923,16 +2037,28 @@ static void perform_client_update(Runtime& rt, Ws* ws, const std::string& reques
         send_update_result(ws, request_id, "error", tag, "signature verification failed", flavor);
         return;
     }
-    bool replaced = is_archive ? win_extract_rust_zip_and_replace(asset, data) : win_replace_self(data);
+    std::wstring target_exe = win_resolve_install_exe(flavor);
+    if (target_exe.empty()) {
+        send_update_result(ws, request_id, "error", tag, "failed to resolve executable path", flavor);
+        return;
+    }
+    std::string pf_err;
+    bool replaced = false;
+    if (is_archive) {
+        replaced = win_extract_rust_zip_and_replace(asset, data, target_exe, pf_err);
+    } else if (win_preflight_raw_exe(data, pf_err)) {
+        replaced = win_replace_exe_at(target_exe, data);
+    }
     if (!replaced) {
-        send_update_result(ws, request_id, "error", tag, "failed to replace executable", flavor);
+        send_update_result(ws, request_id, "error", tag,
+                           pf_err.empty() ? "failed to replace executable" : pf_err, flavor);
         return;
     }
     std::string ok_msg = flavor_switch ? ("switched client to " + flavor + " (" + tag + "), restarting")
                                        : "update applied, restarting client";
     send_update_result(ws, request_id, "updating", tag, ok_msg, flavor);
-    Sleep(300);
-    win_restart_self();
+    Sleep(500);
+    win_restart_self(target_exe, rt, flavor_switch);
 }
 
 static void handle_client_update(Runtime& rt, Ws* ws, const tv::JsonVal& root) {
@@ -2200,7 +2326,7 @@ int main(int argc, char** argv) {
         else if (a == "--update-interval") { std::string v; next(v); }
         else if (a == "--no-gui" || a == "--gui" || a == "--no-auto-update" ||
                  a == "--no-desktop" || a == "--no-airhand" || a == "--no-gpu-desktop-tunnel") {}
-        else if (a == "--instance-id" || a == "--gpu-desktop-local" || a == "--airhand-local" ||
+        else if (a == "--ssh-port" || a == "--instance-id" || a == "--gpu-desktop-local" || a == "--airhand-local" ||
                  a == "--airhand-quic-port" || a == "--gpu-desktop-mediafoundation" ||
                  a == "--gpu-desktop-nvenc" || a == "--gpu-desktop-windows-capture-source") {
             std::string v; next(v);
@@ -2210,7 +2336,7 @@ int main(int argc, char** argv) {
         else if (a.rfind("--display-name=", 0) == 0) rt.display_name = a.substr(15);
         else if (a.rfind("--password=", 0) == 0) rt.password = a.substr(11);
         else if (a.rfind("--shell=", 0) == 0) shell_arg = a.substr(8);
-        else if (a.rfind("--gpu-desktop-", 0) == 0 || a.rfind("--airhand-", 0) == 0) {}
+        else if (a.rfind("--ssh-port=", 0) == 0 || a.rfind("--gpu-desktop-", 0) == 0 || a.rfind("--airhand-", 0) == 0) {}
         else { std::fprintf(stderr, "Unknown option: %s\n", a.c_str()); return 1; }
     }
     if (rt.server.empty()) rt.server = env_str("RDEV_SERVER");

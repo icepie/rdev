@@ -19,8 +19,6 @@ import (
 	"strings"
 	"sync"
 	"time"
-
-	"github.com/minio/selfupdate"
 )
 
 const repo = "icepie/rdev"
@@ -72,6 +70,7 @@ type ApplyResult struct {
 	CurrentVersion string
 	TargetVersion  string
 	TargetFlavor   string
+	ExecutablePath string
 	Updated        bool
 	Message        string
 }
@@ -152,6 +151,79 @@ func SupportsSelfUpdate(version string) bool {
 // RestartSelf re-executes the current binary with its original arguments.
 func RestartSelf() error {
 	return restartSelf()
+}
+
+// RestartWithArgs re-executes exePath (or the resolved self executable if
+// empty) with the provided arguments.
+func RestartWithArgs(exePath string, args []string) error {
+	return restartWithArgs(exePath, args)
+}
+
+func isTempRunnerPath(p string) bool {
+	lower := strings.ToLower(filepath.Clean(p))
+	return strings.Contains(lower, string(os.PathSeparator)+"rdev-run-") ||
+		strings.Contains(lower, string(os.PathSeparator)+"rdev-run.")
+}
+
+func persistentFallbackExePath(flavor string) (string, error) {
+	baseName := "rdev-client"
+	if runtime.GOOS == "windows" {
+		baseName += ".exe"
+	}
+	var candidates []string
+	if runtime.GOOS == "windows" {
+		if local := strings.TrimSpace(os.Getenv("LOCALAPPDATA")); local != "" {
+			candidates = append(candidates, filepath.Join(local, "rdev", "runtime"))
+		}
+		if home, err := os.UserHomeDir(); err == nil && home != "" {
+			candidates = append(candidates, filepath.Join(home, ".rdev", "runtime"))
+		}
+	} else {
+		if xdg := strings.TrimSpace(os.Getenv("XDG_DATA_HOME")); xdg != "" {
+			candidates = append(candidates, filepath.Join(xdg, "rdev", "bin"))
+		}
+		if home, err := os.UserHomeDir(); err == nil && home != "" {
+			candidates = append(candidates,
+				filepath.Join(home, ".local", "share", "rdev", "bin"),
+				filepath.Join(home, ".cache", "rdev", "bin"),
+			)
+		}
+	}
+	for _, dir := range candidates {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			continue
+		}
+		if runtime.GOOS == "windows" {
+			// Use a stable subdirectory per flavor or pid-free slot; rename works if unused.
+			name := baseName
+			if flavor != "" {
+				name = fmt.Sprintf("rdev-%s.exe", flavor)
+			}
+			return filepath.Join(dir, name), nil
+		}
+		return filepath.Join(dir, baseName), nil
+	}
+	return "", errors.New("no writable persistent runtime directory available for update")
+}
+
+// resolveInstallExecutable determines where the updated or switched binary
+// should be installed. On Windows, temp runner directories (run.ps1's
+// rdev-run-*) are cleaned up when the parent exits, so we relocate into a
+// persistent user directory. On Unix, if OS temp cleanup deleted the running
+// binary out from under us, we recover by installing into a persistent dir.
+func resolveInstallExecutable(flavor string) (string, error) {
+	exe, err := resolveSelfExecutable()
+	if err == nil {
+		if runtime.GOOS == "windows" && isTempRunnerPath(exe) {
+			if fallback, fbErr := persistentFallbackExePath(flavor); fbErr == nil {
+				return fallback, nil
+			}
+		}
+		return exe, nil
+	}
+	// Original binary was unlinked (e.g. macOS/Linux /tmp periodic cleanup).
+	// Recover cleanly by installing into a persistent user-writable path.
+	return persistentFallbackExePath(flavor)
 }
 
 type releaseInfo struct {
@@ -288,7 +360,7 @@ func CheckAndApplyWithOptions(ctx context.Context, cfg Config, opts Options) (Ap
 	}
 	defer applyMu.Unlock()
 
-	spec, err := resolveTargetAsset(cfg.App, opts.TargetFlavor)
+	specs, err := resolveTargetAssets(cfg.App, opts.TargetFlavor)
 	if err != nil {
 		return ApplyResult{
 			Status:         "unsupported",
@@ -297,120 +369,172 @@ func CheckAndApplyWithOptions(ctx context.Context, cfg Config, opts Options) (Ap
 			Message:        err.Error(),
 		}, nil
 	}
-	assetName := spec.assetName
 
-	var (
-		targetTag string
-		data      []byte
-		sigData   []byte
-	)
-
-	if baseURL := normalizeServerBaseURL(opts.ServerBaseURL); baseURL != "" {
-		targetTag, data, sigData, err = fetchSignedAssetFromServer(ctx, baseURL, assetName, current, opts.TargetVersion, spec.flavorSwitch)
-		if err == nil && data == nil {
-			return ApplyResult{
-				Status:         "up_to_date",
-				CurrentVersion: "v" + current,
-				TargetVersion:  targetTag,
-				TargetFlavor:   spec.targetFlavor,
-				Message:        "already on latest version",
-			}, nil
-		}
-		if err != nil && opts.ServerOnly {
-			return ApplyResult{
-				Status:         "error",
-				CurrentVersion: "v" + current,
-				TargetFlavor:   spec.targetFlavor,
-				Message:        err.Error(),
-			}, fmt.Errorf("server update (%s): %w", baseURL, err)
-		}
-	} else if opts.ServerOnly {
+	baseURL := normalizeServerBaseURL(opts.ServerBaseURL)
+	if baseURL == "" && opts.ServerOnly {
 		return ApplyResult{
 			Status:         "error",
 			CurrentVersion: "v" + current,
-			TargetFlavor:   spec.targetFlavor,
+			TargetFlavor:   specs[0].targetFlavor,
 			Message:        "server-hosted updates enabled, waiting for server URL",
 		}, errors.New("server-hosted updates enabled, waiting for server URL")
 	}
 
-	if data == nil {
-		var ghErr error
-		targetTag, data, sigData, ghErr = fetchSignedAssetFromGitHub(ctx, assetName, current, spec.flavorSwitch)
-		if ghErr != nil {
-			if err != nil {
-				return ApplyResult{Status: "error", CurrentVersion: "v" + current, TargetFlavor: spec.targetFlavor, Message: ghErr.Error()}, fmt.Errorf("server proxy: %v; github: %w", err, ghErr)
+	var (
+		selectedSpec targetAssetSpec
+		targetTag    string
+		selectedData []byte
+		stagedArch   *stagedRustArchive
+		lastErr      error
+		preflightErr error
+	)
+
+	for _, spec := range specs {
+		assetName := spec.assetName
+		var (
+			tag     string
+			data    []byte
+			sigData []byte
+			srvErr  error
+		)
+		if baseURL != "" {
+			tag, data, sigData, srvErr = fetchSignedAssetFromServer(ctx, baseURL, assetName, current, opts.TargetVersion, spec.flavorSwitch)
+			if srvErr == nil && data == nil {
+				return ApplyResult{
+					Status:         "up_to_date",
+					CurrentVersion: "v" + current,
+					TargetVersion:  tag,
+					TargetFlavor:   spec.targetFlavor,
+					Message:        "already on latest version",
+				}, nil
 			}
-			return ApplyResult{Status: "error", CurrentVersion: "v" + current, TargetFlavor: spec.targetFlavor, Message: ghErr.Error()}, ghErr
+			if srvErr != nil && opts.ServerOnly {
+				lastErr = fmt.Errorf("server update (%s) %s: %w", baseURL, assetName, srvErr)
+				continue
+			}
 		}
 		if data == nil {
-			return ApplyResult{
-				Status:         "up_to_date",
-				CurrentVersion: "v" + current,
-				TargetVersion:  targetTag,
-				TargetFlavor:   spec.targetFlavor,
-				Message:        "already on latest version",
-			}, nil
+			var ghErr error
+			tag, data, sigData, ghErr = fetchSignedAssetFromGitHub(ctx, assetName, current, spec.flavorSwitch)
+			if ghErr != nil {
+				if srvErr != nil {
+					lastErr = fmt.Errorf("server proxy: %v; github: %w", srvErr, ghErr)
+				} else {
+					lastErr = ghErr
+				}
+				continue
+			}
+			if data == nil {
+				return ApplyResult{
+					Status:         "up_to_date",
+					CurrentVersion: "v" + current,
+					TargetVersion:  tag,
+					TargetFlavor:   spec.targetFlavor,
+					Message:        "already on latest version",
+				}, nil
+			}
 		}
+
+		// Security: every download path (server proxy, third-party mirrors, direct
+		// GitHub) is untrusted until verified against the embedded ed25519 key.
+		if err := verifyAssetSignature(updatePublicKey, data, sigData); err != nil {
+			return ApplyResult{
+				Status:         "error",
+				CurrentVersion: "v" + current,
+				TargetVersion:  tag,
+				TargetFlavor:   spec.targetFlavor,
+				Message:        err.Error(),
+			}, fmt.Errorf("release %s asset %s rejected: %w", tag, assetName, err)
+		}
+
+		// Reliability: pre-flight the staged binary (--version) in a temp dir
+		// BEFORE touching the running executable, so missing shared libraries
+		// or ABI mismatches fall back cleanly or keep the current client online.
+		if spec.isArchive {
+			staged, pfErr := stageAndPreflightRustArchive(ctx, assetName, data)
+			if pfErr != nil {
+				preflightErr = fmt.Errorf("%s: %w", assetName, pfErr)
+				lastErr = preflightErr
+				continue
+			}
+			stagedArch = staged
+		} else {
+			if pfErr := stageAndPreflightBinary(ctx, assetName, data); pfErr != nil {
+				preflightErr = fmt.Errorf("%s: %w", assetName, pfErr)
+				lastErr = preflightErr
+				continue
+			}
+			selectedData = data
+		}
+		selectedSpec = spec
+		targetTag = tag
+		break
 	}
 
-	// Security: every download path (server proxy, third-party mirrors, direct
-	// GitHub) is untrusted until verified against the embedded ed25519 key.
-	if err := verifyAssetSignature(updatePublicKey, data, sigData); err != nil {
+	if stagedArch == nil && len(selectedData) == 0 {
+		finalErr := preflightErr
+		if finalErr == nil {
+			finalErr = lastErr
+		}
+		if finalErr == nil {
+			finalErr = errors.New("no compatible release asset found")
+		}
 		return ApplyResult{
 			Status:         "error",
 			CurrentVersion: "v" + current,
 			TargetVersion:  targetTag,
-			TargetFlavor:   spec.targetFlavor,
-			Message:        err.Error(),
-		}, fmt.Errorf("release %s asset %s rejected: %w", targetTag, assetName, err)
+			TargetFlavor:   specs[0].targetFlavor,
+			Message:        finalErr.Error(),
+		}, finalErr
 	}
-	targetExe, err := resolveSelfExecutable()
+	if stagedArch != nil {
+		defer stagedArch.cleanup()
+	}
+
+	targetExe, err := resolveInstallExecutable(selectedSpec.targetFlavor)
 	if err != nil {
 		return ApplyResult{
 			Status:         "error",
 			CurrentVersion: "v" + current,
 			TargetVersion:  targetTag,
-			TargetFlavor:   spec.targetFlavor,
+			TargetFlavor:   selectedSpec.targetFlavor,
 			Message:        err.Error(),
 		}, fmt.Errorf("resolve executable path: %w", err)
 	}
-	if spec.isArchive {
-		if err := applyExtractedRustArchive(assetName, data, targetExe); err != nil {
+	if stagedArch != nil {
+		if err := installStagedRustArchive(stagedArch, targetExe); err != nil {
 			return ApplyResult{
 				Status:         "error",
 				CurrentVersion: "v" + current,
 				TargetVersion:  targetTag,
-				TargetFlavor:   spec.targetFlavor,
+				TargetFlavor:   selectedSpec.targetFlavor,
 				Message:        err.Error(),
 			}, err
 		}
-	} else if err := selfupdate.Apply(bytes.NewReader(data), selfupdate.Options{TargetPath: targetExe}); err != nil {
-		if rollbackErr := selfupdate.RollbackError(err); rollbackErr != nil {
-			return ApplyResult{
-				Status:         "error",
-				CurrentVersion: "v" + current,
-				TargetVersion:  targetTag,
-				TargetFlavor:   spec.targetFlavor,
-				Message:        err.Error(),
-			}, fmt.Errorf("apply update failed: %w; rollback failed: %v", err, rollbackErr)
-		}
+	} else if err := installBinaryFile(selectedData, targetExe); err != nil {
 		return ApplyResult{
 			Status:         "error",
 			CurrentVersion: "v" + current,
 			TargetVersion:  targetTag,
-			TargetFlavor:   spec.targetFlavor,
+			TargetFlavor:   selectedSpec.targetFlavor,
 			Message:        err.Error(),
 		}, err
 	}
+	initialExecutable = targetExe
 	msg := "update applied, restarting client"
-	if spec.flavorSwitch {
-		msg = fmt.Sprintf("switched client to %s (%s), restarting", spec.targetFlavor, targetTag)
+	if selectedSpec.flavorSwitch {
+		if strings.Contains(selectedSpec.assetName, "-headless") {
+			msg = fmt.Sprintf("switched client to %s headless (%s), restarting", selectedSpec.targetFlavor, targetTag)
+		} else {
+			msg = fmt.Sprintf("switched client to %s (%s), restarting", selectedSpec.targetFlavor, targetTag)
+		}
 	}
 	return ApplyResult{
 		Status:         "updating",
 		CurrentVersion: "v" + current,
 		TargetVersion:  targetTag,
-		TargetFlavor:   spec.targetFlavor,
+		TargetFlavor:   selectedSpec.targetFlavor,
+		ExecutablePath: targetExe,
 		Updated:        true,
 		Message:        msg,
 	}, nil

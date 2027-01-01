@@ -682,12 +682,15 @@ static int cmd_up(int argc, char **argv, bool rdev_command) {
                    strcmp(argv[i], "--no-gpu-desktop-tunnel") == 0 || strcmp(argv[i], "--gpu-desktop-wayland") == 0 ||
                    strcmp(argv[i], "--gpu-desktop-kms") == 0 || strcmp(argv[i], "--gpu-desktop-nvfbc") == 0) {
             /* Accepted for CLI compatibility when switching from Rust clients. */
-        } else if ((strcmp(argv[i], "--instance-id") == 0 || strcmp(argv[i], "--gpu-desktop-local") == 0 ||
+        } else if ((strcmp(argv[i], "--ssh-port") == 0 || strcmp(argv[i], "--instance-id") == 0 ||
+                    strcmp(argv[i], "--gpu-desktop-local") == 0 ||
                     strcmp(argv[i], "--airhand-local") == 0 || strcmp(argv[i], "--airhand-quic-port") == 0 ||
                     strcmp(argv[i], "--gpu-desktop-kms-device") == 0 || strcmp(argv[i], "--gpu-desktop-vaapi") == 0 ||
                     strcmp(argv[i], "--gpu-desktop-nvenc") == 0 || strcmp(argv[i], "--gpu-desktop-vulkan-video") == 0) &&
                    i + 1 < argc) {
             ++i;
+        } else if (strncmp(argv[i], "--ssh-port=", 11) == 0) {
+            /* Ignore Go compatibility flag. */
         } else if (strncmp(argv[i], "--server=", 9) == 0) {
             rdev_server = argv[i] + 9;
         } else if (strncmp(argv[i], "--id=", 5) == 0) {

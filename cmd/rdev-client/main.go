@@ -97,6 +97,8 @@ func main() {
 			}
 		case "--no-gui":
 			// Retained as a compatibility no-op for existing scripts and services.
+		case "--ssh-port", "--local-addr", "--local-key", "--instance-id":
+			_, _ = nextVal()
 		case "--version", "-v":
 			fmt.Println(version)
 			os.Exit(0)

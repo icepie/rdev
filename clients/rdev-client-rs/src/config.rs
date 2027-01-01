@@ -66,6 +66,14 @@ pub struct Args {
     )]
     pub reconnect_delay: std::time::Duration,
 
+    /// Retained for CLI compatibility when switching from Linux NX (`rdev ...`).
+    #[arg(hide = true)]
+    pub compat_subcommand: Option<String>,
+
+    /// Retained for CLI compatibility when switching from Go clients.
+    #[arg(long = "ssh-port", hide = true)]
+    pub ssh_port: Option<String>,
+
     /// Retained for CLI compatibility when switching from Go or NX clients.
     #[arg(long = "reconnect-max", env = "RDEV_RECONNECT_MAX", hide = true)]
     pub reconnect_max: Option<String>,
@@ -81,6 +89,10 @@ pub struct Args {
     /// Retained for CLI compatibility when switching from NX clients.
     #[arg(long = "insecure-tls", hide = true)]
     pub insecure_tls: bool,
+
+    /// Retained as a compatibility no-op for existing scripts and services.
+    #[arg(long = "gui", hide = true)]
+    pub gui: bool,
 
     #[arg(long = "no-auto-update", env = "RDEV_NO_AUTO_UPDATE")]
     pub no_auto_update: bool,

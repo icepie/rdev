@@ -5,6 +5,12 @@ import (
 	"archive/zip"
 	"bytes"
 	"compress/gzip"
+	"context"
+	"crypto/ed25519"
+	"crypto/rand"
+	"encoding/base64"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -166,4 +172,153 @@ func TestApplyExtractedRustArchiveTarGzAndZip(t *testing.T) {
 			t.Fatalf("expected path traversal rejection, got %v", err)
 		}
 	})
+}
+
+func TestLinuxRustFallbackChainEndsInHeadless(t *testing.T) {
+	suffixes, err := linuxRustAssetSuffixes("amd64", linuxLibcInfo{major: 2, minor: 36, known: true})
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	want := []string{"-debian12", "-debian11", "-centos8", "-centos7", "-headless"}
+	if strings.Join(suffixes, ",") != strings.Join(want, ",") {
+		t.Fatalf("suffixes = %v, want %v", suffixes, want)
+	}
+	armSuffixes, err := linuxRustAssetSuffixes("arm64", linuxLibcInfo{major: 2, minor: 41, known: true})
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	wantArm := []string{"", "-debian12", "-debian11", "-centos8", "-headless"}
+	if strings.Join(armSuffixes, ",") != strings.Join(wantArm, ",") {
+		t.Fatalf("arm suffixes = %v, want %v", armSuffixes, wantArm)
+	}
+}
+
+func TestPreflightFailurePreventsOverwriteAndFallsBackToHeadless(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("linux-specific fallback test")
+	}
+
+	makeTarGz := func(pkgDir, script string) []byte {
+		var buf bytes.Buffer
+		gz := gzip.NewWriter(&buf)
+		tw := tar.NewWriter(gz)
+		hdr := &tar.Header{
+			Name:     pkgDir + "/rdev-client-rs",
+			Mode:     0o755,
+			Size:     int64(len(script)),
+			Typeflag: tar.TypeReg,
+		}
+		if err := tw.WriteHeader(hdr); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := tw.Write([]byte(script)); err != nil {
+			t.Fatal(err)
+		}
+		_ = tw.Close()
+		_ = gz.Close()
+		return buf.Bytes()
+	}
+
+	pub, priv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	origPub := updatePublicKey
+	origLibc := detectLinuxLibc
+	origExe := initialExecutable
+	defer func() {
+		updatePublicKey = origPub
+		detectLinuxLibc = origLibc
+		initialExecutable = origExe
+	}()
+	updatePublicKey = pub
+	detectLinuxLibc = func() linuxLibcInfo { return linuxLibcInfo{major: 2, minor: 36, known: true} }
+
+	dir := t.TempDir()
+	fakeExe := filepath.Join(dir, "rdev-client")
+	if err := os.WriteFile(fakeExe, []byte("original-go-binary"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	initialExecutable = fakeExe
+
+	arch := runtime.GOARCH
+	brokenAsset := "rdev-client-rs-linux-" + arch + "-debian12.tar.gz"
+	headlessAsset := "rdev-client-rs-linux-" + arch + "-headless.tar.gz"
+	brokenTar := makeTarGz(packageDirName(brokenAsset), "#!/bin/sh\necho 'error while loading shared libraries: libX11.so.6' >&2\nexit 127\n")
+	goodTar := makeTarGz(packageDirName(headlessAsset), "#!/bin/sh\necho 'v0.2.205'\nexit 0\n")
+
+	sign := func(b []byte) []byte {
+		return []byte(base64.StdEncoding.EncodeToString(ed25519.Sign(priv, b)))
+	}
+
+	serveHeadless := false
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/release/latest":
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"tag":"v0.2.205"}`))
+		case "/download-release-proxy":
+			asset := r.URL.Query().Get("asset")
+			switch asset {
+			case brokenAsset:
+				_, _ = w.Write(brokenTar)
+			case brokenAsset + ".sig":
+				_, _ = w.Write(sign(brokenTar))
+			case headlessAsset:
+				if !serveHeadless {
+					http.NotFound(w, r)
+					return
+				}
+				_, _ = w.Write(goodTar)
+			case headlessAsset + ".sig":
+				if !serveHeadless {
+					http.NotFound(w, r)
+					return
+				}
+				_, _ = w.Write(sign(goodTar))
+			default:
+				http.NotFound(w, r)
+			}
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	// Case 1: only broken desktop asset exists -> preflight fails, original exe UNTOUCHED!
+	res, err := CheckAndApplyWithOptions(context.Background(), Config{App: "client", Version: "0.2.204"}, Options{
+		TargetVersion: "v0.2.205",
+		TargetFlavor:  "rust",
+		ServerBaseURL: srv.URL,
+		ServerOnly:    true,
+	})
+	if err == nil || res.Updated {
+		t.Fatalf("expected preflight failure, got res=%+v err=%v", res, err)
+	}
+	if !strings.Contains(err.Error(), "libX11.so.6") {
+		t.Fatalf("expected stderr error mentioning libX11.so.6, got: %v", err)
+	}
+	got, _ := os.ReadFile(fakeExe)
+	if string(got) != "original-go-binary" {
+		t.Fatalf("original executable was modified after preflight failure: %q", string(got))
+	}
+
+	// Case 2: headless asset also exists -> skips broken desktop build and installs headless!
+	serveHeadless = true
+	res, err = CheckAndApplyWithOptions(context.Background(), Config{App: "client", Version: "0.2.204"}, Options{
+		TargetVersion: "v0.2.205",
+		TargetFlavor:  "rust",
+		ServerBaseURL: srv.URL,
+		ServerOnly:    true,
+	})
+	if err != nil || !res.Updated {
+		t.Fatalf("expected headless fallback to succeed, got res=%+v err=%v", res, err)
+	}
+	if !strings.Contains(res.Message, "headless") {
+		t.Fatalf("expected headless note in message, got %q", res.Message)
+	}
+	got, _ = os.ReadFile(fakeExe)
+	if !strings.Contains(string(got), "v0.2.205") {
+		t.Fatalf("expected headless script installed, got %q", string(got))
+	}
 }

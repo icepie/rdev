@@ -949,14 +949,38 @@ final class Client {
         }
     }
 
+    func selectHTTPOrWSBase(_ raw: String) -> String? {
+        var best: String? = nil
+        var bestPrio = 0
+        for rawPart in raw.split(separator: ",") {
+            var part = rawPart.trimmingCharacters(in: .whitespacesAndNewlines)
+            if part.isEmpty { continue }
+            while part.hasSuffix("/") { part.removeLast() }
+            let lower = part.lowercased()
+            let prio: Int
+            if lower.hasPrefix("wss://") || lower.hasPrefix("https://") { prio = 3 }
+            else if lower.hasPrefix("ws://") || lower.hasPrefix("http://") { prio = 2 }
+            else if lower.hasPrefix("tcp://") || lower.hasPrefix("kcp://") || lower.hasPrefix("udp://") { prio = 0 }
+            else if !lower.contains("://") { prio = 1 }
+            else { prio = 0 }
+            if prio > bestPrio {
+                bestPrio = prio
+                best = part
+            }
+        }
+        return best
+    }
+
     func updateBaseURL(_ override: String?) -> String? {
-        let src = (override?.isEmpty == false ? override! : server).trimmingCharacters(in: .whitespacesAndNewlines)
+        let raw = (override?.isEmpty == false ? override! : server).trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let src = selectHTTPOrWSBase(raw) else { return nil }
+        let lower = src.lowercased()
         var rest: String
         var scheme: String
-        if src.hasPrefix("wss://") { rest = String(src.dropFirst(6)); scheme = "https://" }
-        else if src.hasPrefix("ws://") { rest = String(src.dropFirst(5)); scheme = "http://" }
-        else if src.hasPrefix("https://") { rest = String(src.dropFirst(8)); scheme = "https://" }
-        else if src.hasPrefix("http://") { rest = String(src.dropFirst(7)); scheme = "http://" }
+        if lower.hasPrefix("wss://") { rest = String(src.dropFirst(6)); scheme = "https://" }
+        else if lower.hasPrefix("ws://") { rest = String(src.dropFirst(5)); scheme = "http://" }
+        else if lower.hasPrefix("https://") { rest = String(src.dropFirst(8)); scheme = "https://" }
+        else if lower.hasPrefix("http://") { rest = String(src.dropFirst(7)); scheme = "http://" }
         else { return nil }
         if let slash = rest.firstIndex(where: { $0 == "/" || $0 == "?" }) { rest = String(rest[..<slash]) }
         return rest.isEmpty ? nil : scheme + rest
@@ -994,6 +1018,58 @@ final class Client {
     func sendUpdateResult(_ ws: WS, _ requestID: String, _ status: String, _ target: String, _ message: String, _ flavor: String = "") {
         let flavorField = flavor.isEmpty ? "" : ",\"targetFlavor\":\"\(jsonEscape(flavor))\""
         sendText(ws, "{\"type\":\"client_update_result\",\"requestId\":\"\(jsonEscape(requestID))\",\"clientUpdateResult\":{\"status\":\"\(jsonEscape(status))\",\"currentVersion\":\"\(jsonEscape(VERSION))\",\"targetVersion\":\"\(jsonEscape(target))\"\(flavorField),\"message\":\"\(jsonEscape(message))\"}}")
+    }
+
+    func preflightBinary(_ binURL: URL) -> String? {
+        let proc = Process()
+        proc.executableURL = binURL
+        proc.arguments = ["--version"]
+        proc.currentDirectoryURL = binURL.deletingLastPathComponent()
+        let pipe = Pipe()
+        proc.standardOutput = pipe
+        proc.standardError = pipe
+        do {
+            try proc.run()
+        } catch {
+            return "pre-flight spawn failed: \(error.localizedDescription)"
+        }
+        let deadline = Date().addingTimeInterval(10)
+        while proc.isRunning && Date() < deadline {
+            usleep(50_000)
+        }
+        if proc.isRunning {
+            proc.terminate()
+            return "pre-flight check timed out"
+        }
+        let outData = pipe.fileHandleForReading.readDataToEndOfFile()
+        if proc.terminationStatus == 0 { return nil }
+        let text = String(data: outData, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if !text.isEmpty {
+            return "pre-flight failed (exit \(proc.terminationStatus)): \(String(text.prefix(240)))"
+        }
+        return "pre-flight failed (exit \(proc.terminationStatus))"
+    }
+
+    func resolveInstallExecutablePath() -> URL {
+        let fm = FileManager.default
+        let current = URL(fileURLWithPath: CommandLine.arguments[0]).resolvingSymlinksInPath()
+        if fm.fileExists(atPath: current.path), fm.isWritableFile(atPath: current.deletingLastPathComponent().path) {
+            return current
+        }
+        let support = fm.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
+            ?? fm.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support")
+        let dir = support.appendingPathComponent("rdev/bin")
+        try? fm.createDirectory(at: dir, withIntermediateDirectories: true)
+        return dir.appendingPathComponent("rdev-client")
+    }
+
+    func canonicalRestartArgs(_ exePath: String) -> [String] {
+        var out = [exePath, "--server", server]
+        if !clientID.isEmpty { out += ["--id", clientID] }
+        if !password.isEmpty { out += ["--password", password] }
+        if !displayName.isEmpty { out += ["--display-name", displayName] }
+        if !shell.isEmpty { out += ["--shell", shell] }
+        return out
     }
 
     func handleClientUpdate(_ ws: WS, _ root: [String: Any]) {
@@ -1066,15 +1142,17 @@ final class Client {
                 self.sendUpdateResult(ws, requestID, "error", tag, "signature verification failed", flavor)
                 return
             }
-            let exeURL = URL(fileURLWithPath: CommandLine.arguments[0]).resolvingSymlinksInPath()
+            let fm = FileManager.default
+            let stageDir = fm.temporaryDirectory.appendingPathComponent("rdev-switch-\(UUID().uuidString)")
+            defer { try? fm.removeItem(at: stageDir) }
+            let exeURL = self.resolveInstallExecutablePath()
             let exe = exeURL.path
             let tmp = exe + ".rdev-new"
             do {
+                try fm.createDirectory(at: stageDir, withIntermediateDirectories: true)
+                let binData: Data
+                var frameworksSrc: URL? = nil
                 if isArchive {
-                    let fm = FileManager.default
-                    let stageDir = fm.temporaryDirectory.appendingPathComponent("rdev-switch-\(UUID().uuidString)")
-                    try fm.createDirectory(at: stageDir, withIntermediateDirectories: true)
-                    defer { try? fm.removeItem(at: stageDir) }
                     let archiveURL = stageDir.appendingPathComponent(asset)
                     try data.write(to: archiveURL, options: .atomic)
                     let proc = Process()
@@ -1087,28 +1165,42 @@ final class Client {
                     let pkgDir = stageDir.appendingPathComponent(pkgDirName)
                     let binURL = pkgDir.appendingPathComponent("rdev-client-rs")
                     guard fm.fileExists(atPath: binURL.path) else { throw NSError(domain: "update", code: 3) }
-                    let frameworksSrc = pkgDir.appendingPathComponent("Frameworks")
-                    if fm.fileExists(atPath: frameworksSrc.path) {
-                        let frameworksDst = exeURL.deletingLastPathComponent().appendingPathComponent("Frameworks")
-                        try? fm.removeItem(at: frameworksDst)
-                        try? fm.copyItem(at: frameworksSrc, to: frameworksDst)
+                    _ = chmod(binURL.path, 0o755)
+                    if let pfErr = self.preflightBinary(binURL) {
+                        self.sendUpdateResult(ws, requestID, "error", tag, pfErr, flavor)
+                        return
                     }
-                    let binData = try Data(contentsOf: binURL)
-                    try binData.write(to: URL(fileURLWithPath: tmp), options: .atomic)
+                    let fw = pkgDir.appendingPathComponent("Frameworks")
+                    if fm.fileExists(atPath: fw.path) { frameworksSrc = fw }
+                    binData = try Data(contentsOf: binURL)
                 } else {
-                    try data.write(to: URL(fileURLWithPath: tmp), options: .atomic)
+                    let stagedBin = stageDir.appendingPathComponent("rdev-candidate")
+                    try data.write(to: stagedBin, options: .atomic)
+                    _ = chmod(stagedBin.path, 0o755)
+                    if let pfErr = self.preflightBinary(stagedBin) {
+                        self.sendUpdateResult(ws, requestID, "error", tag, pfErr, flavor)
+                        return
+                    }
+                    binData = data
                 }
+                if let fw = frameworksSrc {
+                    let frameworksDst = exeURL.deletingLastPathComponent().appendingPathComponent("Frameworks")
+                    try? fm.removeItem(at: frameworksDst)
+                    try? fm.copyItem(at: fw, to: frameworksDst)
+                }
+                try binData.write(to: URL(fileURLWithPath: tmp), options: .atomic)
                 _ = chmod(tmp, 0o755)
                 if rename(tmp, exe) != 0 { throw NSError(domain: "update", code: 1) }
             } catch {
-                try? FileManager.default.removeItem(atPath: tmp)
-                self.sendUpdateResult(ws, requestID, "error", tag, "failed to replace executable", flavor)
+                try? fm.removeItem(atPath: tmp)
+                self.sendUpdateResult(ws, requestID, "error", tag, "failed to replace executable: \(error.localizedDescription)", flavor)
                 return
             }
             let okMsg = flavorSwitch ? "switched client to \(flavor) (\(tag)), restarting" : "update applied, restarting client"
             self.sendUpdateResult(ws, requestID, "updating", tag, okMsg, flavor)
-            try? await Task.sleep(nanoseconds: 300_000_000)
-            var argv: [UnsafeMutablePointer<CChar>?] = CommandLine.arguments.map { strdup($0) }
+            try? await Task.sleep(nanoseconds: 500_000_000)
+            let rawArgs = flavorSwitch ? self.canonicalRestartArgs(exe) : ([exe] + Array(CommandLine.arguments.dropFirst()))
+            var argv: [UnsafeMutablePointer<CChar>?] = rawArgs.map { strdup($0) }
             argv.append(nil)
             _ = exe.withCString { path in
                 argv.withUnsafeBufferPointer { buf in execv(path, buf.baseAddress) }
@@ -1188,11 +1280,12 @@ final class Client {
     }
 
     func wsURL(_ path: String, _ query: String = "") -> URL? {
-        var base = server.split(separator: ",", maxSplits: 1).first.map(String.init) ?? server
+        guard var base = selectHTTPOrWSBase(server) else { return nil }
         while base.last == "/" { base.removeLast() }
-        if base.hasPrefix("http://") { base = "ws://" + base.dropFirst(7) }
-        else if base.hasPrefix("https://") { base = "wss://" + base.dropFirst(8) }
-        else if !base.hasPrefix("ws://") && !base.hasPrefix("wss://") { base = "ws://" + base }
+        let lower = base.lowercased()
+        if lower.hasPrefix("http://") { base = "ws://" + base.dropFirst(7) }
+        else if lower.hasPrefix("https://") { base = "wss://" + base.dropFirst(8) }
+        else if !lower.hasPrefix("ws://") && !lower.hasPrefix("wss://") { base = "ws://" + base }
         let full = base + path + (query.isEmpty ? "" : "?" + query)
         return URL(string: full)
     }
@@ -1472,7 +1565,7 @@ while i < CommandLine.arguments.count {
     case "--reconnect-max": if let v = next(), let ms = Optional(parseDuration(v)), ms > 0 { maxMs = ms }
     case "--auto-update", "--update-interval": _ = next()
     case "--no-gui", "--gui", "--no-auto-update", "--no-desktop", "--no-airhand", "--no-gpu-desktop-tunnel": break
-    case "--instance-id", "--gpu-desktop-local", "--airhand-local", "--airhand-quic-port", "--gpu-desktop-videotoolbox": _ = next()
+    case "--ssh-port", "--instance-id", "--gpu-desktop-local", "--airhand-local", "--airhand-quic-port", "--gpu-desktop-videotoolbox": _ = next()
     case "--insecure-tls": gInsecureTLS = true
     default:
         if a.hasPrefix("--server=") { server = String(a.dropFirst("--server=".count)) }
@@ -1480,7 +1573,7 @@ while i < CommandLine.arguments.count {
         else if a.hasPrefix("--display-name=") { displayName = String(a.dropFirst("--display-name=".count)) }
         else if a.hasPrefix("--password=") { password = String(a.dropFirst("--password=".count)) }
         else if a.hasPrefix("--shell=") { shell = String(a.dropFirst("--shell=".count)) }
-        else if a.hasPrefix("--gpu-desktop-") || a.hasPrefix("--airhand-") { break }
+        else if a.hasPrefix("--ssh-port=") || a.hasPrefix("--gpu-desktop-") || a.hasPrefix("--airhand-") { break }
         else { fputs("Unknown option: \(a)\n", stderr); exit(1) }
     }
     i += 1

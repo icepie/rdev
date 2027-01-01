@@ -53,6 +53,8 @@ pub struct ApplyResult {
     #[serde(skip_serializing_if = "String::is_empty")]
     pub target_flavor: String,
     #[serde(skip_serializing)]
+    pub executable_path: Option<PathBuf>,
+    #[serde(skip_serializing)]
     pub updated: bool,
     #[serde(skip_serializing_if = "String::is_empty")]
     pub message: String,
@@ -151,15 +153,23 @@ pub fn supports_self_update(version: &str) -> bool {
 }
 
 pub fn restart_self_current() -> Result<()> {
+    restart_self_with_args(None, None)
+}
+
+pub fn restart_self_with_args(executable: Option<&Path>, args: Option<&[String]>) -> Result<()> {
     #[cfg(any(unix, windows))]
     {
-        let executable = capture_initial_exe()
-            .or_else(|| env::current_exe().ok().map(clean_self_executable_path))
-            .context("resolve current executable")?;
-        restart_self(&executable)
+        let resolved = match executable {
+            Some(path) => path.to_path_buf(),
+            None => capture_initial_exe()
+                .or_else(|| env::current_exe().ok().map(clean_self_executable_path))
+                .context("resolve current executable")?,
+        };
+        restart_self(&resolved, args)
     }
     #[cfg(not(any(unix, windows)))]
     {
+        let _ = (executable, args);
         Err(anyhow!("self-restart is not supported on this platform"))
     }
 }
@@ -180,29 +190,19 @@ fn run(cfg: Config) {
     let mut failures = FailureLog::default();
     thread::sleep(Duration::from_secs(60));
     loop {
-        #[cfg(any(unix, windows))]
-        let executable = capture_initial_exe()
-            .or_else(|| env::current_exe().ok().map(clean_self_executable_path));
-        match check_and_apply(&cfg) {
-            Ok(true) => {
+        let (server_url, server_only) = current_server_target();
+        match check_and_apply_with_options(cfg.version, "", &server_url, server_only) {
+            Ok(res) if res.updated => {
                 info!("auto-update applied; restarting rdev-client-rs");
-                #[cfg(windows)]
-                if let Some(executable) = executable.as_deref() {
-                    restart_self(executable).unwrap_or_else(|err| {
-                        warn!("auto-update restart failed: {err:#}");
-                    });
-                }
-                #[cfg(unix)]
-                if let Some(executable) = executable.as_deref() {
-                    restart_self(executable).unwrap_or_else(|err| {
-                        warn!("auto-update restart failed: {err:#}");
-                    });
+                #[cfg(any(unix, windows))]
+                if let Err(err) = restart_self_with_args(res.executable_path.as_deref(), None) {
+                    warn!("auto-update restart failed: {err:#}");
                 }
                 #[cfg(not(any(unix, windows)))]
                 info!("auto-update applied; restart rdev-client-rs to use the new version");
                 return;
             }
-            Ok(false) => failures.recovered(),
+            Ok(_) => failures.recovered(),
             Err(err) => failures.record(&err),
         }
         thread::sleep(cfg.interval);
@@ -210,23 +210,37 @@ fn run(cfg: Config) {
 }
 
 #[cfg(unix)]
-fn restart_self(executable: &Path) -> Result<()> {
+fn restart_self(executable: &Path, args: Option<&[String]>) -> Result<()> {
     use std::os::unix::process::CommandExt;
 
-    let error = std::process::Command::new(executable)
-        .args(env::args_os().skip(1))
-        .exec();
+    let mut cmd = std::process::Command::new(executable);
+    match args {
+        Some(custom) => {
+            cmd.args(custom);
+        }
+        None => {
+            cmd.args(env::args_os().skip(1));
+        }
+    }
+    let error = cmd.exec();
     Err(error).with_context(|| format!("exec updated binary {}", executable.display()))
 }
 
 #[cfg(windows)]
-fn restart_self(executable: &std::path::Path) -> Result<()> {
+fn restart_self(executable: &std::path::Path, args: Option<&[String]>) -> Result<()> {
     use std::process::Command;
 
     let parent_pid = std::process::id().to_string();
-    Command::new(executable)
-        .args(env::args_os().skip(1))
-        .env("RDEV_UPDATE_PARENT_PID", parent_pid)
+    let mut cmd = Command::new(executable);
+    match args {
+        Some(custom) => {
+            cmd.args(custom);
+        }
+        None => {
+            cmd.args(env::args_os().skip(1));
+        }
+    }
+    cmd.env("RDEV_UPDATE_PARENT_PID", parent_pid)
         .spawn()
         .with_context(|| format!("spawn updated executable {}", executable.display()))?;
     std::process::exit(0);
@@ -292,6 +306,7 @@ pub fn check_and_apply_with_flavor(
             current_version: current,
             target_version: String::new(),
             target_flavor: target_flavor.trim().to_string(),
+            executable_path: None,
             updated: false,
             message: "Android requires manual APK installation".to_string(),
         });
@@ -302,6 +317,7 @@ pub fn check_and_apply_with_flavor(
             current_version: "dev".to_string(),
             target_version: String::new(),
             target_flavor: target_flavor.trim().to_string(),
+            executable_path: None,
             updated: false,
             message: "development builds cannot self-update".to_string(),
         });
@@ -312,131 +328,208 @@ pub fn check_and_apply_with_flavor(
             current_version: format!("v{current}"),
             target_version: String::new(),
             target_flavor: target_flavor.trim().to_string(),
+            executable_path: None,
             updated: false,
             message: "update already in progress".to_string(),
         });
     };
 
-    let spec = match resolve_target_asset(target_flavor) {
-        Ok(spec) => spec,
+    let specs = match resolve_target_assets(target_flavor) {
+        Ok(specs) => specs,
         Err(err) => {
             return Ok(ApplyResult {
                 status: "unsupported".to_string(),
                 current_version: format!("v{current}"),
                 target_version: String::new(),
                 target_flavor: target_flavor.trim().to_string(),
+                executable_path: None,
                 updated: false,
                 message: err.to_string(),
             });
         }
     };
-    let asset_name = spec.asset_name;
 
-    let tmp = TempDir::new().context("create updater temp dir")?;
-    let archive_path = tmp.path().join(&asset_name);
-    let sig_path = tmp.path().join(format!("{asset_name}.sig"));
-
-    let mut server_err = None;
-    let mut resolved_tag: Option<String> = None;
-
-    if let Some(base_url) = normalize_server_base_url(server_base_url) {
-        match fetch_from_server(
-            &base_url,
-            &asset_name,
-            &current,
-            target_version,
-            spec.flavor_switch,
-            &archive_path,
-            &sig_path,
-        ) {
-            Ok(ServerFetch::UpToDate(tag)) => {
-                return Ok(ApplyResult {
-                    status: "up_to_date".to_string(),
-                    current_version: format!("v{current}"),
-                    target_version: tag,
-                    target_flavor: spec.target_flavor.to_string(),
-                    updated: false,
-                    message: "already on latest version".to_string(),
-                });
-            }
-            Ok(ServerFetch::Downloaded(tag)) => {
-                resolved_tag = Some(tag);
-            }
-            Err(err) => {
-                server_err = Some(err);
-            }
-        }
-    }
-
-    let target_tag = if let Some(tag) = resolved_tag {
-        tag
-    } else if server_only {
-        if let Some(srv) = server_err {
-            return Err(anyhow!("server update failed (server-only): {srv:#}"));
-        }
+    let normalized_base = normalize_server_base_url(server_base_url);
+    if normalized_base.is_none() && server_only {
         return Err(anyhow!(
             "server-hosted updates enabled but update server URL is empty"
         ));
-    } else {
-        match fetch_from_github(
-            &asset_name,
-            &current,
-            spec.flavor_switch,
-            &archive_path,
-            &sig_path,
-        ) {
-            Ok(ServerFetch::UpToDate(tag)) => {
-                return Ok(ApplyResult {
-                    status: "up_to_date".to_string(),
-                    current_version: format!("v{current}"),
-                    target_version: tag,
-                    target_flavor: spec.target_flavor.to_string(),
-                    updated: false,
-                    message: "already on latest version".to_string(),
-                });
-            }
-            Ok(ServerFetch::Downloaded(tag)) => tag,
-            Err(err) => {
-                if let Some(srv) = server_err {
-                    return Err(anyhow!("server proxy: {srv:#}; github: {err:#}"));
+    }
+
+    let tmp = TempDir::new().context("create updater temp dir")?;
+    let mut last_err: Option<anyhow::Error> = None;
+    let mut preflight_err: Option<anyhow::Error> = None;
+    let mut chosen: Option<(TargetAssetSpec, String, PathBuf, Option<PathBuf>)> = None;
+
+    for (idx, spec) in specs.into_iter().enumerate() {
+        let asset_name = spec.asset_name.clone();
+        let attempt_dir = tmp.path().join(format!("attempt-{idx}"));
+        std::fs::create_dir_all(&attempt_dir).context("create attempt staging dir")?;
+        let archive_path = attempt_dir.join(&asset_name);
+        let sig_path = attempt_dir.join(format!("{asset_name}.sig"));
+
+        let mut server_err = None;
+        let mut resolved_tag: Option<String> = None;
+
+        if let Some(base_url) = normalized_base.as_deref() {
+            match fetch_from_server(
+                base_url,
+                &asset_name,
+                &current,
+                target_version,
+                spec.flavor_switch,
+                &archive_path,
+                &sig_path,
+            ) {
+                Ok(ServerFetch::UpToDate(tag)) => {
+                    return Ok(ApplyResult {
+                        status: "up_to_date".to_string(),
+                        current_version: format!("v{current}"),
+                        target_version: tag,
+                        target_flavor: spec.target_flavor.to_string(),
+                        executable_path: None,
+                        updated: false,
+                        message: "already on latest version".to_string(),
+                    });
                 }
-                return Err(err);
+                Ok(ServerFetch::Downloaded(tag)) => {
+                    resolved_tag = Some(tag);
+                }
+                Err(err) => {
+                    server_err = Some(err);
+                }
             }
         }
+
+        let target_tag = if let Some(tag) = resolved_tag {
+            tag
+        } else if server_only {
+            last_err = Some(match server_err {
+                Some(srv) => anyhow!("server update failed ({asset_name}): {srv:#}"),
+                None => anyhow!("server-hosted updates enabled but update server URL is empty"),
+            });
+            continue;
+        } else {
+            match fetch_from_github(
+                &asset_name,
+                &current,
+                spec.flavor_switch,
+                &archive_path,
+                &sig_path,
+            ) {
+                Ok(ServerFetch::UpToDate(tag)) => {
+                    return Ok(ApplyResult {
+                        status: "up_to_date".to_string(),
+                        current_version: format!("v{current}"),
+                        target_version: tag,
+                        target_flavor: spec.target_flavor.to_string(),
+                        executable_path: None,
+                        updated: false,
+                        message: "already on latest version".to_string(),
+                    });
+                }
+                Ok(ServerFetch::Downloaded(tag)) => tag,
+                Err(err) => {
+                    last_err = Some(match server_err {
+                        Some(srv) => anyhow!("server proxy: {srv:#}; github: {err:#}"),
+                        None => err,
+                    });
+                    continue;
+                }
+            }
+        };
+
+        // Security: every download path (server proxy, third-party proxies, direct
+        // GitHub) cannot be trusted until its detached ed25519 signature verifies
+        // against the embedded public key.
+        let sig_b64 = std::fs::read_to_string(&sig_path).context("read release asset signature")?;
+        let archive_bytes = std::fs::read(&archive_path)
+            .with_context(|| format!("read downloaded asset {asset_name}"))?;
+        verify_asset_signature(&archive_bytes, &sig_b64)
+            .with_context(|| format!("reject release asset {asset_name}"))?;
+
+        if spec.is_archive {
+            let extract_dir = attempt_dir.join("extracted");
+            std::fs::create_dir_all(&extract_dir).context("create archive extract dir")?;
+            Extract::from_source(&archive_path)
+                .extract_into(&extract_dir)
+                .with_context(|| format!("extract {asset_name}"))?;
+            let pkg_dir = extract_dir.join(package_dir_name(&asset_name));
+            let new_exe = pkg_dir.join(binary_name());
+            if !new_exe.is_file() {
+                last_err = Some(anyhow!(
+                    "binary {} not found in {asset_name}",
+                    new_exe.display()
+                ));
+                continue;
+            }
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                let _ = std::fs::set_permissions(&new_exe, std::fs::Permissions::from_mode(0o755));
+            }
+            if let Err(err) = preflight_candidate(&new_exe) {
+                preflight_err = Some(anyhow!("{asset_name}: {err:#}"));
+                last_err = Some(anyhow!("{asset_name}: {err:#}"));
+                continue;
+            }
+            chosen = Some((spec, target_tag, new_exe, Some(pkg_dir)));
+            break;
+        } else {
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                let _ =
+                    std::fs::set_permissions(&archive_path, std::fs::Permissions::from_mode(0o755));
+            }
+            if let Err(err) = preflight_candidate(&archive_path) {
+                preflight_err = Some(anyhow!("{asset_name}: {err:#}"));
+                last_err = Some(anyhow!("{asset_name}: {err:#}"));
+                continue;
+            }
+            chosen = Some((spec, target_tag, archive_path, None));
+            break;
+        }
+    }
+
+    let Some((spec, target_tag, staged_bin, staged_pkg_dir)) = chosen else {
+        return Err(preflight_err
+            .or(last_err)
+            .unwrap_or_else(|| anyhow!("no compatible release asset found")));
     };
 
-    // Security: every download path (server proxy, third-party proxies, direct
-    // GitHub) cannot be trusted until its detached ed25519 signature verifies
-    // against the embedded public key.
-    let sig_b64 = std::fs::read_to_string(&sig_path).context("read release asset signature")?;
-    let archive_bytes = std::fs::read(&archive_path)
-        .with_context(|| format!("read downloaded asset {asset_name}"))?;
-    verify_asset_signature(&archive_bytes, &sig_b64)
-        .with_context(|| format!("reject release asset {asset_name}"))?;
-
     // Capture the original executable path before self_replace unlinks/renames it.
-    let _ = capture_initial_exe();
-    if spec.is_archive {
-        let bin_path = PathBuf::from(package_dir_name(&asset_name)).join(binary_name());
-        Extract::from_source(&archive_path)
-            .extract_file(tmp.path(), &bin_path)
-            .with_context(|| format!("extract {} from {asset_name}", bin_path.display()))?;
-        let new_exe = tmp.path().join(&bin_path);
-        self_replace::self_replace(&new_exe).context("replace current executable")?;
-    } else {
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            let _ = std::fs::set_permissions(&archive_path, std::fs::Permissions::from_mode(0o755));
+    let current_exe =
+        capture_initial_exe().or_else(|| env::current_exe().ok().map(clean_self_executable_path));
+    let (target_exe, use_self_replace) =
+        resolve_install_target(current_exe.as_deref(), spec.target_flavor)?;
+
+    if let Some(pkg_dir) = staged_pkg_dir.as_deref() {
+        if let Some(dest_dir) = target_exe.parent() {
+            copy_sibling_runtime_files(pkg_dir, dest_dir, binary_name())
+                .with_context(|| format!("copy sibling runtime files to {}", dest_dir.display()))?;
         }
-        self_replace::self_replace(&archive_path).context("replace current executable")?;
+    }
+
+    if use_self_replace {
+        self_replace::self_replace(&staged_bin).context("replace current executable")?;
+    } else {
+        install_binary_atomic(&staged_bin, &target_exe)
+            .with_context(|| format!("install binary to {}", target_exe.display()))?;
     }
 
     let message = if spec.flavor_switch {
-        format!(
-            "switched client to {} ({target_tag}), restarting",
-            spec.target_flavor
-        )
+        if spec.asset_name.contains("-headless") {
+            format!(
+                "switched client to {} headless ({target_tag}), restarting",
+                spec.target_flavor
+            )
+        } else {
+            format!(
+                "switched client to {} ({target_tag}), restarting",
+                spec.target_flavor
+            )
+        }
     } else {
         "update applied, restarting client".to_string()
     };
@@ -446,9 +539,196 @@ pub fn check_and_apply_with_flavor(
         current_version: format!("v{current}"),
         target_version: target_tag,
         target_flavor: spec.target_flavor.to_string(),
+        executable_path: Some(target_exe),
         updated: true,
         message,
     })
+}
+
+fn preflight_candidate(bin_path: &Path) -> Result<()> {
+    let mut cmd = std::process::Command::new(bin_path);
+    cmd.arg("--version")
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped());
+    if let Some(dir) = bin_path.parent() {
+        cmd.current_dir(dir);
+    }
+    let mut child = cmd
+        .spawn()
+        .with_context(|| format!("spawn pre-flight check {}", bin_path.display()))?;
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        if let Some(status) = child.try_wait().context("wait pre-flight check")? {
+            let output = child.wait_with_output().context("read pre-flight output")?;
+            if status.success() {
+                return Ok(());
+            }
+            let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
+            let stdout = String::from_utf8_lossy(&output.stdout).trim().to_string();
+            let detail = if !stderr.is_empty() { stderr } else { stdout };
+            let snippet = if detail.len() > 280 {
+                format!("{}...", &detail[..280])
+            } else {
+                detail
+            };
+            if snippet.is_empty() {
+                return Err(anyhow!("pre-flight check failed ({status})"));
+            }
+            return Err(anyhow!("pre-flight check failed ({status}): {snippet}"));
+        }
+        if Instant::now() >= deadline {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(anyhow!("pre-flight check timed out after 10s"));
+        }
+        thread::sleep(Duration::from_millis(50));
+    }
+}
+
+#[cfg(any(windows, test))]
+fn is_temp_runner_path(path: &Path) -> bool {
+    let lower = path.to_string_lossy().to_ascii_lowercase();
+    let sep = std::path::MAIN_SEPARATOR;
+    lower.contains(&format!("{sep}rdev-run-")) || lower.contains(&format!("{sep}rdev-run."))
+}
+
+fn persistent_fallback_exe_path(flavor: &str) -> Result<PathBuf> {
+    let mut candidates: Vec<PathBuf> = Vec::new();
+    #[cfg(windows)]
+    {
+        if let Ok(local) = env::var("LOCALAPPDATA") {
+            let trimmed = local.trim();
+            if !trimmed.is_empty() {
+                candidates.push(PathBuf::from(trimmed).join("rdev").join("runtime"));
+            }
+        }
+        if let Ok(profile) = env::var("USERPROFILE") {
+            let trimmed = profile.trim();
+            if !trimmed.is_empty() {
+                candidates.push(PathBuf::from(trimmed).join(".rdev").join("runtime"));
+            }
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        if let Ok(xdg) = env::var("XDG_DATA_HOME") {
+            let trimmed = xdg.trim();
+            if !trimmed.is_empty() {
+                candidates.push(PathBuf::from(trimmed).join("rdev").join("bin"));
+            }
+        }
+        if let Ok(home) = env::var("HOME") {
+            let trimmed = home.trim();
+            if !trimmed.is_empty() {
+                candidates.push(
+                    PathBuf::from(trimmed)
+                        .join(".local")
+                        .join("share")
+                        .join("rdev")
+                        .join("bin"),
+                );
+                candidates.push(
+                    PathBuf::from(trimmed)
+                        .join(".cache")
+                        .join("rdev")
+                        .join("bin"),
+                );
+            }
+        }
+    }
+    for dir in candidates {
+        if std::fs::create_dir_all(&dir).is_ok() {
+            #[cfg(windows)]
+            let name = if flavor.is_empty() {
+                "rdev-client.exe".to_string()
+            } else {
+                format!("rdev-{flavor}.exe")
+            };
+            #[cfg(not(windows))]
+            let name = {
+                let _ = flavor;
+                "rdev-client".to_string()
+            };
+            return Ok(dir.join(name));
+        }
+    }
+    Err(anyhow!(
+        "no writable persistent runtime directory available for update"
+    ))
+}
+
+fn resolve_install_target(current_exe: Option<&Path>, flavor: &str) -> Result<(PathBuf, bool)> {
+    if let Some(exe) = current_exe {
+        if exe.exists() {
+            #[cfg(windows)]
+            if is_temp_runner_path(exe) {
+                if let Ok(relocated) = persistent_fallback_exe_path(flavor) {
+                    return Ok((relocated, false));
+                }
+            }
+            return Ok((exe.to_path_buf(), true));
+        }
+    }
+    let fallback = persistent_fallback_exe_path(flavor)?;
+    Ok((fallback, false))
+}
+
+fn copy_sibling_runtime_files(src_dir: &Path, dest_dir: &Path, skip_bin: &str) -> Result<()> {
+    std::fs::create_dir_all(dest_dir)?;
+    copy_dir_recursive(src_dir, dest_dir, Some(skip_bin))
+}
+
+fn copy_dir_recursive(src_dir: &Path, dest_dir: &Path, skip_root_bin: Option<&str>) -> Result<()> {
+    for entry in std::fs::read_dir(src_dir)? {
+        let entry = entry?;
+        let name = entry.file_name();
+        let name_str = name.to_string_lossy();
+        if let Some(skip) = skip_root_bin {
+            if name_str == skip || name_str == "VERSION.txt" || name_str == "BUILD_INFO.txt" {
+                continue;
+            }
+        }
+        let src_path = entry.path();
+        let dst_path = dest_dir.join(&name);
+        let file_type = entry.file_type()?;
+        if file_type.is_dir() {
+            std::fs::create_dir_all(&dst_path)?;
+            copy_dir_recursive(&src_path, &dst_path, None)?;
+        } else if file_type.is_file() {
+            let tmp_path = dst_path.with_extension("rdev-tmp");
+            std::fs::copy(&src_path, &tmp_path)?;
+            if let Err(err) = std::fs::rename(&tmp_path, &dst_path) {
+                let _ = std::fs::remove_file(&dst_path);
+                if std::fs::rename(&tmp_path, &dst_path).is_err() {
+                    let _ = std::fs::remove_file(&tmp_path);
+                    return Err(err.into());
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+fn install_binary_atomic(src_bin: &Path, dst_bin: &Path) -> Result<()> {
+    let dest_dir = dst_bin
+        .parent()
+        .ok_or_else(|| anyhow!("invalid target executable path"))?;
+    std::fs::create_dir_all(dest_dir)?;
+    let tmp_path = dest_dir.join(format!(".rdev-install-{}", std::process::id()));
+    std::fs::copy(src_bin, &tmp_path)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(&tmp_path, std::fs::Permissions::from_mode(0o755));
+    }
+    if let Err(err) = std::fs::rename(&tmp_path, dst_bin) {
+        let _ = std::fs::remove_file(dst_bin);
+        if std::fs::rename(&tmp_path, dst_bin).is_err() {
+            let _ = std::fs::remove_file(&tmp_path);
+            return Err(err.into());
+        }
+    }
+    Ok(())
 }
 
 enum ServerFetch {
@@ -478,6 +758,7 @@ fn download_single_url(target: &str, out_path: &Path) -> Result<()> {
     let mut file =
         File::create(out_path).with_context(|| format!("create {}", out_path.display()))?;
     let mut download = Download::from_url(target);
+    download.timeout(Duration::from_secs(180));
     let _ = download.request_header("User-Agent", "rdev-auto-updater");
     download
         .download_to(&mut file)
@@ -501,6 +782,7 @@ fn fetch_from_server(
             .append_pair("asset", asset_name);
         let mut buf = Vec::new();
         let mut download = Download::from_url(latest_url.as_str());
+        download.timeout(Duration::from_secs(30));
         let _ = download.request_header("User-Agent", "rdev-auto-updater");
         download
             .download_to(&mut buf)
@@ -604,6 +886,7 @@ fn download_with_proxies(target: &str, archive_path: &Path) -> Result<()> {
         let mut file = File::create(archive_path)
             .with_context(|| format!("create {}", archive_path.display()))?;
         let mut download = Download::from_url(&url);
+        download.timeout(Duration::from_secs(180));
         let _ = download.request_header("User-Agent", "rdev-auto-updater");
         let _ = download.request_header("Accept", "application/octet-stream");
         if let Err(err) = download.download_to(&mut file) {
@@ -814,26 +1097,65 @@ fn detect_linux_libc() -> LinuxLibcInfo {
 }
 
 #[cfg(target_os = "linux")]
-fn linux_rs_asset_suffix(arch: &str, libc: LinuxLibcInfo) -> &'static str {
+fn linux_rs_asset_suffixes(arch: &str, libc: LinuxLibcInfo) -> Vec<&'static str> {
     if !libc.known {
-        return "-debian11";
+        return if arch == "amd64" {
+            vec!["-debian11", "-centos8", "-centos7", "-headless"]
+        } else {
+            vec!["-debian11", "-centos8", "-headless"]
+        };
     }
     if libc.major < 2 || (libc.major == 2 && libc.minor < 28) {
-        if arch == "amd64" {
-            return "-centos7";
-        }
-        return "-centos8";
+        return if arch == "amd64" {
+            vec!["-centos7", "-headless"]
+        } else {
+            vec!["-centos8", "-headless"]
+        };
     }
     if libc.major == 2 && libc.minor < 31 {
-        return "-centos8";
+        return if arch == "amd64" {
+            vec!["-centos8", "-centos7", "-headless"]
+        } else {
+            vec!["-centos8", "-headless"]
+        };
     }
     if libc.major == 2 && libc.minor < 36 {
-        return "-debian11";
+        return if arch == "amd64" {
+            vec!["-debian11", "-centos8", "-centos7", "-headless"]
+        } else {
+            vec!["-debian11", "-centos8", "-headless"]
+        };
     }
     if libc.major == 2 && libc.minor < 41 {
-        return "-debian12";
+        return if arch == "amd64" {
+            vec![
+                "-debian12",
+                "-debian11",
+                "-centos8",
+                "-centos7",
+                "-headless",
+            ]
+        } else {
+            vec!["-debian12", "-debian11", "-centos8", "-headless"]
+        };
     }
-    ""
+    if arch == "amd64" {
+        vec![
+            "",
+            "-debian12",
+            "-debian11",
+            "-centos8",
+            "-centos7",
+            "-headless",
+        ]
+    } else {
+        vec!["", "-debian12", "-debian11", "-centos8", "-headless"]
+    }
+}
+
+#[cfg(all(target_os = "linux", test))]
+fn linux_rs_asset_suffix(arch: &str, libc: LinuxLibcInfo) -> &'static str {
+    linux_rs_asset_suffixes(arch, libc)[0]
 }
 
 fn go_release_asset_name(os: &str, arch: &str) -> Result<String> {
@@ -915,48 +1237,52 @@ fn check_nx_prerequisites(os: &str) -> Result<()> {
     Ok(())
 }
 
-fn resolve_target_asset(requested_flavor: &str) -> Result<TargetAssetSpec> {
+fn resolve_target_assets(requested_flavor: &str) -> Result<Vec<TargetAssetSpec>> {
     let flavor = normalize_flavor(requested_flavor)?;
     match flavor {
         "" | "rust" => {
-            let asset_name = release_asset_name().ok_or_else(|| {
-                anyhow!(
+            let assets = release_asset_candidates();
+            if assets.is_empty() {
+                return Err(anyhow!(
                     "auto-update is not supported for {}/{}",
                     env::consts::OS,
                     env::consts::ARCH
-                )
-            })?;
-            Ok(TargetAssetSpec {
-                asset_name,
-                is_archive: true,
-                flavor_switch: false,
-                target_flavor: "rust",
-            })
+                ));
+            }
+            Ok(assets
+                .into_iter()
+                .map(|asset_name| TargetAssetSpec {
+                    asset_name,
+                    is_archive: true,
+                    flavor_switch: false,
+                    target_flavor: "rust",
+                })
+                .collect())
         }
         "go" => {
             let asset_name = go_release_asset_name(env::consts::OS, canonical_arch())?;
-            Ok(TargetAssetSpec {
+            Ok(vec![TargetAssetSpec {
                 asset_name,
                 is_archive: false,
                 flavor_switch: true,
                 target_flavor: "go",
-            })
+            }])
         }
         "nx" => {
             let asset_name = nx_release_asset_name(env::consts::OS, canonical_arch())?;
             check_nx_prerequisites(env::consts::OS)?;
-            Ok(TargetAssetSpec {
+            Ok(vec![TargetAssetSpec {
                 asset_name,
                 is_archive: false,
                 flavor_switch: true,
                 target_flavor: "nx",
-            })
+            }])
         }
         other => Err(anyhow!("unsupported client flavor {other:?}")),
     }
 }
 
-fn release_asset_name() -> Option<String> {
+fn release_asset_candidates() -> Vec<String> {
     let arch = match env::consts::ARCH {
         "x86_64" => "amd64",
         "aarch64" => "arm64",
@@ -968,27 +1294,37 @@ fn release_asset_name() -> Option<String> {
         "windows" => {
             #[cfg(windows)]
             if crate::winpty::is_legacy_windows() {
-                return Some("rdev-client-rs-windows-win7-amd64.zip".to_string());
+                return vec!["rdev-client-rs-windows-win7-amd64.zip".to_string()];
             }
-            Some(format!("rdev-client-rs-windows-{arch}.zip"))
+            vec![format!("rdev-client-rs-windows-{arch}.zip")]
         }
         "linux" => {
             #[cfg(target_os = "linux")]
-            let suffix = linux_rs_asset_suffix(arch, detect_linux_libc());
+            {
+                linux_rs_asset_suffixes(arch, detect_linux_libc())
+                    .into_iter()
+                    .map(|suffix| format!("rdev-client-rs-linux-{arch}{suffix}.tar.gz"))
+                    .collect()
+            }
             #[cfg(not(target_os = "linux"))]
-            let suffix = "";
-            Some(format!("rdev-client-rs-linux-{arch}{suffix}.tar.gz"))
+            {
+                vec![format!("rdev-client-rs-linux-{arch}.tar.gz")]
+            }
         }
-        "macos" | "android" => Some(format!(
+        "macos" | "android" => vec![format!(
             "rdev-client-rs-{}-{arch}.tar.gz",
             if env::consts::OS == "macos" {
                 "darwin"
             } else {
                 env::consts::OS
             }
-        )),
-        _ => None,
+        )],
+        _ => Vec::new(),
     }
+}
+
+fn release_asset_name() -> Option<String> {
+    release_asset_candidates().into_iter().next()
 }
 
 fn normalize_version(version: &str) -> String {
@@ -1345,6 +1681,74 @@ mod tests {
                 ),
                 ""
             );
+            assert_eq!(
+                linux_rs_asset_suffixes(
+                    "amd64",
+                    LinuxLibcInfo {
+                        is_musl: false,
+                        major: 2,
+                        minor: 36,
+                        known: true
+                    }
+                ),
+                vec![
+                    "-debian12",
+                    "-debian11",
+                    "-centos8",
+                    "-centos7",
+                    "-headless"
+                ]
+            );
         }
+    }
+
+    #[test]
+    fn detects_temp_runner_paths_and_copies_siblings() {
+        assert!(is_temp_runner_path(Path::new(
+            "/tmp/rdev-run.abc/rdev-client"
+        )));
+        assert!(is_temp_runner_path(Path::new(
+            "/tmp/rdev-run-123/rdev-client.exe"
+        )));
+        assert!(!is_temp_runner_path(Path::new(
+            "/usr/local/bin/rdev-client"
+        )));
+
+        let src = TempDir::new().unwrap();
+        let dst = TempDir::new().unwrap();
+        std::fs::write(src.path().join(binary_name()), b"bin").unwrap();
+        std::fs::write(src.path().join("VERSION.txt"), b"v0.2.205").unwrap();
+        std::fs::create_dir_all(src.path().join("Frameworks")).unwrap();
+        std::fs::write(src.path().join("Frameworks/libfoo.dylib"), b"dylib").unwrap();
+
+        copy_sibling_runtime_files(src.path(), dst.path(), binary_name()).unwrap();
+        assert!(!dst.path().join(binary_name()).exists());
+        assert!(!dst.path().join("VERSION.txt").exists());
+        assert_eq!(
+            std::fs::read(dst.path().join("Frameworks/libfoo.dylib")).unwrap(),
+            b"dylib"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn preflight_rejects_broken_binary_and_accepts_working_binary() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = TempDir::new().unwrap();
+        let bad = dir.path().join("bad-bin");
+        std::fs::write(
+            &bad,
+            b"#!/bin/sh\necho 'missing libX11.so.6' >&2\nexit 127\n",
+        )
+        .unwrap();
+        std::fs::set_permissions(&bad, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let err = preflight_candidate(&bad).unwrap_err();
+        assert!(err.to_string().contains("libX11.so.6"));
+
+        let good = dir.path().join("good-bin");
+        std::fs::write(&good, b"#!/bin/sh\necho 'v0.2.205'\nexit 0\n").unwrap();
+        std::fs::set_permissions(&good, std::fs::Permissions::from_mode(0o755)).unwrap();
+        preflight_candidate(&good).unwrap();
     }
 }
