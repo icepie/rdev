@@ -5,7 +5,7 @@ import { expect, it, vi } from "vitest";
 
 const terminals = vi.hoisted(() => []);
 const auth = vi.hoisted(() => ({ current: null }));
-vi.mock("../ui/lib/restty-terminal", () => ({ Terminal: class {
+vi.mock("../ui/lib/xterm-terminal", () => ({ Terminal: class {
   rows = 42; cols = 132;
   options = {}; focus = vi.fn(); write = vi.fn(); reset = vi.fn(); dispose = vi.fn();
   constructor() { terminals.push(this); }

@@ -335,12 +335,10 @@ try {
   await waitForValue('terminal ready frame', () => textFrames().some((frame) => frame.includes('"op":"ready"')));
   await waitForValue('terminal initial prompt output', () => binaryText().length > 0, READY_TIMEOUT);
 
-  // Wait for Restty's async Ghostty WASM runtime to finish initializing before
-  // sending keyboard events (Restty drops key events while !wasmReady).
-  const terminalCanvas = terminalPage.locator('[data-pane][data-terminal-ready="true"] canvas').first();
-  await terminalCanvas.waitFor({ state: 'visible', timeout: READY_TIMEOUT });
-  await terminalCanvas.focus();
-  await terminalCanvas.click({ timeout: ACTION_TIMEOUT, force: true });
+  // Wait for the xterm terminal host to mount and become ready before typing.
+  const terminalHost = terminalPage.locator('[data-pane][data-terminal-ready="true"] .xterm').first();
+  await terminalHost.waitFor({ state: 'visible', timeout: READY_TIMEOUT });
+  await terminalHost.click({ timeout: ACTION_TIMEOUT, force: true });
   await terminalPage.keyboard.type(`printf '%s\\n' ${MARKER}`);
   await terminalPage.keyboard.press('Enter');
   await waitForValue(`terminal echo of ${MARKER}`, () => binaryText().includes(MARKER), ACTION_TIMEOUT);

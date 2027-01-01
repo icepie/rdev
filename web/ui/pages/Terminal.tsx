@@ -10,7 +10,7 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 import { useSearchParams } from "react-router-dom";
-import { Terminal as XTerm, FitAddon, WebLinksAddon, WebglAddon, ImageAddon } from "../lib/restty-terminal";
+import { Terminal as XTerm, FitAddon, WebLinksAddon, WebglAddon, ImageAddon } from "../lib/xterm-terminal";
 import { useI18n } from "../lib/i18n";
 import { useDevices } from "../lib/devices";
 import {
@@ -416,10 +416,11 @@ export function TerminalPage() {
       const pane = document.createElement("div");
       pane.dataset.pane = String(id);
       pane.className =
-        "absolute inset-0 touch-manipulation p-2 max-md:p-1 [&>.xterm]:h-full [&>.xterm]:w-full [&_.xterm-screen]:box-content [&_.xterm-viewport]:box-content [&_.xterm-screen_canvas]:block invisible pointer-events-none";
+        "absolute inset-0 touch-manipulation p-2 max-md:p-1 [&>.xterm]:h-full [&>.xterm]:w-full [&_.xterm-screen]:box-content [&_.xterm-viewport]:box-content [&_.xterm-viewport]:!bg-transparent [&_.xterm-screen_canvas]:block invisible pointer-events-none";
+      const isCompact = window.matchMedia?.("(pointer: coarse)").matches ?? false;
       const term = new XTerm({
         cursorBlink: true,
-        fontSize: 12,
+        fontSize: isCompact ? 13 : 12,
         convertEol: true,
         fontFamily: readTerminalFontFamily(),
         letterSpacing: 0,
@@ -694,8 +695,10 @@ export function TerminalPage() {
       if (tab.opened || !tab.pane) continue;
       tab.term.open(tab.pane);
 
-      // Canvas is the default because it is more stable across font/DPR changes.
-      if (localStorage.getItem(WEBGL_KEY) === "true") {
+      // DOM renderer is the default for universal Android/WebView/iOS/desktop
+      // compatibility. Opt-in WebGL is only allowed on non-touch desktop devices.
+      const isCoarsePointer = window.matchMedia?.("(pointer: coarse)").matches ?? false;
+      if (!isCoarsePointer && localStorage.getItem(WEBGL_KEY) === "true") {
         try {
           const webgl = new WebglAddon();
           webgl.onContextLoss(() => {
@@ -703,9 +706,15 @@ export function TerminalPage() {
           });
           tab.term.loadAddon(webgl);
         } catch {
-          /* fallback to canvas is automatic */
+          /* fallback to DOM renderer is automatic */
         }
       }
+
+      tab.pane.addEventListener("click", (ev) => {
+        const target = ev.target as HTMLElement | null;
+        if (target?.closest("a, button, input, form")) return;
+        if (tab.opened && !tab.authOpen) tab.term.focus();
+      });
 
       tab.opened = true;
       prepareTerminalInput(tab, () => doResize(tab));

@@ -8,7 +8,7 @@ import { createTerminalLayout } from "../../lib/terminal-layout";
  * switches; a page reload or panel unmount ends the session and the next
  * mount reconnects with a fresh shell. */
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Terminal as XTerm, FitAddon, WebLinksAddon, ImageAddon } from "../../lib/restty-terminal";
+import { Terminal as XTerm, FitAddon, WebLinksAddon, ImageAddon } from "../../lib/xterm-terminal";
 import {
   wsURL,
   rememberDevicePassword,

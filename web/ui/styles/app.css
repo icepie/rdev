@@ -182,6 +182,12 @@
   }
 }
 
+/* Prevent xterm.css's default #000 viewport fallback from showing a black strip
+ * below the last fitted terminal row on light themes or mobile DPR ratios. */
+.xterm .xterm-viewport {
+  background-color: transparent;
+}
+
 /* BB f51e6b0: visible scroll affordance for two-axis tables. */
 @layer base {
   .persistent-scrollbar {

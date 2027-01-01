@@ -1,4 +1,4 @@
-export type ITheme = Record<string, string>;
+import type { ITheme } from "@xterm/xterm";
 
 /* Theme-aware xterm colors (CSS vars → rgb via a probe element, since
  * xterm's color parser does not understand oklch/color-mix). Shared by the
@@ -7,28 +7,52 @@ export type ITheme = Record<string, string>;
 let colorProbe: HTMLSpanElement | null = null;
 let colorContext: CanvasRenderingContext2D | null = null;
 
+const SENTINEL_COLOR = "#010203";
+
 function resolveColor(value: string, fallback: string): string {
   if (!value) return fallback;
+  const trimmed = value.trim();
+  if (/^#([0-9a-f]{3}|[0-9a-f]{6}|[0-9a-f]{8})$/i.test(trimmed)) {
+    return trimmed;
+  }
+  if (/^rgba?\(\s*\d+(?:\.\d+)?\s*,\s*\d+(?:\.\d+)?\s*,\s*\d+(?:\.\d+)?(?:\s*,\s*[\d.]+)?\s*\)$/i.test(trimmed)) {
+    return trimmed;
+  }
   if (!colorProbe) {
     colorProbe = document.createElement("span");
     colorProbe.style.display = "none";
     document.body.appendChild(colorProbe);
   }
   colorProbe.style.color = "";
-  colorProbe.style.color = value;
+  colorProbe.style.color = trimmed;
   if (!colorProbe.style.color) return fallback;
   const computed = getComputedStyle(colorProbe).color;
-  // CSSOM retains modern color spaces. Rasterize into an sRGB canvas so
-  // xterm receives rgba even for oklch and color-mix theme variables.
+  if (/^rgba?\(\s*\d+(?:\.\d+)?\s*,\s*\d+(?:\.\d+)?\s*,\s*\d+(?:\.\d+)?(?:\s*,\s*[\d.]+)?\s*\)$/i.test(computed)) {
+    return computed;
+  }
+  // CSSOM retains modern color spaces (oklch/oklab/color-mix). Rasterize into
+  // an sRGB canvas so xterm receives rgba, with a sentinel guard so older
+  // Android WebViews that ignore oklch in Canvas2D never collapse to black.
   colorContext ??= document.createElement("canvas").getContext("2d", {
     willReadFrequently: true,
   });
   if (!colorContext) return fallback;
   colorContext.clearRect(0, 0, 1, 1);
+  colorContext.fillStyle = SENTINEL_COLOR;
   colorContext.fillStyle = computed;
+  if (colorContext.fillStyle === SENTINEL_COLOR && computed !== "rgb(1, 2, 3)") {
+    return fallback;
+  }
   colorContext.fillRect(0, 0, 1, 1);
   const [red, green, blue, alpha] = colorContext.getImageData(0, 0, 1, 1).data;
-  return `rgba(${red}, ${green}, ${blue}, ${alpha / 255})`;
+  if (alpha === 0 && !trimmed.toLowerCase().includes("transparent")) {
+    return fallback;
+  }
+  if (alpha === 255) {
+    const hex = (n: number) => n.toString(16).padStart(2, "0");
+    return `#${hex(red)}${hex(green)}${hex(blue)}`;
+  }
+  return `rgba(${red}, ${green}, ${blue}, ${Number((alpha / 255).toFixed(3))})`;
 }
 
 function cssVar(name: string): string {
@@ -43,8 +67,15 @@ export function readTerminalFontFamily(): string {
 }
 
 export function readXtermTheme(): ITheme {
-  const background = resolveColor(cssVar("--sidebar"), "#0f1117");
-  const foreground = resolveColor(cssVar("--foreground"), "#e4e4e7");
+  const isLight = !document.documentElement.classList.contains("dark");
+  const fallbackBg = isLight ? "#f8fafc" : "#0f1117";
+  const fallbackFg = isLight ? "#0f172a" : "#e4e4e7";
+  let background = resolveColor(cssVar("--sidebar"), fallbackBg);
+  let foreground = resolveColor(cssVar("--foreground"), fallbackFg);
+  if (background === foreground) {
+    background = fallbackBg;
+    foreground = fallbackFg;
+  }
   const selection = resolveColor(cssVar("--muted"), "rgba(128,128,128,0.25)");
   const ansi = (i: number, fallback: string) =>
     resolveColor(cssVar(`--ansi-${i}`), fallback);

@@ -8,7 +8,7 @@ import {
 } from "react";
 import { useSearchParams } from "react-router-dom";
 import { MobileNavContext } from "../shell/AppShell";
-import { Terminal, FitAddon, WebLinksAddon, WebglAddon, ImageAddon } from "../lib/restty-terminal";
+import { Terminal, FitAddon, WebLinksAddon, WebglAddon, ImageAddon } from "../lib/xterm-terminal";
 import { useI18n } from "../lib/i18n";
 import {
   apiJSON,
@@ -217,8 +217,8 @@ function createKittyWriter(term: Terminal): KittyWriter {
     const layer = ensureLayer();
     if (!layer) return;
     const cell = getCellSize();
-    const cursorX = virtualCursor.col ?? 0;
-    const cursorY = virtualCursor.row ?? 0;
+    const cursorX = term.buffer?.active?.cursorX ?? virtualCursor.col ?? 0;
+    const cursorY = term.buffer?.active?.cursorY ?? virtualCursor.row ?? 0;
     const img = document.createElement("img");
     if (params.i || params.I) img.dataset.rdevKittyId = params.i || params.I;
     img.decoding = "async";
@@ -571,12 +571,15 @@ export function SessionsPage() {
         );
       }
 
-      try {
-        const webgl = new WebglAddon();
-        webgl.onContextLoss(() => webgl.dispose());
-        term.loadAddon(webgl);
-      } catch {
-        /* webgl unavailable */
+      const isCoarsePointer = window.matchMedia?.("(pointer: coarse)").matches ?? false;
+      if (!isCoarsePointer && localStorage.getItem("rdevTerminal.webgl") === "true") {
+        try {
+          const webgl = new WebglAddon();
+          webgl.onContextLoss(() => webgl.dispose());
+          term.loadAddon(webgl);
+        } catch {
+          /* fallback to DOM renderer is automatic */
+        }
       }
       try {
         fit.fit();
