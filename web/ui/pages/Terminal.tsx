@@ -1026,10 +1026,10 @@ export function TerminalPage() {
                 {/* Pane tab strip */}
                 <div
                   className={cn(
-                    "flex h-12 shrink-0 items-center gap-1.5 border-b bg-[var(--surface)]/85 px-2.5 text-xs select-none backdrop-blur-sm",
+                    "flex h-12 shrink-0 items-center gap-1 border-b bg-background px-2 text-xs select-none",
                     paneId === focusedPane
-                      ? "border-b-primary/60"
-                      : "border-b-border/70",
+                      ? "border-b-timeline-accent"
+                      : "border-b-border-seam",
                   )}
                 >
                   <MobileSidebarTrigger />
@@ -1038,10 +1038,10 @@ export function TerminalPage() {
                       <div
                         key={m.id}
                         className={cn(
-                          "flex h-8 min-w-0 max-w-56 shrink-0 items-center gap-1 rounded-[10px] pr-1 transition-all max-md:pointer-coarse:h-9",
+                          "flex h-8 min-w-0 max-w-56 shrink-0 items-center gap-1 rounded-md pr-1 max-md:pointer-coarse:h-9",
                           m.id === pane?.active
-                            ? "bg-[var(--raised)] text-foreground shadow-[var(--shadow-small)]"
-                            : "text-muted-foreground hover:bg-sidebar-hover hover:text-foreground",
+                            ? "bg-state-active text-foreground"
+                            : "text-muted-foreground hover:bg-state-hover",
                         )}
                       >
                         <button
@@ -1119,7 +1119,7 @@ export function TerminalPage() {
                             type="button"
                             aria-label={t("terminal.renderer")}
                             title={t("terminal.renderer")}
-                            className="mr-0.5 flex h-7 shrink-0 cursor-pointer items-center gap-1 rounded-full border border-border/70 bg-[var(--raised)] px-2.5 text-[11px] font-medium text-muted-foreground shadow-[var(--shadow-small)] transition-colors hover:bg-accent hover:text-foreground pointer-coarse:h-8"
+                            className="mr-0.5 flex h-7 shrink-0 cursor-pointer items-center gap-1 rounded-md border border-border-seam bg-card px-2 text-[11px] font-medium text-muted-foreground transition-colors hover:bg-state-hover hover:text-foreground pointer-coarse:h-8"
                           >
                             <Icon name="SlidersHorizontal" className="size-3 shrink-0" />
                             <span>{t(engineBadgeKey(activeEngine))}</span>
@@ -1300,7 +1300,7 @@ export function TabAuthOverlay({
   useEffect(() => { inputRef.current?.focus(); }, [deviceId, error]);
 
   return (
-    <div className="absolute inset-0 z-10 flex overflow-y-auto bg-background/80 p-3 backdrop-blur-sm">
+    <div className="absolute inset-0 z-10 flex overflow-y-auto bg-background/90 p-3">
       <div className="page-empty-card">
         <h3 className="mb-1.5 flex items-center justify-center gap-1.5 text-base text-timeline-accent">
           <Icon name="Lock" className="size-4" />

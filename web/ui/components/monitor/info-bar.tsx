@@ -228,7 +228,7 @@ export function MonitorInfoBar({
               </Badge>
             )}
             {liveState === "reconnecting" && (
-              <Badge variant="outline" className="border-transparent bg-[var(--waiting-tint)] text-2xs font-medium text-[var(--waiting)]">
+              <Badge variant="outline" className="border-transparent bg-attention/15 text-2xs font-medium text-warning-text">
                 {t("monitor.reconnecting")}
               </Badge>
             )}

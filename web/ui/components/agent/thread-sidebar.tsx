@@ -581,7 +581,7 @@ export function ThreadSidebar({
         inert={!open}
         style={{ "--sidebar-w": `${width}px` } as CSSProperties}
         className={cn(
-          "flex shrink-0 flex-col overflow-hidden border-r border-border/70 bg-[var(--surface)]/95 text-sidebar-foreground select-none max-md:pl-12",
+          "flex shrink-0 flex-col overflow-hidden border-r border-border-seam bg-sidebar text-sidebar-foreground select-none max-md:pl-12",
           narrow
             ? "absolute inset-y-0 left-0 z-20 w-[var(--agent-mobile-sidebar-width)]"
             : "absolute inset-y-0 left-0 z-20 w-[var(--sidebar-w)]",

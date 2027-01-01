@@ -39,8 +39,8 @@ export function DeviceRail({
     selectedDevice && !loading && !error && !devices.some((device) => device.id === selectedDevice),
   );
   return (
-    <div className="flex h-full min-h-0 flex-col border-r border-border/70 bg-[var(--surface)]/75">
-      <div className="flex min-h-12 shrink-0 flex-wrap items-center gap-1 border-b border-border/70 px-2.5 py-2">
+    <div className="flex h-full min-h-0 flex-col bg-sidebar">
+      <div className="flex min-h-12 shrink-0 flex-wrap items-center gap-1 border-b border-border-seam px-2 py-2">
         <span className="min-w-0 flex-1 px-2 text-sm font-medium text-sidebar-foreground">
           {t("rail.devices")}
         </span>
@@ -56,7 +56,7 @@ export function DeviceRail({
             setSearchOpen(!searchOpen);
             setQuery("");
           }}
-          className="flex size-7 max-md:pointer-coarse:size-10 shrink-0 cursor-pointer items-center justify-center rounded-[9px] text-muted-foreground transition-colors hover:bg-sidebar-hover hover:text-foreground focus-visible:ring-2 focus-visible:ring-sidebar-ring"
+          className="flex size-7 max-md:pointer-coarse:size-10 shrink-0 cursor-pointer items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-sidebar-accent hover:text-sidebar-accent-foreground focus-visible:ring-2 focus-visible:ring-sidebar-ring"
         >
           <Icon name="Search" className="size-4" />
         </button>

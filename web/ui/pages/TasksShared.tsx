@@ -1,6 +1,5 @@
 import { useContext, type ReactNode } from "react";
 import { MobileNavContext } from "../shell/AppShell";
-import { ShellSidebarTrigger } from "../lib/shell-sidebar";
 import { useI18n } from "../lib/i18n";
 import { Badge } from "../components/badge";
 import { Icon } from "../components/icon";
@@ -61,7 +60,17 @@ function Shell({ children }: { children: ReactNode }) {
     <div className="h-full overflow-y-auto">
       <div className="page-content">
         <header className="flex items-center gap-2">
-          <ShellSidebarTrigger onFallbackClick={() => open()} />
+          <button
+            type="button"
+            aria-label={t("nav.label")}
+            onClick={() => open()}
+            className={cn(
+              COARSE_POINTER_HEADER_ICON_BUTTON_CLASS,
+              "flex shrink-0 cursor-pointer items-center justify-center text-muted-foreground transition-colors hover:bg-state-hover hover:text-foreground md:hidden",
+            )}
+          >
+            <Icon name="PanelLeft" className="size-5" />
+          </button>
           <h1 className="page-title">
             <span>{t("tasks.title")}</span>
           </h1>

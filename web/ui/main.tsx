@@ -9,7 +9,6 @@ import { TooltipProvider } from "./components/tooltip";
 import { AppShell } from "./shell/AppShell";
 import { DevicesProvider } from "./lib/devices";
 import { UnauthorizedHandler } from "./shell/UnauthorizedHandler";
-import { MotionProvider, Toaster } from "./veynode";
 const DashboardPage = lazy(() => import("./pages/Dashboard").then((m) => ({ default: m.DashboardPage })));
 const MonitorPage = lazy(() => import("./pages/Monitor").then((m) => ({ default: m.MonitorPage })));
 const AgentPage = lazy(() => import("./pages/Agent").then((m) => ({ default: m.AgentPage })));
@@ -47,7 +46,6 @@ function TitleSync() {
 
 createRoot(document.getElementById("root")!).render(
   <StrictMode>
-    <MotionProvider>
     <ThemeProvider>
       <I18nProvider>
         <TooltipProvider>
@@ -79,10 +77,8 @@ createRoot(document.getElementById("root")!).render(
               </ServerCapabilitiesProvider>
             </BrowserRouter>
           </UnauthorizedHandler>
-          <Toaster />
         </TooltipProvider>
       </I18nProvider>
     </ThemeProvider>
-    </MotionProvider>
   </StrictMode>,
 );

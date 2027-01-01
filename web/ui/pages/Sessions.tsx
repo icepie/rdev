@@ -8,7 +8,6 @@ import {
 } from "react";
 import { useSearchParams } from "react-router-dom";
 import { MobileNavContext } from "../shell/AppShell";
-import { ShellSidebarTrigger } from "../lib/shell-sidebar";
 import {
   Terminal,
   FitAddon,
@@ -836,7 +835,14 @@ export function SessionsPage() {
       {/* ── Session list panel ── */}
       <div className="flex max-h-[38dvh] w-full shrink-0 flex-col border-b border-border-seam bg-card md:max-h-none md:w-[360px] md:min-w-[260px] md:border-r md:border-b-0">
         <div className="page-toolbar">
-          <ShellSidebarTrigger className="-ml-1" onFallbackClick={() => openMobileNav()} />
+          <button
+            type="button"
+            aria-label={t("nav.label")}
+            onClick={() => openMobileNav()}
+            className={cn(COARSE_POINTER_HEADER_ICON_BUTTON_CLASS, "-ml-1 flex shrink-0 cursor-pointer items-center justify-center text-muted-foreground transition-colors hover:bg-state-hover hover:text-foreground md:hidden")}
+          >
+            <Icon name="PanelLeft" className="size-4" />
+          </button>
           <Icon name="ComputerTerminal01" className="size-4 text-muted-foreground" />
           <h1 className="text-sm font-semibold">{t("sessions.active")}</h1>
           <span className="rounded-full bg-surface-recessed px-2 py-0.5 text-2xs tabular-nums text-muted-foreground">

@@ -75,7 +75,7 @@ export function DesktopToolbar({
     <div className="page-toolbar">
       <MobileSidebarTrigger />
       {/* Device comes from the left rail; the bar only shows it. */}
-      <div className="flex h-8 items-center gap-1.5 rounded-full border border-border/70 bg-[var(--raised)] px-3 text-xs font-medium text-foreground shadow-[var(--shadow-small)] select-none">
+      <div className="flex h-8 items-center gap-1.5 rounded-md border border-border-seam px-2.5 text-xs text-muted-foreground select-none">
         <OsIcon {...deviceOsProps(deviceInfo)} className="shrink-0" />
         <span className="max-w-48 truncate">
           {device || t("terminal.devicePlaceholder")}

@@ -11,7 +11,7 @@ const Textarea = React.forwardRef<
   return (
     <textarea
       className={cn(
-        `flex min-h-[60px] w-full rounded-[12px] border border-border/70 bg-[var(--raised)] px-3 py-2 ${CONTROL_HOVER_TRANSITION} placeholder:text-muted-foreground focus-visible:border-primary/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/25 disabled:cursor-not-allowed disabled:opacity-50`,
+        `flex min-h-[60px] w-full rounded-md border border-input bg-transparent px-3 py-2 ${CONTROL_HOVER_TRANSITION} placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50`,
         COARSE_POINTER_TEXT_BASE_CLASS,
         className,
       )}

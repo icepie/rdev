@@ -98,8 +98,8 @@ function DesktopBadge({
       className={cn(
         "border-transparent whitespace-nowrap",
         ready
-          ? "bg-[var(--done-tint)] text-[var(--done)]"
-          : "bg-[var(--waiting-tint)] text-[var(--waiting)]",
+          ? "bg-success/15 text-success-foreground"
+          : "bg-attention/15 text-warning-text",
       )}
     >
       {text}
@@ -342,7 +342,7 @@ const DeviceCard = memo(function DeviceCard(props: DeviceProps) {
   const hasUpdate = isUpdateAvailable(d.version, latestReleaseTag);
   return (
     <div
-      className="flex flex-col justify-between gap-3 rounded-[16px] border border-border/70 bg-[var(--raised)] p-4 shadow-[var(--shadow-small)] transition-all hover:border-border"
+      className="flex flex-col justify-between gap-3 rounded-lg border border-border-seam bg-card p-3.5 transition-colors hover:border-border"
     >
       <div className="flex items-start justify-between gap-2">
         <Link
@@ -403,7 +403,7 @@ const DeviceCard = memo(function DeviceCard(props: DeviceProps) {
               type="button"
               onClick={() => handleUpdateDevice(d)}
               disabled={isUpdating}
-              className="inline-flex cursor-pointer items-center gap-0.5 rounded-full bg-[var(--waiting-tint)] px-2 py-0.5 font-mono text-2xs font-medium whitespace-nowrap text-[var(--waiting)] hover:opacity-85"
+              className="inline-flex cursor-pointer items-center gap-0.5 rounded bg-attention/15 px-1.5 py-0.5 font-mono text-2xs font-medium whitespace-nowrap text-warning-text hover:bg-attention/25"
             >
               <Icon name="ArrowUp" className="size-2.5" />
               {latestReleaseTag}
@@ -503,7 +503,7 @@ const DeviceRow = memo(function DeviceRow(props: DeviceProps & {
                   type="button"
                   disabled={isUpdating}
                   onClick={() => handleUpdateDevice(d)}
-                  className="inline-flex cursor-pointer items-center gap-0.5 rounded-full bg-[var(--waiting-tint)] px-2 py-0.5 font-mono text-2xs font-medium whitespace-nowrap text-[var(--waiting)] hover:opacity-85"
+                  className="inline-flex cursor-pointer items-center gap-0.5 rounded bg-attention/15 px-1.5 py-0.5 font-mono text-2xs font-medium whitespace-nowrap text-warning-text hover:bg-attention/25"
                 >
                   <Icon name="ArrowUp" className="size-2.5" />
                   {latestReleaseTag}
@@ -521,14 +521,14 @@ const DeviceRow = memo(function DeviceRow(props: DeviceProps & {
         </div>
       </TableCell>
       <TableCell className="col-span-2 block whitespace-nowrap md:hidden lg:table-cell">
-        <div className="inline-flex flex-nowrap items-center gap-1.5 whitespace-nowrap">
+        <div className="inline-flex flex-wrap items-center gap-1.5 whitespace-nowrap">
           <Badge
             variant="outline"
             className={cn(
               "border-transparent whitespace-nowrap",
               d.hasPassword
-                ? "bg-[var(--done-tint)] text-[var(--done)]"
-                : "bg-[var(--waiting-tint)] text-[var(--waiting)]",
+                ? "bg-success/15 text-success-foreground"
+                : "bg-attention/15 text-warning-text",
             )}
           >
             {d.hasPassword ? t("common.password") : t("common.open")}

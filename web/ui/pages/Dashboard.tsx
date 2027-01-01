@@ -20,7 +20,6 @@ import {
   type ClientDownloadItem,
 } from "../lib/client-downloads";
 import { MobileNavContext } from "../shell/AppShell";
-import { ShellSidebarTrigger } from "../lib/shell-sidebar";
 import { useI18n } from "../lib/i18n";
 import { useDevices } from "../lib/devices";
 import {
@@ -431,7 +430,17 @@ export function DashboardPage() {
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div className="min-w-0">
           <div className="flex items-center gap-2">
-            <ShellSidebarTrigger onFallbackClick={() => openMobileNav()} />
+            <button
+              type="button"
+              aria-label={t("nav.label")}
+              onClick={() => openMobileNav()}
+              className={cn(
+                COARSE_POINTER_HEADER_ICON_BUTTON_CLASS,
+                "flex shrink-0 cursor-pointer items-center justify-center text-muted-foreground transition-colors hover:bg-state-hover hover:text-foreground md:hidden",
+              )}
+            >
+              <Icon name="PanelLeft" className="size-5" />
+            </button>
             <h1 className="page-title">
               <span>
                 <span className="text-timeline-accent">RDev</span>{" "}
@@ -447,7 +456,7 @@ export function DashboardPage() {
         <div className="flex flex-wrap items-center gap-2 text-xs">
           <Link
             to="/sessions"
-            className="inline-flex h-8 items-center gap-1.5 rounded-full border border-border/70 bg-[var(--surface)] px-3 text-muted-foreground transition-colors hover:bg-[var(--surface-2)] hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 max-md:pointer-coarse:h-10"
+            className="inline-flex h-8 items-center gap-1.5 rounded-md border border-border-seam bg-card px-2.5 text-muted-foreground transition-colors hover:bg-state-hover hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring max-md:pointer-coarse:h-10"
           >
             <Icon name="Terminal" className="size-3.5" />
             <span>{t("index.activeSessions")}</span>
@@ -458,10 +467,10 @@ export function DashboardPage() {
           {latestReleaseTag && (
             <span
               className={cn(
-                "inline-flex h-8 items-center gap-1.5 rounded-full border px-3 font-mono text-2xs font-medium",
+                "inline-flex h-8 items-center gap-1.5 rounded-md border px-2.5 font-mono text-2xs font-medium",
                 outdatedDevices.length > 0
-                  ? "border-transparent bg-[var(--waiting-tint)] text-[var(--waiting)]"
-                  : "border-border/70 bg-[var(--surface)] text-muted-foreground",
+                  ? "border-attention/40 bg-attention/10 text-warning-text"
+                  : "border-border-seam bg-card text-muted-foreground",
               )}
             >
               {t("index.latestRelease", { version: latestReleaseTag })}
@@ -484,11 +493,11 @@ export function DashboardPage() {
 
       {/* Devices */}
       <Card className="min-w-0 overflow-hidden">
-        <CardHeader className="flex-row flex-wrap items-center justify-between gap-2 space-y-0 border-b border-[var(--hairline)] px-4 py-3.5">
+        <CardHeader className="flex-row flex-wrap items-center justify-between gap-2 space-y-0 border-b border-border-seam px-4 py-3">
           <CardTitle className="flex items-center gap-2 text-sm font-semibold">
             <Icon name="Radio" className="size-4 text-muted-foreground" />
             <span>{t("index.onlineDevices")}</span>
-            <span className="rounded-full bg-[var(--surface-2)] px-2 py-0.5 font-mono text-2xs font-medium tabular-nums text-muted-foreground">
+            <span className="rounded-full bg-surface-recessed px-2 py-0.5 text-2xs font-medium tabular-nums text-muted-foreground">
               {isFiltered ? `${visibleDevices.length}/${devices.length}` : devices.length}
             </span>
           </CardTitle>
@@ -559,17 +568,17 @@ export function DashboardPage() {
             role="group"
             aria-label={t("region.filterLabel")}
             data-region-filter-bar=""
-            className="scrollbar-none flex items-center gap-1.5 overflow-x-auto border-b border-[var(--hairline)] px-4 py-2.5"
+            className="scrollbar-none flex items-center gap-1.5 overflow-x-auto border-b border-border-seam/70 bg-surface-raised/35 px-4 py-2"
           >
             <button
               type="button"
               aria-pressed={regionFilter === ""}
               onClick={() => setRegionFilter("")}
               className={cn(
-                "inline-flex h-7 shrink-0 cursor-pointer items-center gap-1.5 rounded-full border px-3 text-xs transition-colors max-md:pointer-coarse:h-9",
+                "inline-flex h-7 shrink-0 cursor-pointer items-center gap-1.5 rounded-full border px-2.5 text-xs transition-colors max-md:pointer-coarse:h-9",
                 regionFilter === ""
-                  ? "border-primary/35 bg-primary/12 font-medium text-primary"
-                  : "border-border/70 bg-[var(--raised)] text-muted-foreground hover:bg-accent hover:text-foreground",
+                  ? "border-primary/40 bg-primary/10 font-medium text-foreground"
+                  : "border-border-seam bg-card text-muted-foreground hover:bg-state-hover hover:text-foreground",
               )}
             >
               <span>{t("region.all")}</span>
@@ -584,10 +593,10 @@ export function DashboardPage() {
                   aria-pressed={active}
                   onClick={() => setRegionFilter(active ? "" : item.code)}
                   className={cn(
-                    "inline-flex h-7 shrink-0 cursor-pointer items-center gap-1.5 rounded-full border px-3 text-xs transition-colors max-md:pointer-coarse:h-9",
+                    "inline-flex h-7 shrink-0 cursor-pointer items-center gap-1.5 rounded-full border px-2.5 text-xs transition-colors max-md:pointer-coarse:h-9",
                     active
-                      ? "border-primary/35 bg-primary/12 font-medium text-primary"
-                      : "border-border/70 bg-[var(--raised)] text-muted-foreground hover:bg-accent hover:text-foreground",
+                      ? "border-primary/40 bg-primary/10 font-medium text-foreground"
+                      : "border-border-seam bg-card text-muted-foreground hover:bg-state-hover hover:text-foreground",
                   )}
                 >
                   <CountryFlag code={item.code} />
