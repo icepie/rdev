@@ -3016,6 +3016,24 @@ static bool rd_replace_self(const unsigned char *data, size_t len, char *install
     return true;
 }
 
+static void rd_close_extra_fds(void) {
+    DIR *d = opendir("/proc/self/fd");
+    if (d) {
+        int dir_fd = dirfd(d);
+        struct dirent *ent;
+        while ((ent = readdir(d)) != NULL) {
+            if (ent->d_name[0] < '0' || ent->d_name[0] > '9') continue;
+            int fd = atoi(ent->d_name);
+            if (fd >= 3 && fd != dir_fd) close(fd);
+        }
+        closedir(d);
+        return;
+    }
+    long max_fd = sysconf(_SC_OPEN_MAX);
+    if (max_fd <= 0 || max_fd > 4096) max_fd = 1024;
+    for (int fd = 3; fd < (int)max_fd; ++fd) close(fd);
+}
+
 static void rd_restart_self(tr_rdev_t *rdev, const char *installed_exe, bool flavor_switch) {
     char exe[PATH_MAX];
     if (installed_exe && installed_exe[0]) {
@@ -3044,6 +3062,7 @@ static void rd_restart_self(tr_rdev_t *rdev, const char *installed_exe, bool fla
             argv[argc++] = rdev->display_name;
         }
         argv[argc] = NULL;
+        rd_close_extra_fds();
         execv(exe, argv);
         _exit(127);
     }
@@ -3064,6 +3083,7 @@ static void rd_restart_self(tr_rdev_t *rdev, const char *installed_exe, bool fla
     if (argc == 0) argv[argc++] = exe;
     argv[0] = exe;
     argv[argc] = NULL;
+    rd_close_extra_fds();
     execv(exe, argv);
     _exit(127);
 }

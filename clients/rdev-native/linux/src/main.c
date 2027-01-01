@@ -610,6 +610,7 @@ static int cmd_up(int argc, char **argv, bool rdev_command) {
     memset(&cfg, 0, sizeof(cfg));
     cfg.port = 7442;
     cfg.https_port = TR_TS_DEFAULT_HTTPS_PORT;
+    bool port_explicit = false;
     const char *rdev_server = NULL;
     const char *rdev_id = NULL;
     const char *rdev_password = NULL;
@@ -636,6 +637,7 @@ static int cmd_up(int argc, char **argv, bool rdev_command) {
                 return 1;
             }
             cfg.port = (uint16_t)p;
+            port_explicit = true;
         } else if (strcmp(argv[i], "--https-port") == 0 && i + 1 < argc) {
             int p = atoi(argv[++i]);
             if (p <= 0 || p > 65535) {
@@ -790,9 +792,20 @@ static int cmd_up(int argc, char **argv, bool rdev_command) {
         return 1;
     }
     if (tr_host_start(host) != 0) {
-        fprintf(stderr, "Failed to start HTTP server on port %u\n", (unsigned)cfg.port);
-        tr_host_destroy(host);
-        return 1;
+        if (cfg.rdev_mode && !port_explicit) {
+            tr_host_destroy(host);
+            cfg.port = 0;
+            host = tr_host_create(&cfg);
+            if (!host || tr_host_start(host) != 0) {
+                fprintf(stderr, "Failed to start HTTP server on fallback ephemeral port\n");
+                if (host) tr_host_destroy(host);
+                return 1;
+            }
+        } else {
+            fprintf(stderr, "Failed to start HTTP server on port %u\n", (unsigned)cfg.port);
+            tr_host_destroy(host);
+            return 1;
+        }
     }
 
     printf("%s %s running\n", "NX", TAILREMOTE_VERSION);
