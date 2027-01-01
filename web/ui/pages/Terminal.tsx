@@ -24,7 +24,9 @@ import {
 } from "../lib/xterm-terminal";
 import {
   TerminalMobileBar,
+  TERMINAL_KEYBOARD_BAR_STORAGE_KEY,
   applyMobileTerminalModifiers,
+  detectTouchKeyboardDefault,
   type MobileTerminalModifiers,
 } from "../components/terminal-mobile-bar";
 import {
@@ -202,6 +204,50 @@ export function TerminalPage() {
   });
   const mobileModifiersRef = useRef<MobileTerminalModifiers>(mobileModifiers);
   mobileModifiersRef.current = mobileModifiers;
+  const [touchKeyboardDefault, setTouchKeyboardDefault] = useState<boolean>(() =>
+    detectTouchKeyboardDefault(),
+  );
+  const [keyboardBarOverride, setKeyboardBarOverride] = useState<"show" | "hide" | null>(() => {
+    try {
+      const saved = localStorage.getItem(TERMINAL_KEYBOARD_BAR_STORAGE_KEY);
+      return saved === "show" || saved === "hide" ? saved : null;
+    } catch {
+      return null;
+    }
+  });
+  const showKeyboardBar = keyboardBarOverride
+    ? keyboardBarOverride === "show"
+    : touchKeyboardDefault;
+
+  useEffect(() => {
+    const sync = () => setTouchKeyboardDefault(detectTouchKeyboardDefault());
+    const mqCoarse = window.matchMedia?.("(pointer: coarse)");
+    const mqAnyCoarse = window.matchMedia?.("(any-pointer: coarse)");
+    mqCoarse?.addEventListener?.("change", sync);
+    mqAnyCoarse?.addEventListener?.("change", sync);
+    window.addEventListener("resize", sync, { passive: true });
+    return () => {
+      mqCoarse?.removeEventListener?.("change", sync);
+      mqAnyCoarse?.removeEventListener?.("change", sync);
+      window.removeEventListener("resize", sync);
+    };
+  }, []);
+
+  const toggleKeyboardBar = useCallback(() => {
+    const nextVisible = !showKeyboardBar;
+    const nextOverride: "show" | "hide" = nextVisible ? "show" : "hide";
+    setKeyboardBarOverride(nextOverride);
+    try {
+      localStorage.setItem(TERMINAL_KEYBOARD_BAR_STORAGE_KEY, nextOverride);
+    } catch {
+      /* storage unavailable */
+    }
+    requestAnimationFrame(() => {
+      for (const tab of tabsRef.current.values()) {
+        if (tab.opened) tab.layout.request();
+      }
+    });
+  }, [showKeyboardBar]);
 
   const tabsRef = useRef(new Map<number, TermTab>());
   const counterRef = useRef(0);
@@ -1050,13 +1096,30 @@ export function TerminalPage() {
                   {/* Renderer switcher + Pane split / close (agent-page style). */}
                   <div className="flex shrink-0 items-center gap-0.5">
                     {paneId === focusedPane && (
-                      <DropdownMenu>
+                      <>
+                        <button
+                          type="button"
+                          aria-pressed={showKeyboardBar}
+                          aria-label={t("terminal.keyboardBar")}
+                          title={t("terminal.keyboardBar")}
+                          onClick={toggleKeyboardBar}
+                          className={cn(
+                            COARSE_POINTER_HEADER_ICON_BUTTON_CLASS,
+                            "mr-0.5 flex cursor-pointer items-center justify-center rounded-md border transition-colors",
+                            showKeyboardBar
+                              ? "border-primary/50 bg-primary/10 text-primary"
+                              : "border-transparent text-muted-foreground hover:bg-state-hover hover:text-foreground",
+                          )}
+                        >
+                          <Icon name="Keyboard" className="size-3.5" />
+                        </button>
+                        <DropdownMenu>
                         <DropdownMenuTrigger asChild>
                           <button
                             type="button"
                             aria-label={t("terminal.renderer")}
                             title={t("terminal.renderer")}
-                            className="mr-0.5 flex h-7 shrink-0 cursor-pointer items-center gap-1 rounded-md border border-border-seam bg-card px-2 text-[11px] font-medium text-muted-foreground transition-colors hover:bg-state-hover hover:text-foreground max-md:pointer-coarse:h-8"
+                            className="mr-0.5 flex h-7 shrink-0 cursor-pointer items-center gap-1 rounded-md border border-border-seam bg-card px-2 text-[11px] font-medium text-muted-foreground transition-colors hover:bg-state-hover hover:text-foreground pointer-coarse:h-8"
                           >
                             <Icon name="SlidersHorizontal" className="size-3 shrink-0" />
                             <span>{t(engineBadgeKey(activeEngine))}</span>
@@ -1081,6 +1144,7 @@ export function TerminalPage() {
                           ))}
                         </DropdownMenuContent>
                       </DropdownMenu>
+                      </>
                     )}
                     <button
                       type="button"
@@ -1149,8 +1213,9 @@ export function TerminalPage() {
         })}
       </div>
 
-      {/* Mobile accessory keys & IME input bar */}
+      {/* Touch / toggleable accessory keys & IME input bar */}
       <TerminalMobileBar
+        visible={showKeyboardBar}
         modifiers={mobileModifiers}
         onToggleModifier={(mod) =>
           setMobileModifiers((prev) => ({ ...prev, [mod]: !prev[mod] }))

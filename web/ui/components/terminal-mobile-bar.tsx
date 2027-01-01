@@ -69,13 +69,47 @@ const MOBILE_KEYS: MobileKeyDef[] = [
   { label: "Enter", key: "\r" },
 ];
 
+export const TERMINAL_KEYBOARD_BAR_STORAGE_KEY = "rdevTerminal.keyboardBar";
+
+/**
+ * Returns whether the terminal accessory keyboard bar should be shown by
+ * default: enabled on phones AND tablets (portrait or landscape) as well as
+ * narrow mobile viewports, without requiring manual activation.
+ */
+export function detectTouchKeyboardDefault(
+  env?: {
+    coarsePointer?: boolean;
+    anyCoarsePointer?: boolean;
+    maxTouchPoints?: number;
+    innerWidth?: number;
+    narrowViewport?: boolean;
+  },
+): boolean {
+  if (env) {
+    if (env.coarsePointer) return true;
+    if (env.anyCoarsePointer && (env.maxTouchPoints ?? 0) > 0 && (env.innerWidth ?? 0) <= 1440) {
+      return true;
+    }
+    return Boolean(env.narrowViewport);
+  }
+  if (typeof window === "undefined" || typeof navigator === "undefined") return false;
+  const coarsePointer = Boolean(window.matchMedia?.("(pointer: coarse)").matches);
+  if (coarsePointer) return true;
+  const anyCoarsePointer = Boolean(window.matchMedia?.("(any-pointer: coarse)").matches);
+  const maxTouchPoints = navigator.maxTouchPoints ?? 0;
+  if (anyCoarsePointer && maxTouchPoints > 0 && window.innerWidth <= 1440) return true;
+  return Boolean(window.matchMedia?.("(max-width: 767px)").matches);
+}
+
 export function TerminalMobileBar({
+  visible = true,
   modifiers,
   onToggleModifier,
   onSendData,
   onFocusTerminal,
   t,
 }: {
+  visible?: boolean;
   modifiers: MobileTerminalModifiers;
   onToggleModifier: (mod: "ctrl" | "alt") => void;
   onSendData: (data: string) => void;
@@ -113,8 +147,13 @@ export function TerminalMobileBar({
     setTimeout(() => inputRef.current?.focus(), 30);
   };
 
+  if (!visible) return null;
+
   return (
-    <div className="hidden shrink-0 flex-col border-t border-border/60 bg-sidebar pb-[var(--app-safe-area-bottom,0px)] max-md:flex">
+    <div
+      data-terminal-keyboard-bar="true"
+      className="flex shrink-0 flex-col border-t border-border/60 bg-sidebar pb-[var(--app-safe-area-bottom,0px)]"
+    >
       {composerOpen && (
         <form
           onSubmit={(e) => {
@@ -171,7 +210,7 @@ export function TerminalMobileBar({
             });
           }}
           className={cn(
-            "flex min-h-[34px] min-w-10 shrink-0 cursor-pointer items-center justify-center gap-1 rounded-lg border px-2 text-xs font-medium max-md:pointer-coarse:min-h-10",
+            "flex min-h-[34px] min-w-10 shrink-0 cursor-pointer items-center justify-center gap-1 rounded-lg border px-2 text-xs font-medium pointer-coarse:min-h-10",
             composerOpen
               ? "border-primary bg-primary text-primary-foreground"
               : "border-border bg-background text-foreground",
@@ -190,7 +229,7 @@ export function TerminalMobileBar({
             if (!composerOpen) onFocusTerminal();
           }}
           className={cn(
-            "min-h-[34px] min-w-11 shrink-0 cursor-pointer rounded-lg border px-2.5 py-1.5 text-[0.8rem] font-medium max-md:pointer-coarse:min-h-10",
+            "min-h-[34px] min-w-11 shrink-0 cursor-pointer rounded-lg border px-2.5 py-1.5 text-[0.8rem] font-medium pointer-coarse:min-h-10",
             modifiers.ctrl
               ? "border-primary bg-primary text-primary-foreground"
               : "border-border bg-background text-foreground",
@@ -208,7 +247,7 @@ export function TerminalMobileBar({
             if (!composerOpen) onFocusTerminal();
           }}
           className={cn(
-            "min-h-[34px] min-w-11 shrink-0 cursor-pointer rounded-lg border px-2.5 py-1.5 text-[0.8rem] font-medium max-md:pointer-coarse:min-h-10",
+            "min-h-[34px] min-w-11 shrink-0 cursor-pointer rounded-lg border px-2.5 py-1.5 text-[0.8rem] font-medium pointer-coarse:min-h-10",
             modifiers.alt
               ? "border-primary bg-primary text-primary-foreground"
               : "border-border bg-background text-foreground",
@@ -227,7 +266,7 @@ export function TerminalMobileBar({
               onSendData(k.key);
               if (!composerOpen) onFocusTerminal();
             }}
-            className="min-h-[34px] min-w-11 shrink-0 cursor-pointer rounded-lg border border-border bg-background px-2.5 py-1.5 text-[0.8rem] text-foreground active:bg-state-active max-md:pointer-coarse:min-h-10"
+            className="min-h-[34px] min-w-11 shrink-0 cursor-pointer rounded-lg border border-border bg-background px-2.5 py-1.5 text-[0.8rem] text-foreground active:bg-state-active pointer-coarse:min-h-10"
           >
             {k.label}
           </button>

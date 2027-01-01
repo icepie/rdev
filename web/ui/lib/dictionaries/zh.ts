@@ -282,6 +282,7 @@ export const zh = {
   "terminal.rendererBadgeRestty": "Restty GPU",
   "terminal.rendererBadgeWebgl": "WebGL GPU",
   "terminal.rendererBadgeDom": "DOM",
+  "terminal.keyboardBar": "快捷小键盘",
   "terminal.mobileInputToggle": "切换移动端命令输入框（适合中文输入法与粘贴）",
   "terminal.mobileInputShort": "输入",
   "terminal.mobileInputPlaceholder": "输入命令或文本（支持中文输入法与粘贴）…",

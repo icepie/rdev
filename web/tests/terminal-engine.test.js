@@ -3,7 +3,10 @@ import {
   normalizeRendererMode,
   resolveInitialEngine,
 } from "../ui/lib/xterm-terminal";
-import { applyMobileTerminalModifiers } from "../ui/components/terminal-mobile-bar";
+import {
+  applyMobileTerminalModifiers,
+  detectTouchKeyboardDefault,
+} from "../ui/components/terminal-mobile-bar";
 
 describe("terminal dual-engine selection", () => {
   const webgpuCapable = {
@@ -111,5 +114,48 @@ describe("mobile sticky terminal modifiers", () => {
       out: "\x1b\x18",
       consumed: true,
     });
+  });
+
+  it("shows the accessory keyboard bar by default on phones AND tablets (portrait & landscape)", () => {
+    // Tablet in landscape (1180x820, coarse primary pointer)
+    expect(
+      detectTouchKeyboardDefault({
+        coarsePointer: true,
+        anyCoarsePointer: true,
+        maxTouchPoints: 5,
+        innerWidth: 1180,
+        narrowViewport: false,
+      }),
+    ).toBe(true);
+    // Tablet in landscape with Bluetooth mouse/stylus attached (fine primary, coarse secondary)
+    expect(
+      detectTouchKeyboardDefault({
+        coarsePointer: false,
+        anyCoarsePointer: true,
+        maxTouchPoints: 5,
+        innerWidth: 1280,
+        narrowViewport: false,
+      }),
+    ).toBe(true);
+    // Narrow mobile viewport
+    expect(
+      detectTouchKeyboardDefault({
+        coarsePointer: false,
+        anyCoarsePointer: false,
+        maxTouchPoints: 0,
+        innerWidth: 390,
+        narrowViewport: true,
+      }),
+    ).toBe(true);
+    // Desktop mouse-only screen
+    expect(
+      detectTouchKeyboardDefault({
+        coarsePointer: false,
+        anyCoarsePointer: false,
+        maxTouchPoints: 0,
+        innerWidth: 1440,
+        narrowViewport: false,
+      }),
+    ).toBe(false);
   });
 });

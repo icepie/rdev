@@ -280,6 +280,7 @@ export const en = {
   "terminal.rendererBadgeRestty": "Restty GPU",
   "terminal.rendererBadgeWebgl": "WebGL GPU",
   "terminal.rendererBadgeDom": "DOM",
+  "terminal.keyboardBar": "Virtual keyboard",
   "terminal.mobileInputToggle": "Toggle mobile command input bar (IME & paste friendly)",
   "terminal.mobileInputShort": "Input",
   "terminal.mobileInputPlaceholder": "Type command or text (IME & paste friendly)…",

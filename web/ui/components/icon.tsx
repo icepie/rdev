@@ -100,6 +100,33 @@ import {
   subscribeExtendedIcons,
 } from "./icon-registry";
 
+const KeyboardStrokeRoundedIcon: IconSvgElement = [
+  [
+    "rect",
+    {
+      x: "2",
+      y: "5",
+      width: "20",
+      height: "14",
+      rx: "3",
+      stroke: "currentColor",
+      strokeWidth: "1.5",
+      key: "0",
+    },
+  ],
+  [
+    "path",
+    {
+      d: "M6 9.5H6.01M10 9.5H10.01M14 9.5H14.01M18 9.5H18.01M6 12.5H6.01M10 12.5H10.01M14 12.5H14.01M18 12.5H18.01M8 15.5H16",
+      stroke: "currentColor",
+      strokeLinecap: "round",
+      strokeLinejoin: "round",
+      strokeWidth: "1.75",
+      key: "1",
+    },
+  ],
+];
+
 const PlusStrokeRoundedIcon: IconSvgElement = [
   [
     "path",
@@ -249,6 +276,7 @@ const CORE_ICON_MAP = {
   Info: InformationCircleIcon,
   Inbox: InboxIcon,
   Key: Key01Icon,
+  Keyboard: KeyboardStrokeRoundedIcon,
   ListTodo: CheckListIcon,
   Loading: Loading03Icon,
   LockOpen: LockOpenIcon,
