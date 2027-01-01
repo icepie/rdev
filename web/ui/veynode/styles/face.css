@@ -1,0 +1,404 @@
+/*
+ * A Bot's face (face/screen-face.ts). Here and not in the drawing: a <style> that comes and goes with a face makes
+ * Safari work out the whole page again, which in a long chat stops a scroll. `m-…` is its mood.
+ */
+.bot-face {
+  --face-ease: cubic-bezier(0.45, 0, 0.2, 1);
+  --face-bounce: cubic-bezier(0.3, 1.6, 0.5, 1);
+  .head,
+  .eyes,
+  .look,
+  .badge,
+  .spark,
+  .stalk,
+  .zz,
+  .prop,
+  .peek {
+    transform-box: view-box;
+  }
+  .eyes {
+    transform-origin: 32px 34.5px;
+  }
+  .head {
+    transform-origin: 32px 60px;
+  }
+  .peek {
+    transform-origin: 12px 72px;
+  }
+  .lamp {
+    opacity: 0;
+  }
+  &.m-inactive .stalk {
+    transform: rotate(16deg);
+  }
+  &.m-failed .stalk {
+    transform: rotate(8deg);
+  }
+  &.m-working .peek {
+    transform: translate(0, -1px) rotate(3deg);
+  }
+  &.m-waiting .peek {
+    transform: translate(0, -1.5px) rotate(1.5deg);
+  }
+  &.m-failed .peek {
+    transform: translate(0, 1.5px);
+  }
+  &.m-inactive .peek {
+    transform: translate(0, 3.5px) rotate(-4deg);
+  }
+  &.m-inactive .face {
+    opacity: 0.7;
+  }
+}
+
+.bot-face:where(.moves) {
+  .prop {
+    animation: face-spin 0.9s linear infinite;
+  }
+  &.m-ack .prop {
+    animation-duration: 0.3s;
+  }
+  &.m-inactive .prop {
+    animation: none;
+  }
+  &.m-idle .eyes {
+    animation: face-blink 6s var(--face-ease) infinite;
+  }
+  &.m-idle .look {
+    animation: face-idle-look 6s var(--face-ease) infinite;
+  }
+  &.m-ack .head {
+    animation: face-nod 1.8s var(--face-bounce) infinite;
+  }
+  &.m-ack .eyes {
+    animation: face-pop 1.8s var(--face-bounce) infinite;
+  }
+  &.m-ack .spark {
+    transform-origin: 53px 11px;
+    animation: face-spark 1.8s var(--face-ease) infinite;
+  }
+  &.m-thinking .look {
+    animation: face-ponder 4s var(--face-ease) infinite;
+  }
+  &.m-thinking .eyes {
+    animation: face-blink2 4s var(--face-ease) infinite;
+  }
+  .dot {
+    animation: face-dot 1.2s var(--face-ease) infinite;
+  }
+  .d2 {
+    animation-delay: 0.2s;
+  }
+  .d3 {
+    animation-delay: 0.4s;
+  }
+  /* A working face only blinks its cursor: a face redrawn every frame keeps a phone's processor busy for as long as a Bot works. */
+  &.m-working .cursor {
+    animation: face-cursor 1s steps(1) infinite;
+  }
+  &.m-observing .look {
+    animation: face-survey 5s var(--face-ease) infinite;
+  }
+  &.m-observing .eyes {
+    animation: face-blink2 5s var(--face-ease) infinite;
+  }
+  &.m-waiting .eyes {
+    animation: face-blink 5s var(--face-ease) infinite;
+  }
+  &.m-waiting .badge {
+    transform-origin: 52.5px 13px;
+    animation: face-badge 2.4s var(--face-bounce) infinite;
+  }
+  &.m-done .head {
+    animation: face-hop 2.4s var(--face-bounce) infinite;
+  }
+  &.m-done .eyes {
+    animation: face-pop 2.4s var(--face-bounce) infinite;
+  }
+  &.m-inactive .face {
+    animation: face-doze 4s ease-in-out infinite;
+  }
+  &.m-inactive .zz {
+    animation: face-zz 4s ease-out infinite;
+  }
+  .stalk {
+    animation: face-sway 4.2s ease-in-out infinite;
+  }
+  &.m-ack .stalk {
+    animation: face-sway 1.2s ease-in-out infinite;
+  }
+  &.m-inactive .stalk,
+  &.m-working .stalk,
+  &.m-working .prop {
+    animation: none;
+  }
+  &.m-failed .stalk {
+    animation: none;
+  }
+  &.m-thinking .lamp,
+  &.m-ack .lamp {
+    animation: face-hum 1s ease-in-out infinite;
+  }
+  &.m-working .lamp {
+    opacity: 0.6;
+  }
+  &.m-idle .peek,
+  &.m-observing .peek {
+    animation: face-lean 6s ease-in-out infinite;
+  }
+  &.m-ack .peek {
+    animation: face-rise 1.8s var(--face-bounce) infinite;
+  }
+  &.m-done .peek {
+    animation: face-cheer 2.4s var(--face-bounce) infinite;
+  }
+  /* Two faces side by side do not blink together. */
+  .look,
+  .eyes,
+  .stalk {
+    animation-delay: var(--face-delay, 0s) !important;
+  }
+  /* Who wants a face to stand still says so of the face: to ask for all in it costs a whole page. */
+  * {
+    animation-play-state: var(--face-plays, running) !important;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .bot-face * {
+    animation: none !important;
+  }
+}
+
+@keyframes face-spin {
+  0%,
+  100% {
+    transform: scaleX(1);
+  }
+  50% {
+    transform: scaleX(0.12);
+  }
+}
+@keyframes face-lean {
+  0%,
+  100% {
+    transform: rotate(0);
+  }
+  50% {
+    transform: rotate(2deg);
+  }
+}
+@keyframes face-rise {
+  0% {
+    transform: translateY(6px);
+  }
+  22% {
+    transform: translateY(-1.2px);
+  }
+  36%,
+  100% {
+    transform: translateY(0);
+  }
+}
+@keyframes face-cheer {
+  0%,
+  12%,
+  50%,
+  100% {
+    transform: translateY(0) rotate(0);
+  }
+  28% {
+    transform: translateY(-2.6px) rotate(3deg);
+  }
+}
+@keyframes face-blink {
+  0%,
+  44%,
+  50%,
+  90%,
+  100% {
+    transform: scale(1, 1);
+  }
+  46.5%,
+  93% {
+    transform: scale(1.1, 0.1);
+  }
+}
+@keyframes face-blink2 {
+  0%,
+  48%,
+  54%,
+  100% {
+    transform: scale(1, 1);
+  }
+  51% {
+    transform: scale(1.1, 0.1);
+  }
+}
+@keyframes face-idle-look {
+  0%,
+  55%,
+  85%,
+  100% {
+    transform: translate(0, 0);
+  }
+  62%,
+  78% {
+    transform: translate(-1.6px, 0.4px);
+  }
+}
+@keyframes face-ponder {
+  0%,
+  100% {
+    transform: translate(0, 0);
+  }
+  50% {
+    transform: translate(0.8px, -0.6px);
+  }
+}
+@keyframes face-nod {
+  0%,
+  100% {
+    transform: translateY(0) scale(1, 1);
+  }
+  12% {
+    transform: translateY(1.4px) scale(1.03, 0.96);
+  }
+  26% {
+    transform: translateY(-0.8px) scale(0.99, 1.01);
+  }
+  40% {
+    transform: translateY(0) scale(1, 1);
+  }
+}
+@keyframes face-pop {
+  0%,
+  50%,
+  100% {
+    transform: scale(1);
+  }
+  18% {
+    transform: scale(1.18);
+  }
+}
+@keyframes face-spark {
+  0%,
+  100% {
+    transform: scale(0.3);
+    opacity: 0;
+  }
+  18% {
+    transform: scale(1.1);
+    opacity: 1;
+  }
+  45% {
+    transform: scale(0.8);
+    opacity: 0;
+  }
+}
+@keyframes face-dot {
+  0%,
+  60%,
+  100% {
+    opacity: 0.3;
+  }
+  30% {
+    opacity: 1;
+  }
+}
+@keyframes face-cursor {
+  0% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0;
+  }
+}
+@keyframes face-survey {
+  0%,
+  10% {
+    transform: translate(0, 0);
+  }
+  22%,
+  42% {
+    transform: translate(-0.6px, 0);
+  }
+  56%,
+  76% {
+    transform: translate(6.4px, 0);
+  }
+  88%,
+  100% {
+    transform: translate(0, 0);
+  }
+}
+@keyframes face-badge {
+  0%,
+  60%,
+  100% {
+    transform: translateY(0) scale(1);
+  }
+  10% {
+    transform: translateY(-1.6px) scale(1.1);
+  }
+  22% {
+    transform: translateY(0) scale(1);
+  }
+}
+@keyframes face-hop {
+  0%,
+  12%,
+  50%,
+  100% {
+    transform: translateY(0) scale(1, 1);
+  }
+  18% {
+    transform: translateY(0.8px) scale(1.04, 0.95);
+  }
+  28% {
+    transform: translateY(-1.6px) scale(0.98, 1.02);
+  }
+  40% {
+    transform: translateY(0) scale(1, 1);
+  }
+}
+@keyframes face-doze {
+  0%,
+  100% {
+    opacity: 0.55;
+  }
+  50% {
+    opacity: 0.9;
+  }
+}
+@keyframes face-zz {
+  0% {
+    transform: translate(0, 0);
+    opacity: 0;
+  }
+  20% {
+    opacity: 0.9;
+  }
+  100% {
+    transform: translate(4px, -8px);
+    opacity: 0;
+  }
+}
+@keyframes face-sway {
+  0%,
+  100% {
+    transform: rotate(-4deg);
+  }
+  50% {
+    transform: rotate(5deg);
+  }
+}
+@keyframes face-hum {
+  0%,
+  100% {
+    opacity: 0.35;
+  }
+  50% {
+    opacity: 0.8;
+  }
+}

@@ -1,0 +1,366 @@
+/* @veynode/ui: the shadcn token layer, set to Veynode (a blue accent unless another is chosen, neutral greys), and the
+   scales. Imported by styles/index.css; see packages/ui/README.md. */
+@custom-variant dark (&:is(.dark *));
+
+/* The shared face SVGs inject a global @keyframes spin (a squash), which
+   overrides Tailwind's; point animate-spin at a keyframe of our own. */
+@theme {
+  /* Code and terminals. The font comes with Veynode, so that it is the same on every computer and phone. */
+  --font-mono: "JetBrains Mono Variable", ui-monospace, "SF Mono", Menlo, Consolas, "DejaVu Sans Mono", monospace;
+  /* In px, all of them: `md` is MOBILE_BREAKPOINT in hooks/use-mobile.ts, and Tailwind sorts them by one unit. */
+  --breakpoint-sm: 640px;
+  --breakpoint-md: 744px;
+  --breakpoint-lg: 1024px;
+  --breakpoint-xl: 1280px;
+  --breakpoint-2xl: 1536px;
+  /* The sizes of words: `xs` 12, `sm` 14 (the usual one), `base` 16, `lg` 17 (a list on a phone), `2xl` 24. No other,
+     but in a chat `base` is 15 on a wide screen (`transcript` in ai.css). */
+  --text-lg: 17px;
+  --text-lg--line-height: 1.5;
+  /* What a class with `transition` in it takes: motion.css has the names. */
+  --default-transition-duration: var(--dur-tint);
+  --default-transition-timing-function: var(--ease-out);
+  --animate-spin: spinner-rotate 1s linear infinite;
+  @keyframes spinner-rotate {
+    to {
+      transform: rotate(360deg);
+    }
+  }
+}
+
+@theme inline {
+  --font-heading: var(--font-sans);
+  /* Chromium knows only the second name of the Mac's font, and would write Latin letters in PingFang. */
+  --font-sans: -apple-system, BlinkMacSystemFont, "PingFang SC", system-ui, sans-serif;
+  --color-sidebar-ring: var(--sidebar-ring);
+  --color-sidebar-border: var(--sidebar-border);
+  --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
+  --color-sidebar-accent: var(--sidebar-accent);
+  --color-sidebar-hover: var(--sidebar-hover);
+  --color-sidebar-active: var(--sidebar-active);
+  --color-sidebar-foreground: var(--sidebar-foreground);
+  --color-sidebar: var(--sidebar);
+  --color-ring: var(--ring);
+  --color-input: var(--input);
+  --color-border: var(--border);
+  --color-destructive: var(--destructive);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-accent: var(--accent);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-muted: var(--muted);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-secondary: var(--secondary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-primary: var(--primary);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-popover: var(--popover);
+  --color-card-foreground: var(--card-foreground);
+  --color-card: var(--card);
+  --color-foreground: var(--foreground);
+  --color-background: var(--background);
+  /* The scales below, under the names of the classes: `rounded-lg`, `shadow-lg`. */
+  --radius-sm: var(--corner-small);
+  --radius-md: var(--corner-inner);
+  --radius-lg: var(--corner-notice);
+  --radius-xl: var(--corner-panel);
+  --radius-2xl: var(--corner-card);
+  --radius-3xl: var(--corner-dialog);
+  --radius-4xl: var(--corner-sheet);
+  --shadow-sm: var(--shadow-small);
+  --shadow-md: var(--shadow-rest);
+  --shadow-lg: var(--shadow-float);
+  --shadow-xl: var(--shadow-dialog);
+}
+
+/* The scales. A look takes one of these, never a number of its own. How high a control is, and so its corner, is in
+   components.css; times and curves are in motion.css. */
+:root {
+  /* Corners, by what has them. */
+  --corner-small: 8px; /* a line of words with a ground */
+  --corner-inner: 10px; /* what lies in a panel or a card: a menu's row, code, a row that is a button */
+  --corner-notice: 14px; /* a line of its own: a notice, a choice in a card */
+  --corner-panel: 16px; /* menus, popovers, rows with a ground */
+  --corner-bubble: 18px; /* a message, a toast */
+  --corner-card: 22px; /* cards, the composer */
+  --corner-dialog: 24px;
+  --corner-drawer: 38px; /* a sheet on a phone, as on iOS */
+  --corner-sheet: 9px; /* the page on a wide screen: as far from the corner of a Mac's window (17px) as from its edges (8px) */
+  --corner-round: 999px;
+  /* Shadows. What lies on a page has none. */
+  /* The edge of all that is over the page, lit from above: a fine line, and a fine shadow close under it, which
+     has it darker below than above. On the dark paper it is the upper rim that is bright. */
+  --edge: 0 0 0 var(--edge-line) rgb(15 18 25 / 0.17), 0 calc(2 * var(--edge-line)) 1.5px rgb(15 18 25 / 0.14);
+  /* One pixel of the screen. One and a half would be thicker on one side of a round button than on the other. */
+  --edge-line: 1px;
+  @media (min-resolution: 1.5dppx) {
+    --edge-line: 0.5px;
+  }
+  @media (min-resolution: 2.5dppx) {
+    --edge-line: calc(1px / 3);
+  }
+  --shadow-small: var(--edge), 0 1px 3px rgb(11 13 18 / 0.08); /* a thing as small as a finger, or in its line */
+  --shadow-rest: var(--edge), 0 4px 18px rgb(11 13 18 / 0.08); /* always over the page: the composer */
+  /* Frosted glass, for the few small capsules over a talk on a phone, which has to work it out anew for each picture
+     while that scrolls: never for a whole bar. Its edge is that of Safari's bar on iOS 27, pixel by pixel: a line
+     that is dark at the sides and faint above and below, and within it, above and below only, a rim of light three
+     pixels of the screen thick, in the colour of what is behind it. That rim shows only against a ground that lets some
+     of the talk through: with a whiter one it is lost. On the light paper it is hollow too: a soft shade along its top
+     and its sides. How that bar bends what is behind it a page cannot do. */
+  --glass: linear-gradient(rgb(253 253 253 / 0.74), rgb(253 253 253 / 0.74));
+  --glass-blur: blur(6px) saturate(1.8);
+  /* The line round it, which Safari draws fainter where its glass is brighter than white: `styles.css` of chat. */
+  --glass-near: 0.055;
+  --glass-far: 0.065;
+  --glass-side: 0.1;
+  @media (dynamic-range: high) {
+    --glass-near: 0.017;
+    --glass-far: 0.025;
+    --glass-side: 0.137;
+  }
+  --shadow-glass:
+    inset 0 calc(2 * var(--edge-line)) rgb(255 255 255 / 0.5),
+    inset 0 calc(-2 * var(--edge-line)) rgb(255 255 255 / 0.5),
+    inset 0 calc(3 * var(--edge-line)) rgb(255 255 255 / 0.25),
+    inset 0 calc(-3 * var(--edge-line)) rgb(255 255 255 / 0.25), inset 0 6px 6px -2px rgb(255 255 255 / 0.3),
+    inset 0 -3px 3px -1px rgb(255 255 255 / 0.3), inset 0 9px 10px 4px rgb(15 18 25 / 0.022),
+    var(--edge-line) 0 rgb(15 18 25 / 0.18), calc(-1 * var(--edge-line)) 0 rgb(15 18 25 / 0.18),
+    calc(2 * var(--edge-line)) 0 rgb(15 18 25 / var(--glass-side)),
+    calc(-2 * var(--edge-line)) 0 rgb(15 18 25 / var(--glass-side)),
+    0 0 0 var(--edge-line) rgb(15 18 25 / var(--glass-near)),
+    0 0 0 calc(2 * var(--edge-line)) rgb(15 18 25 / var(--glass-far)), 0 6px 10px -2px rgb(15 18 25 / 0.02);
+  --shadow-float:
+    var(--edge), 0 2px 6px rgb(11 13 18 / 0.05), 0 12px 28px -8px rgb(11 13 18 / 0.2); /* opens over it, or is carried */
+  --shadow-dialog: var(--edge), 0 20px 48px -12px rgb(11 13 18 / 0.28);
+  /* What lies over what. 1 and 2 are for the parts of one thing; `z-10` and `z-50` in a class are the page and the
+     overlay. */
+  --layer-page: 10; /* sticks to an edge of the page */
+  --layer-divider: 20;
+  --layer-carried: 30;
+  --layer-overlay: 50;
+  --layer-picture: 55;
+  --layer-toast: 60;
+  --layer-splash: 100;
+}
+
+/* A terminal may be light on a dark page, and dark on a light one. The accent is the page's there, too. */
+:root,
+[data-terminal-theme="Light"] {
+  --background: oklch(1 0 0);
+  --foreground: oklch(0.145 0 0);
+  --card: oklch(1 0 0);
+  --card-foreground: oklch(0.145 0 0);
+  --popover: oklch(1 0 0);
+  --popover-foreground: oklch(0.145 0 0);
+  --primary-foreground: oklch(1 0 0);
+  --primary-hover: color-mix(in srgb, var(--primary) 88%, #000);
+  /* The accent as words. */
+  --link: color-mix(in srgb, var(--primary) 90%, #000);
+  /* The neutrals are plain greys; blue is for the accent only. */
+  --secondary: #ebebed;
+  --secondary-foreground: oklch(0.205 0 0);
+  --muted: #f3f3f4;
+  --muted-foreground: #696971;
+  --accent: #ebebed;
+  --accent-foreground: oklch(0.205 0 0);
+  --destructive: var(--failed);
+  --border: #e6e6e9;
+  --input: #f3f3f4;
+  --ring: var(--primary);
+  --sidebar: transparent;
+  --sidebar-foreground: oklch(0.145 0 0);
+  --sidebar-accent: #fff;
+  /* A row under the pointer, and the one that is open: two strengths of one shade, on the paper as on the glass. */
+  --sidebar-hover: rgb(11 13 18 / 0.05);
+  --sidebar-active: rgb(11 13 18 / 0.09);
+  --sidebar-accent-foreground: oklch(0.205 0 0);
+  --sidebar-border: #e6e6e9;
+  --sidebar-ring: var(--primary);
+
+  /* What lies on a page. `surface`: a card, a tool's row; `surface-2`: one under the pointer, a bubble.
+     `raised`: what stands out from the paper or a card: the composer, a button, a choice. */
+  --surface: #f7f7f8;
+  --surface-2: #efeff1;
+  --raised: #fff;
+  /* The line around what floats: decoration. `faint` is the line that says where an empty box or circle is, so it is 3:1
+     on what is under it. */
+  --hairline: rgb(15 18 25 / 0.08);
+  --faint: #8d8d93;
+  /* A light line and a dark one, 1px each: they press words into the paper and lift a card of rows off it. */
+  --emboss-light: #fff;
+  --emboss-dark: #dfdfe2;
+  --engrave: 0 1px 0 rgb(255 255 255 / 0.85);
+  /* States: the words, and the tint under them, on which they are 4.5:1. */
+  --done: #057c4f;
+  --done-tint: #dbf5e9;
+  --failed: #c0362b;
+  --failed-tint: #fde4e1;
+  --waiting: #8a5200;
+  --waiting-tint: #fff1dc;
+  --info: #0a62d2;
+  --info-tint: #d9e8ff;
+  /* Words that do something when they are said (`Shine`), and the same on the accent. */
+  --shine: linear-gradient(90deg, #7a48d8, #d32e97 60%, #cf5712);
+  --shine-on-primary: linear-gradient(90deg, #e6d9ff, #ffc9e8 60%, #ffdcc2);
+  /* What a command prints. Black and white are the text's own colour there. */
+  --ansi-red: #c3392d;
+  --ansi-green: #0b7a4b;
+  --ansi-yellow: #8a5200;
+  --ansi-blue: #1d6fe0;
+  --ansi-magenta: #a83291;
+  --ansi-cyan: #0f7c86;
+  color-scheme: light;
+}
+
+/* On a phone every page has the ground of the list, as in the dark: the status bar of an app on Android stays in that
+   colour, and takes none as light as white. What lies on the page is white, what is filled in it a shade darker. */
+:root:not(.dark),
+[data-terminal-theme="Light"] {
+  @variant max-md {
+    --background: #f5f5f6;
+    --card: #fff;
+    --secondary: #e4e4e7;
+    --muted: #e8e8ea;
+    --muted-foreground: #64646c; /* 4.5:1 also on the greys here */
+    --accent: #e4e4e7;
+    --input: #e8e8ea;
+    --border: #e0e0e4;
+    --surface: #fff;
+    --surface-2: #e8e8ea;
+  }
+}
+
+/* The accents to choose from: the stickers' colours, as dark as white words on them need (4.5:1). On `<html>` it is the
+   page's, on anything else its own, such as a swatch. The states keep their colours. */
+:root,
+[data-accent="blue"] {
+  --primary: #1073e4;
+}
+[data-accent="teal"] {
+  --primary: #04847b;
+}
+[data-accent="green"] {
+  --primary: #018750;
+}
+[data-accent="yellow"] {
+  --primary: #a06b01;
+}
+[data-accent="orange"] {
+  --primary: #bf5804;
+}
+[data-accent="pink"] {
+  --primary: #d32e97;
+}
+[data-accent="purple"] {
+  --primary: #8a59e0;
+}
+
+/* The accent is the same as in the light. The page is darker than what lies on it, and what floats is lighter still. */
+.dark,
+[data-terminal-theme="Dark"] {
+  --background: #18181b;
+  --foreground: #f5f5f7;
+  --card: #1f1f23;
+  --card-foreground: #f5f5f7;
+  --popover: #242428;
+  --popover-foreground: #f5f5f7;
+  --secondary: #37373c;
+  --secondary-foreground: #f5f5f7;
+  --muted: #2d2d31;
+  --muted-foreground: #a1a1aa;
+  --accent: #37373c;
+  --accent-foreground: #f5f5f7;
+  --destructive: var(--failed);
+  --border: rgb(255 255 255 / 0.1);
+  --input: #2d2d31;
+  --sidebar: transparent;
+  --sidebar-foreground: #f5f5f7;
+  --sidebar-accent: #242428;
+  --sidebar-hover: rgb(255 255 255 / 0.06);
+  --sidebar-active: rgb(255 255 255 / 0.12);
+  --sidebar-accent-foreground: #f5f5f7;
+  --sidebar-border: rgb(255 255 255 / 0.1);
+
+  --surface: #1f1f23;
+  --surface-2: #2a2a2e;
+  --raised: #242428;
+  --hairline: rgb(255 255 255 / 0.1);
+  --glass: linear-gradient(rgb(58 58 62 / 0.86), rgb(58 58 62 / 0.86));
+  --glass-blur: blur(4px) saturate(1.8);
+  --shadow-glass:
+    inset 0 var(--edge-line) rgb(255 255 255 / 0.104), inset 0 calc(2 * var(--edge-line)) rgb(255 255 255 / 0.069),
+    inset 0 1px rgb(255 255 255 / 0.093), inset 0 3px 4px -1px rgb(255 255 255 / 0.045),
+    inset 0 calc(-1 * var(--edge-line)) rgb(255 255 255 / 0.104),
+    inset 0 calc(-2 * var(--edge-line)) rgb(255 255 255 / 0.069), inset 0 -1px rgb(255 255 255 / 0.093),
+    inset 0 -3px 4px -1px rgb(255 255 255 / 0.045), var(--edge-line) 0 rgb(0 0 0 / 0.72),
+    calc(-1 * var(--edge-line)) 0 rgb(0 0 0 / 0.72), calc(2 * var(--edge-line)) 0 rgb(0 0 0 / 0.42),
+    calc(-2 * var(--edge-line)) 0 rgb(0 0 0 / 0.42);
+  --edge:
+    inset 0 calc(2 * var(--edge-line)) var(--edge-line) rgb(255 255 255 / 0.16),
+    inset 0 0 0 var(--edge-line) rgb(255 255 255 / 0.1), 0 0 0 var(--edge-line) rgb(0 0 0 / 0.5);
+  --faint: #7c7c83;
+  --emboss-light: rgb(255 255 255 / 0.06);
+  --emboss-dark: rgb(0 0 0 / 0.32);
+  --engrave: none; /* on the dark paper it does not show, on anything lighter it is a smear */
+  --done: #2fd08a;
+  --done-tint: #1a3931;
+  --failed: #ff6d72;
+  --failed-tint: #3f262c;
+  --waiting: #ffb337;
+  --waiting-tint: #3f3423;
+  --info: #5ea4ff;
+  --shine: linear-gradient(90deg, #b795ff, #ff7cc6 60%, #ffa15c);
+  /* The accent as words: lighter than as a ground. */
+  --link: color-mix(in srgb, var(--primary) 65%, #fff);
+  --info-tint: #223147;
+  --ansi-red: #ff6d72;
+  --ansi-green: #2fd08a;
+  --ansi-yellow: #ffb337;
+  --ansi-blue: #5ea4ff;
+  --ansi-magenta: #f07ac6;
+  --ansi-cyan: #3fc7d4;
+  color-scheme: dark;
+}
+
+/* On a phone every page has one ground, the paper of the list, and what lies on it is clearly lighter. A terminal set
+   to dark has it too. */
+html.dark,
+[data-terminal-theme="Dark"] {
+  @variant max-md {
+    --background: #0c0c0e;
+    --card: #1f1f21;
+    --popover: #222224;
+    --secondary: #3c3c40;
+    --muted: #29292c;
+    --accent: #3c3c40;
+    --input: #29292c;
+    --sidebar-accent: #1f1f21;
+    --surface: #1f1f21;
+    --surface-2: #2b2b2e;
+    --raised: #29292c;
+    --glass: linear-gradient(rgb(56 56 60 / 0.86), rgb(56 56 60 / 0.86));
+    --faint: #8a8a91;
+  }
+}
+
+@layer base {
+  * {
+    @apply border-border outline-ring/50;
+  }
+  body {
+    @apply bg-background text-foreground;
+  }
+  /* Without this macOS draws letters bolder than they are. */
+  html {
+    @apply font-sans antialiased;
+  }
+  code,
+  pre {
+    font-variant-ligatures: none;
+  }
+  /* A little room between Chinese or Japanese and Latin letters, in titles only: it widens a text, and the heights of a
+     chat's rows are worked out without it. */
+  [data-part="title"],
+  h1:not([data-slot="response"] h1) {
+    text-autospace: normal;
+  }
+}

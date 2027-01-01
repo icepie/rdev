@@ -1,11 +1,54 @@
 @import "@fontsource-variable/inter";
 @import "tailwindcss";
-@import "tw-animate-css";
 @import "./bb-theme.css";
 @import "./bb-code-highlight.css";
 @import "./motion.css";
 @import "./bb-working-motion.css";
+@import "../veynode/styles/index.css";
 @source "..";
+
+/* Bridge legacy rdev surface/state tokens to Veynode's paper/sheet palette
+ * during phased page migration so unmigrated pages inherit Veynode's look. */
+:root,
+.light {
+  --state-hover: var(--sidebar-hover);
+  --state-active: var(--sidebar-active);
+  --border-seam: var(--border);
+  --border-hairline: var(--hairline);
+  --surface-recessed: var(--surface);
+  --surface-recessed-solid: var(--surface);
+  --surface-recessed-soft-solid: var(--surface);
+  --surface-raised: var(--raised);
+  --surface-raised-solid: var(--raised);
+  --destructive-foreground: #ffffff;
+  --destructive-text: var(--failed);
+  --success: var(--done);
+  --success-foreground: var(--done);
+  --warning: var(--waiting);
+  --warning-text: var(--waiting);
+  --timeline-accent: var(--primary);
+  --file-accent: var(--primary);
+}
+
+.dark {
+  --state-hover: var(--sidebar-hover);
+  --state-active: var(--sidebar-active);
+  --border-seam: var(--border);
+  --border-hairline: var(--hairline);
+  --surface-recessed: var(--surface);
+  --surface-recessed-solid: var(--surface);
+  --surface-recessed-soft-solid: var(--surface);
+  --surface-raised: var(--raised);
+  --surface-raised-solid: var(--raised);
+  --destructive-foreground: #ffffff;
+  --destructive-text: var(--failed);
+  --success: var(--done);
+  --success-foreground: var(--done);
+  --warning: var(--waiting);
+  --warning-text: var(--waiting);
+  --timeline-accent: var(--primary);
+  --file-accent: var(--primary);
+}
 
 @custom-variant dark (&:is(.dark *));
 
@@ -121,7 +164,6 @@
     text-size-adjust: 100%;
   }
   body {
-    background: var(--background);
     color: var(--foreground);
     font-family: var(--font-sans);
     overscroll-behavior-y: none;

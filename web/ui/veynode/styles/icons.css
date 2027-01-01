@@ -1,0 +1,18 @@
+/*
+ * A lucide icon's line by how large it is drawn: 2 of its box of 24 up to 14px, 1.75 from there, 1.5 from 22px. It asks
+ * the icon's own width, so it holds however that was set. An icon with a `strokeWidth` of its own keeps it; where CSS
+ * sets another line, it sets `--icon-stroke` on the icon.
+ */
+svg.lucide[stroke-width="2"] {
+  container: icon / size;
+}
+@container icon (width > 14.5px) {
+  svg.lucide[stroke-width="2"] > * {
+    stroke-width: var(--icon-stroke, 1.75);
+  }
+}
+@container icon (width >= 22px) {
+  svg.lucide[stroke-width="2"] > * {
+    stroke-width: var(--icon-stroke, 1.5);
+  }
+}

@@ -1,0 +1,194 @@
+/* @veynode/ui: the paper: the sticker theme for surfaces (dotted paper, white sheets, pale cards). Imported by styles/index.css; see packages/ui/README.md. */
+/* Sticker theme (the one deliberate layer of custom CSS). Unlayered on purpose, so it wins over
+   the components' own utilities without !important.
+
+   Only "objects" are stickers: the icons and the Bot avatars (src/sticker, src/face).
+   Everything that is UI machinery stays flat and quiet: pale grey paper, pill shapes, soft
+   fills, at most one gentle shadow. */
+:root {
+  --paper-color: #f2f2f3;
+  --paper-dots: #dadade;
+  --sheet-edge: #fff;
+  --paper: radial-gradient(var(--paper-dots) 1.1px, transparent 1.3px) 0 0 / 16px 16px var(--paper-color);
+  /* The dots are for the paper around a sheet. On a phone text lies right on it, so it is plain, and a little lighter:
+     `--background` in theme.css. */
+  @variant max-md {
+    --paper-color: #f5f5f6;
+    --paper: var(--paper-color);
+  }
+}
+.dark {
+  --paper-color: #0c0c0e;
+  --paper-dots: #26262a;
+  --sheet-edge: rgb(255 255 255 / 0.07);
+}
+body,
+[data-slot="sidebar-wrapper"] {
+  background: var(--paper);
+}
+[data-slot="sidebar-inner"] {
+  background: transparent;
+}
+/* Glass: the window lets what is behind it through, blurred (`vn desktop` on a Mac), and the paper is a tint on that.
+   In light it is most of what is seen: with less of it a bright window behind colours half the list, and the rest is
+   the grey of the Mac's own glass.
+   Not in a narrow one, whose pages slide over each other. */
+@variant md {
+  html[data-glass] {
+    --paper: color-mix(in srgb, var(--paper-color) 80%, transparent);
+    & body {
+      background: transparent;
+    }
+    /* Words can be pressed into paper, not into glass: the light line under them would be a smear. */
+    & [data-slot="sidebar"] {
+      --engrave: none;
+    }
+  }
+  /* What is not seen through is a hole in the dark glass. With less paper a bright window behind makes it so grey that the
+     quiet words of the list are lost. */
+  html.dark[data-glass] {
+    --paper: color-mix(in srgb, var(--paper-color) 65%, transparent);
+    --sidebar-accent: rgb(255 255 255 / 0.14);
+  }
+}
+/* The row that is open stays so under the pointer. */
+[data-slot="sidebar"] :is([data-slot="sidebar-menu-button"], [data-slot="sidebar-menu-sub-button"])[data-active] {
+  background: var(--sidebar-active);
+}
+/* News under the list lies on the paper as a card does, and the list fades out over it. */
+[data-slot="sidebar-footer"] > [data-slot="notice"] {
+  background: var(--raised);
+  box-shadow:
+    inset 0 1px 0 var(--emboss-light),
+    0 1px 0 var(--emboss-dark);
+  @variant max-md {
+    margin-inline: 8px; /* in line with the cards of the list */
+    border-radius: var(--corner-card);
+    padding: 10px 12px 10px 14px;
+    gap: 12px;
+  }
+  /* The column is narrow there: the icon stands under those of the list, and the words have room. */
+  @variant md {
+    > [data-sticker] {
+      margin-inline: -4px -3px;
+    }
+  }
+}
+[data-slot="sidebar-content"]:has(~ [data-slot="sidebar-footer"]) {
+  padding-bottom: 2rem;
+  /* With `scroll-fade-t` it fades at both ends. */
+  mask-image: linear-gradient(to top, transparent, #000 2rem), var(--scroll-fade-mask, linear-gradient(#000, #000));
+  mask-composite: intersect;
+}
+[data-slot="sidebar-inset"] {
+  border-radius: var(--corner-sheet);
+  box-shadow:
+    0 8px 28px rgb(11 13 18 / 0.07),
+    0 0 0 1px var(--sheet-edge);
+}
+/* A page with nothing beside it, such as the sign-in: on a wide screen a sheet in the middle of the paper, as large as
+   what is on it. On a phone it is the screen. While it only waits there is no sheet, which would then grow. */
+[data-slot="lone-page"] {
+  background: var(--background);
+  @variant md {
+    background: var(--paper);
+  }
+}
+@variant md {
+  [data-slot="lone-sheet"]:not(:has([data-slot="waiting-page"])) {
+    border-radius: var(--corner-dialog);
+    background: var(--background);
+    box-shadow:
+      0 8px 28px rgb(11 13 18 / 0.07),
+      0 0 0 1px var(--sheet-edge);
+  }
+}
+/* It changes with each move while the edge of the sidebar is dragged. Handed down, it would have all of the app styled
+   again each time, so what is as wide as the sidebar says so itself (primitives/sidebar.tsx). */
+@property --sidebar-width {
+  syntax: "*";
+  inherits: false;
+}
+/* On a phone on its side the paper goes on under the Dynamic Island, and what lies on it keeps clear of that. */
+[data-slot="sidebar"][data-variant="inset"] {
+  > [data-slot="sidebar-gap"] {
+    box-sizing: content-box;
+    padding-left: var(--stack-inset-left, 0px);
+  }
+  > [data-slot="sidebar-container"] {
+    left: var(--stack-inset-left, 0px);
+  }
+  ~ [data-slot="sidebar-inset"] {
+    /* To the edge of a screen with a strip at that side, such as a camera's: what is in the sheet keeps clear of it. */
+    margin-right: clamp(0px, (8px - var(--stack-inset-right, 0px)) * 999, 8px);
+    border-start-end-radius: clamp(0px, (8px - var(--stack-inset-right, 0px)) * 999, var(--corner-sheet));
+    border-end-end-radius: clamp(0px, (8px - var(--stack-inset-right, 0px)) * 999, var(--corner-sheet));
+  }
+}
+/* With the keyboard up there as well, the sheet has all of the height there is. */
+html[data-keyboard-tight] [data-slot="sidebar-inset"] {
+  margin-block: 0;
+}
+[data-slot="card"] {
+  background: var(--surface);
+  border: none;
+  border-radius: var(--corner-card);
+  box-shadow: none;
+  --tw-ring-shadow: 0 0 #0000;
+}
+/* A card of rows lies on the paper, lit from above, in the dark as in the light: a light line along its top, a dark one
+   along its foot. Between two rows are the same two, the foot of the one and the top of the next. The light one lies in
+   the card: outside, whatever the card scrolls in or under would cut it off. */
+[data-slot="card"]:has(> [data-slot="item-group"]) {
+  box-shadow:
+    inset 0 1px 0 var(--emboss-light),
+    0 1px 0 var(--emboss-dark);
+}
+/* A card in parts, one for each row (`ActionsRow`): together they look as one that is whole. */
+[data-slot="card"][data-part]:is([data-part="middle"], [data-part="last"]) {
+  border-top-left-radius: 0;
+  border-top-right-radius: 0;
+}
+[data-slot="card"][data-part]:is([data-part="first"], [data-part="middle"]) {
+  border-bottom-left-radius: 0;
+  border-bottom-right-radius: 0;
+}
+[data-slot="card"][data-part="first"]:has(> [data-slot="item-group"]) {
+  box-shadow: inset 0 1px 0 var(--emboss-light);
+}
+[data-slot="card"][data-part="middle"]:has(> [data-slot="item-group"]) {
+  box-shadow: none;
+}
+[data-slot="card"][data-part="last"]:has(> [data-slot="item-group"]) {
+  box-shadow: 0 1px 0 var(--emboss-dark);
+}
+/* It takes no room, or the first row would be lower than the others. */
+[data-slot="card"]:is([data-part="middle"], [data-part="last"]) > [data-slot="item-group"] > ::before,
+[data-slot="card"] > [data-slot="item-group"] > :where(:not(:first-child))::before {
+  content: "";
+  position: absolute;
+  inset: 0 0 auto;
+  height: 1px;
+  background: var(--emboss-dark);
+  box-shadow: 0 1px 0 var(--emboss-light);
+  pointer-events: none;
+}
+/* The title of a group, pressed into the paper. Only there: on a white sheet it does not show. */
+[data-engraved],
+[data-slot="sidebar-group-label"] {
+  color: var(--muted-foreground);
+  font-weight: 600;
+  text-shadow: var(--engrave);
+}
+/* A skeleton on it: the grey of the others is the paper's own in the light. */
+[data-slot="sidebar-group"] [data-slot="skeleton"] {
+  background: color-mix(in oklab, var(--foreground) 10%, transparent);
+}
+[data-slot="item"] {
+  border-radius: var(--corner-panel);
+  border-color: transparent;
+}
+[data-slot="item"][data-variant="muted"],
+[data-slot="item"][data-variant="outline"] {
+  background: var(--surface);
+}

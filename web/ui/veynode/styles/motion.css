@@ -1,0 +1,324 @@
+/* @veynode/ui: the motion language: tokens, the verbs (tint, lift, glide, pop, detail), reduced motion. Imported by styles/index.css; see packages/ui/README.md. */
+/* ---------------------------------------------------------------------------------------
+   Motion language. Objects behave like stickers placed on paper; machinery stays quick and
+   quiet.
+
+     lift    hovering a row lifts its sticker; pressing squashes it; release springs back
+     glide   what a person opens (a step's detail, a file's changes) unrolls down from its line, and back
+     pop     overlays scale .95 -> 1 and fade; they leave faster than they arrive
+     tint    controls change colour/shadow in 140ms and move 1px on press
+
+   Nothing moves because it was mounted. A page that loads, a layout that changes with the window
+   and a list that is drawn again are not events: what they show is just there. Motion answers
+   something that happened, so its rule hangs on the state that says so (:hover, :active,
+   [data-starting-style], an `arrival` in the model), never on a bare slot.
+
+   A :hover look goes inside `@media (hover: hover)`, as Tailwind's `hover:` does by itself: on a touch
+   screen it would stay on after the tap.
+
+   One set of curves and durations; nothing else in the app may invent its own. A loop (a spinner, a
+   shimmer, a face) is no move and has its own time, and a drawer follows the finger. Individual
+   transform properties (translate/scale/rotate) are used so these never fight the
+   components' own `transform`, nor the tilt BotFace sets inline. */
+:root {
+  --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-in: cubic-bezier(0.55, 0, 0.8, 0.4);
+  --ease-spring: cubic-bezier(0.34, 1.45, 0.64, 1);
+  --ease-morph: cubic-bezier(0.32, 0.72, 0, 1);
+  --dur-press: 70ms;
+  --dur-tint: 140ms;
+  --dur-glide: 260ms;
+  --dur-travel: 380ms;
+  --dur-pop: 220ms;
+  --dur-pop-out: 140ms;
+  --dur-detail: 480ms;
+}
+@keyframes pop-in {
+  from {
+    opacity: 0;
+    scale: 0.95;
+  }
+}
+@keyframes pop-out {
+  to {
+    opacity: 0;
+    scale: 0.97;
+  }
+}
+@keyframes fade-in {
+  from {
+    opacity: 0;
+  }
+}
+@keyframes fade-out {
+  to {
+    opacity: 0;
+  }
+}
+
+/* tint: every control answers in the same 140ms. */
+:is(
+  [data-slot="button"],
+  [data-slot="badge"],
+  [data-slot="item"],
+  [data-slot="sidebar-menu-button"],
+  [data-slot="select-trigger"],
+  [data-slot="input"],
+  [data-slot="textarea"],
+  [data-slot="toggle"],
+  [data-slot="tabs-trigger"],
+  [data-slot="copy-button"],
+  [data-slot="calendar-day"]
+) {
+  transition-property: color, background-color, border-color, box-shadow, opacity, translate, scale;
+  transition-duration: var(--dur-tint);
+  transition-timing-function: var(--ease-out);
+}
+[data-slot="button"]:active {
+  translate: 0 1px;
+  scale: 0.98;
+  transition-duration: var(--dur-press);
+}
+/* One that is a row of a list is too wide for that: its words would move sideways. Its ground and its sticker answer. */
+[data-slot="button"][data-wide]:active {
+  translate: none;
+  scale: none;
+  background: var(--lit, var(--muted));
+}
+
+/* lift: stickers. */
+[data-sticker] {
+  transition:
+    translate var(--dur-glide) var(--ease-spring),
+    scale var(--dur-glide) var(--ease-spring),
+    rotate var(--dur-glide) var(--ease-spring);
+}
+@media (hover: hover) {
+  :is(a, button, [data-slot="item"], [data-slot="sidebar-menu-button"]):hover [data-sticker] {
+    translate: 0 -1.5px;
+    scale: 1.06;
+  }
+  :is(a, button, [data-slot="item"], [data-slot="sidebar-menu-button"]):hover [data-sticker="face"] {
+    rotate: 3deg;
+  }
+}
+:is(a, button, [data-slot="item"], [data-slot="sidebar-menu-button"]):active [data-sticker] {
+  translate: 0 0;
+  scale: 0.94;
+  transition-duration: var(--dur-press);
+}
+
+/* glide: a panel, when it is opened or closed. It hangs from its line: it unrolls down from there and rolls
+   back up into it, and pushes what is below along. One that is open from the start has no starting style.
+   A panel longer than the screen glides over the part that can be seen: over all of it, it would be a flash. */
+:is(
+  [data-slot="collapsible-content"],
+  [data-slot="trace-collapsible-content"],
+  [data-slot="tool-content"],
+  [data-slot="reasoning-content"],
+  [data-slot="file-diff-content"]
+) {
+  height: min(var(--collapsible-panel-height), 100dvh);
+  overflow: hidden;
+  transition:
+    height var(--dur-glide) var(--ease-morph),
+    margin var(--dur-glide) var(--ease-morph);
+  &:is([data-starting-style], [data-ending-style]) {
+    height: 0;
+    margin-block: 0;
+  }
+}
+/* Its arrow turns the same way: along the line while it is closed, down once it is open. */
+[data-chevron] {
+  rotate: -90deg;
+  transition: rotate var(--dur-glide) var(--ease-morph);
+}
+[data-panel-open] [data-chevron] {
+  rotate: 0deg;
+}
+/* It was pressed, and what it opens to is still on its way. */
+[data-slot="file-diff"][aria-busy="true"] [data-chevron],
+[aria-busy="true"] > [data-slot="trace-collapsible-trigger"] [data-chevron] {
+  animation: fade-out 600ms var(--ease-out) 300ms infinite alternate;
+}
+
+/* pop: overlays. Scale is a separate property, so the dialog's own centring is untouched. */
+[data-slot="dialog-content"][data-open],
+[data-slot="select-content"][data-open],
+[data-slot="popover-content"][data-open],
+[data-slot="dropdown-menu-content"][data-open],
+[data-slot="tooltip-content"][data-open] {
+  animation: pop-in var(--dur-pop) var(--ease-out);
+}
+[data-slot="dialog-content"][data-closed],
+[data-slot="select-content"][data-closed],
+[data-slot="popover-content"][data-closed],
+[data-slot="dropdown-menu-content"][data-closed],
+[data-slot="tooltip-content"][data-closed] {
+  animation: pop-out var(--dur-pop-out) var(--ease-in) forwards;
+}
+[data-slot="dialog-overlay"][data-open] {
+  animation: fade-in var(--dur-pop) var(--ease-out);
+}
+[data-slot="dialog-overlay"][data-closed] {
+  animation: fade-out var(--dur-pop-out) var(--ease-in) forwards;
+}
+/* A toast comes down from the edge and goes back to it; a finger takes it along, and sends it on where it pushed. */
+[data-slot="toast"] {
+  translate: var(--toast-swipe-movement-x, 0px) var(--toast-swipe-movement-y, 0px);
+  transition:
+    opacity var(--dur-pop) var(--ease-out),
+    translate var(--dur-pop) var(--ease-out);
+}
+[data-slot="toast"][data-swiping] {
+  transition: none;
+  /* Base UI moves it as well: it would go twice as far as the finger. */
+  transform: none !important;
+}
+[data-slot="toast"]:is([data-starting-style], [data-ending-style]) {
+  opacity: 0;
+  translate: 0 -16px;
+}
+[data-slot="toast"][data-ending-style] {
+  &:is([data-swipe-direction="up"], [data-flicked="up"]) {
+    translate: 0 -110%;
+  }
+  &:is([data-swipe-direction="left"], [data-flicked="left"]) {
+    translate: -110% 0;
+  }
+  &:is([data-swipe-direction="right"], [data-flicked="right"]) {
+    translate: 110% 0;
+  }
+}
+/* stick: a sticker is put on, once: on a toast, on a page that says why it is empty or failed (`data-stick`), and in the
+   place of the one it was before, which is peeled off. It comes from a little larger and askew, presses flat, and the
+   light goes over it. */
+[data-slot="toast-picture"] {
+  display: grid;
+}
+[data-slot="toast-sticker"] {
+  grid-area: 1 / 1;
+  line-height: 0;
+}
+[data-swap="out"] {
+  visibility: hidden;
+}
+@media (prefers-reduced-motion: no-preference) {
+  :is([data-stick], [data-slot="toast"] [data-slot="toast-picture"], [data-swap="in"]) {
+    animation: stick-on var(--dur-travel) var(--ease-spring) var(--dur-press) backwards;
+  }
+  :is([data-stick], [data-slot="toast"] [data-slot="toast-picture"], [data-swap="in"]) .gloss {
+    animation: gloss var(--dur-detail) var(--ease-out) var(--dur-pop) backwards;
+  }
+  [data-swap="out"] {
+    animation: peel-off var(--dur-pop-out) var(--ease-in) backwards;
+  }
+}
+@keyframes stick-on {
+  from {
+    opacity: 0;
+    scale: 1.35;
+    rotate: -14deg;
+    translate: 0 -10px;
+  }
+  45% {
+    opacity: 1;
+  }
+  70% {
+    scale: 0.95 0.93;
+  }
+}
+@keyframes peel-off {
+  from {
+    visibility: visible;
+  }
+  to {
+    opacity: 0;
+    scale: 0.6;
+    rotate: 18deg;
+    translate: 8px -10px;
+  }
+}
+@keyframes gloss {
+  from {
+    translate: -34px -34px;
+    opacity: 0;
+  }
+  30% {
+    opacity: 0.55;
+  }
+}
+
+/* swap: an icon that becomes another one (IconSwap) shrinks away while the next grows, as send and stop do. Only once
+   it has changed: the first one has no starting style. */
+[data-slot="icon-swap"] {
+  display: inline-grid;
+  flex: none;
+  place-items: center;
+
+  > span {
+    display: grid;
+    grid-area: 1 / 1;
+    place-items: center;
+    transition:
+      opacity var(--dur-tint) var(--ease-out),
+      scale var(--dur-pop) var(--ease-out),
+      visibility var(--dur-tint);
+  }
+  > span:not([data-shown]) {
+    visibility: hidden;
+    opacity: 0;
+    scale: 0.4;
+  }
+  /* One that is not seen does not turn: it would be drawn all the same. */
+  > span:not([data-shown]) [data-slot="spinner"] {
+    animation-play-state: paused;
+  }
+  &[data-swapped] > span[data-shown] {
+    @starting-style {
+      opacity: 0;
+      scale: 0.4;
+    }
+  }
+}
+
+/* The switch thumb springs and stretches a little under the finger. */
+[data-slot="switch"] {
+  transition-duration: var(--dur-tint);
+}
+[data-slot="switch-thumb"] {
+  transition:
+    translate var(--dur-glide) var(--ease-spring),
+    scale var(--dur-tint) var(--ease-out);
+}
+[data-slot="switch"]:active [data-slot="switch-thumb"] {
+  scale: 1.15 1;
+}
+
+/* Progress eases to its value instead of jumping. */
+[data-slot="progress-indicator"] {
+  transition-duration: var(--dur-detail);
+  transition-timing-function: var(--ease-out);
+}
+
+/* Reduced motion keeps state changes (opacity, colour) and drops movement. */
+@media (prefers-reduced-motion: reduce) {
+  /* What has no transition would get one of all it has with the duration below, and a script that sets a style and
+     measures would find what was there before. In a layer: any transition that is written somewhere wins. */
+  @layer base {
+    *,
+    *::before,
+    *::after {
+      transition-property: none;
+    }
+  }
+  *:not([data-slot="spinner"]),
+  *::before,
+  *::after {
+    animation-duration: 1ms !important;
+    animation-delay: 0ms !important;
+    /* One without an end would flicker, a millisecond each. */
+    animation-iteration-count: 1 !important;
+    transition-duration: 1ms !important;
+  }
+}

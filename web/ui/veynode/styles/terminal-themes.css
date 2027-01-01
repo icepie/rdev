@@ -1,0 +1,35 @@
+/* The colours of a terminal, which are those of a command's output (ai/ansi.tsx). `data-terminal-theme` is `Default`,
+   as the page is, or always `Light` or `Dark`: then theme.css gives it the tokens of such a page. */
+[data-terminal-theme] {
+  --term-fg: var(--foreground);
+  --term-bg: var(--background);
+  --term-cursor: var(--primary);
+  --term-color-0: #1d1d20;
+  --term-color-1: var(--ansi-red);
+  --term-color-2: var(--ansi-green);
+  --term-color-3: var(--ansi-yellow);
+  --term-color-4: var(--ansi-blue);
+  --term-color-5: var(--ansi-magenta);
+  --term-color-6: var(--ansi-cyan);
+  --term-color-7: #d9d9de;
+  --term-color-8: #6e6e76;
+  --term-color-9: #d6453a;
+  --term-color-10: #11875a;
+  --term-color-11: #9a6100;
+  --term-color-12: #328cff;
+  --term-color-13: #b8449f;
+  --term-color-14: #178994;
+  --term-color-15: #f3f3f4;
+}
+.dark [data-terminal-theme="Default"],
+[data-terminal-theme="Dark"] {
+  --term-color-0: #37373c;
+  --term-color-8: #8e8e93;
+  --term-color-9: #ff8a8e;
+  --term-color-10: #5be0a5;
+  --term-color-11: #ffc766;
+  --term-color-12: #86baff;
+  --term-color-13: #f59bd4;
+  --term-color-14: #6ddbe5;
+  --term-color-15: #f5f5f7;
+}

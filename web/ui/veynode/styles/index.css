@@ -1,0 +1,21 @@
+/*
+ * Adapted from @veynode/ui (AGPL-3.0-only, Copyright (C) 2026 Jayden).
+ * Unlayered data-slot rules win over utility classes without !important.
+ */
+@import "tw-animate-css";
+@import "@fontsource-variable/jetbrains-mono";
+@import "./shadcn.css";
+@import "./theme.css";
+@import "./paper.css";
+@import "./components.css";
+@import "./icons.css";
+@import "./hardware.css";
+@import "./composer.css";
+@import "./motion.css";
+@import "./shredder.css";
+@import "./ai.css";
+@import "./terminal-themes.css";
+@import "./diff.css";
+@import "./picture.css";
+
+@source "../";

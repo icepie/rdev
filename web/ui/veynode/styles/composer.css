@@ -1,0 +1,338 @@
+/* @veynode/ui: the composer, by data-slot: its capsule, the words, the + and the send. Imported by styles/index.css. */
+/* The composer: a capsule (a pill on one line that keeps its corner once the words
+   stack). It has the edge of all that floats and one soft shadow: more layers read as several outlines on
+   the chat's sheet. */
+[data-slot="composer"] {
+  /* Its buttons and one line of words are this high, with this much around them: 44px in all, and 52px on a phone. */
+  --composer-control: 36px;
+  --composer-edge: 4px;
+  @variant max-md {
+    --composer-control: 40px;
+    --composer-edge: 6px;
+  }
+  border-radius: calc(var(--composer-control) / 2 + var(--composer-edge));
+  background: var(--raised);
+  box-shadow: var(--shadow-rest);
+  transition:
+    background var(--dur-tint) var(--ease-out),
+    box-shadow var(--dur-tint) var(--ease-out);
+}
+/* Files are held over the chat: this is where they go. */
+[data-slot="composer"][data-dropping] {
+  background: color-mix(in srgb, var(--primary) 8%, var(--raised));
+  box-shadow:
+    0 0 0 2px var(--primary),
+    var(--shadow-rest);
+}
+[data-slot="composer-editor"] {
+  /* As large as what is said in the chat (`transcript` in ai.css), for iOS too, which has a rule of its own for fields. */
+  --field-text: calc(15px * var(--text-scale, 1));
+  font-size: var(--field-text);
+  line-height: calc(24px * var(--text-scale, 1));
+  /* One line is always as high as the buttons beside it, by which use-composer-stacked.ts knows it too. */
+  --around-line: calc((var(--composer-control) - 24px * var(--text-scale, 1)) / 2);
+  padding-block: var(--around-line);
+  @variant max-md {
+    --field-text: calc(16px * var(--text-scale, 1));
+  }
+  padding-inline: 4px;
+  color: var(--foreground);
+  /* Its first line stays under the title bar: 160px are that bar's and what is around the words. */
+  max-height: max(var(--composer-control), 100dvh - var(--keyboard-inset, 0px) - 160px);
+}
+/* Several lines have the whole capsule. The last one rests above the buttons; what is scrolled under them fades out
+   down to the edge. */
+[data-slot="composer"][data-stacked] [data-slot="composer-editor"] {
+  --under: calc(var(--composer-control) + 14px);
+  padding: 14px 16px var(--under);
+  scroll-padding-block: 14px var(--under);
+  mask-image: linear-gradient(to top, transparent 0, #000 var(--under));
+}
+/* The keyboard leaves about a line, on a phone on its side: the words take one, between the buttons, and scroll there. */
+html[data-keyboard-tight] [data-slot="composer"] {
+  --composer-control: 36px;
+  --composer-edge: 4px;
+  > [data-slot="composer-row"] > * {
+    grid-area: 1 / auto;
+  }
+  > [data-slot="composer-row"] > :has(> [data-slot="composer-editor"]) {
+    margin: 0;
+  }
+  [data-slot="composer-editor"] {
+    max-height: var(--composer-control);
+    padding: var(--around-line) 4px;
+    scroll-padding-block: 0;
+    mask-image: none;
+  }
+}
+/* The names in its words (Marks.tsx): their ground is under the words, and the icon hides the sign it stands for. Cut off
+   and faded out as the words are. */
+[data-slot="composer-marks"] {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+  /* The mask of the field makes it a layer of its own. */
+  z-index: 1;
+
+  &[data-under] {
+    z-index: -1;
+  }
+}
+[data-slot="composer"][data-stacked] [data-slot="composer-marks"] {
+  mask-image: linear-gradient(to top, transparent 0, #000 calc(var(--composer-control) + 14px));
+}
+html[data-keyboard-tight] [data-slot="composer"] [data-slot="composer-marks"] {
+  mask-image: none;
+}
+/* Any other @ in the same words gets as wide, which is rare. */
+[data-slot="composer-editor"][data-marked] {
+  font-family: "Mention Sign", var(--font-sans);
+  /* The ground of a name takes some of the space beside it. */
+  word-spacing: 1px;
+}
+[data-slot="composer-mark"],
+[data-slot="composer-mark-icon"] {
+  position: absolute;
+  background: color-mix(in srgb, var(--foreground) 7%, var(--raised));
+}
+[data-slot="composer-mark"][data-tinted],
+[data-slot="composer-mark-icon"][data-tinted] {
+  background: color-mix(in srgb, var(--mark-tint) 15%, var(--raised));
+}
+.dark :is([data-slot="composer-mark"], [data-slot="composer-mark-icon"])[data-tinted] {
+  background: color-mix(in srgb, var(--mark-tint) 20%, var(--raised));
+}
+[data-slot="composer-mark"] {
+  box-sizing: content-box;
+  margin: -2px calc(-1 * var(--mention-pad));
+  padding: 2px var(--mention-pad);
+  border-radius: 6px;
+}
+/* All its words are cut out of its ground, on which only some have the colours (use-shine.ts). */
+[data-slot="composer-editor"][data-shines] {
+  background-repeat: no-repeat;
+  background-clip: text;
+  -webkit-text-fill-color: transparent;
+  caret-color: var(--foreground);
+
+  &::selection {
+    -webkit-text-fill-color: var(--foreground);
+  }
+}
+/* On one line, however little room is beside what stands before the send button. */
+[data-slot="composer-editor"]::placeholder {
+  overflow: hidden;
+  color: var(--muted-foreground);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* Words that are offered: up to the button that takes them. */
+[data-slot="composer-editor"][data-offers] {
+  padding-right: 52px;
+  /* A placeholder of several lines takes no ellipsis: what goes on beyond the end fades. */
+  mask-image: linear-gradient(to left, transparent 52px, #000 72px);
+}
+[data-slot="composer-take"] {
+  position: absolute;
+  top: calc((var(--composer-control) - 24px) / 2);
+  right: 2px;
+  height: 24px;
+  padding: 0 8px;
+  border-radius: 8px;
+  background: var(--muted);
+  color: var(--muted-foreground);
+  font-size: var(--text-xs);
+  font-weight: 500;
+
+  /* What a finger hits is larger. */
+  &::after {
+    position: absolute;
+    inset: -8px;
+    content: "";
+  }
+  @media (hover: hover) {
+    &:hover {
+      color: var(--foreground);
+    }
+  }
+}
+/* Words that are offered and have no room in the field: one line over the composer, which takes no room of its own, so the
+   talk stays where it is. It is as high as the line under an answer, and leaves the button at the start of that free.
+   `--offer-up`: what else stands on the composer's upper edge. */
+[data-slot="composer-offer"] {
+  position: absolute;
+  right: 0;
+  bottom: calc(100% + 8px + var(--offer-up, 0px));
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  max-width: calc(100% - 40px);
+  height: 32px;
+  padding: 0 12px;
+  border-radius: 16px;
+  border: 1px solid var(--border);
+  background: var(--background); /* only a line around it: what was sent is filled */
+  color: var(--muted-foreground);
+  font-size: var(--text-sm);
+  transition:
+    opacity var(--dur-pop) var(--ease-out),
+    translate var(--dur-pop) var(--ease-out),
+    visibility var(--dur-pop);
+  @starting-style {
+    opacity: 0;
+    translate: 0 8px;
+  }
+
+  /* What a finger hits is larger. */
+  &::after {
+    position: absolute;
+    inset: -6px 0;
+    content: "";
+  }
+  > span {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  > b {
+    flex: none;
+    color: var(--foreground);
+    font-size: var(--text-xs);
+    font-weight: 600;
+  }
+}
+/* The keyboard leaves about a line of the talk. */
+html[data-keyboard-tight] [data-slot="composer-offer"] {
+  display: none;
+}
+/* Takes a picture or a file out of what will be sent: a small copy of the capsule's own surface, on the curve
+   of the corner. What a finger hits is larger than what is seen. */
+[data-slot="composer-remove"] {
+  position: absolute;
+  top: -6px;
+  right: -6px;
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  border-radius: var(--corner-round);
+  background: var(--raised);
+  color: var(--muted-foreground);
+  box-shadow: var(--shadow-small);
+  transition:
+    background var(--dur-tint) var(--ease-out),
+    color var(--dur-tint) var(--ease-out);
+}
+[data-slot="composer-remove"]::after {
+  content: "";
+  position: absolute;
+  inset: -6px;
+}
+@media (hover: hover) {
+  [data-slot="composer-remove"]:hover {
+    background: var(--muted);
+    color: var(--foreground);
+  }
+}
+/* The + and the send are circles of a flat ground: with an edge of their own they look like a second capsule in it. */
+[data-slot="composer-add"],
+[data-slot="composer-send"] {
+  display: grid;
+  place-items: center;
+  /* Send is in the card for a secret too, which has no capsule. */
+  width: var(--composer-control, 36px);
+  height: var(--composer-control, 36px);
+  border-radius: var(--corner-round);
+  transition:
+    background var(--dur-tint) var(--ease-out),
+    color var(--dur-tint) var(--ease-out),
+    box-shadow var(--dur-tint) var(--ease-out),
+    scale var(--dur-press) var(--ease-out);
+}
+[data-slot="composer-add"] {
+  background: color-mix(in srgb, var(--foreground) 8%, transparent);
+  color: color-mix(in srgb, var(--muted-foreground) 25%, var(--foreground));
+}
+@media (hover: hover) {
+  [data-slot="composer-add"]:hover {
+    background: color-mix(in srgb, var(--foreground) 12%, transparent);
+    color: var(--foreground);
+  }
+}
+[data-slot="composer-add"][aria-expanded="true"] {
+  background: color-mix(in srgb, var(--foreground) 12%, transparent);
+  color: var(--foreground);
+}
+/* Send wears the accent, with the face of a button of it (components.css). */
+[data-slot="composer-send"] {
+  background-color: var(--primary);
+  color: var(--primary-foreground);
+}
+@media (hover: hover) {
+  [data-slot="composer-send"]:hover:not(:disabled) {
+    background-color: var(--primary-hover);
+  }
+}
+[data-slot="composer-send"]:active:not(:disabled) {
+  background-color: var(--lit);
+  scale: 1.08;
+}
+[data-slot="composer-send"]:disabled {
+  pointer-events: none; /* a tap goes to the box around it, which keeps the keyboard up */
+  /* Fainter than the +, until there is something to send. */
+  background: color-mix(in srgb, var(--foreground) 4%, transparent);
+  color: color-mix(in srgb, var(--muted-foreground) 72%, var(--raised));
+  box-shadow: none;
+}
+/* Stop is no Send: a quiet red, whatever the accent is. */
+[data-slot="composer-send"][data-stops] {
+  --lit: color-mix(in srgb, var(--failed) 28%, var(--card));
+  background: color-mix(in srgb, var(--failed) 14%, var(--card));
+  color: var(--failed);
+  box-shadow: none;
+}
+@media (hover: hover) {
+  [data-slot="composer-send"][data-stops]:hover {
+    background: color-mix(in srgb, var(--failed) 22%, var(--card));
+  }
+}
+/* The arrow and the square lie on one another: one shrinks away while the other grows. */
+[data-slot="composer-send"] > [data-icon] {
+  grid-area: 1 / 1;
+  transition:
+    opacity var(--dur-tint) var(--ease-out),
+    scale var(--dur-pop) var(--ease-out);
+}
+[data-slot="composer-send"]:not([data-stops]) > [data-icon="stop"],
+[data-slot="composer-send"][data-stops] > [data-icon="send"] {
+  opacity: 0;
+  scale: 0.4;
+}
+/* Sending: the arrow lifts 3px and springs back. */
+[data-slot="composer-send"] [data-sent] {
+  animation: send-lift var(--dur-pop) both;
+}
+@keyframes send-lift {
+  0% {
+    translate: 0 0;
+    animation-timing-function: var(--ease-out);
+  }
+  37.5% {
+    translate: 0 -3px;
+    animation-timing-function: var(--ease-spring);
+  }
+  100% {
+    translate: 0 0;
+  }
+}
+
+/* The plus turns into a cross while what it opens is there. */
+[data-slot="composer-add"] > svg {
+  transition: rotate var(--dur-glide) var(--ease-out);
+}
+[data-slot="composer-add"][data-popup-open] > svg {
+  rotate: 45deg;
+}

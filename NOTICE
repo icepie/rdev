@@ -1,0 +1,20 @@
+RDev
+Licensed under the GNU Affero General Public License, version 3 only (see LICENSE).
+
+This project includes and adapts UI components, design tokens, stylesheets, and
+interaction primitives ported from Veynode (https://github.com/Veynode/veynode):
+
+- Veynode UI (@veynode/ui)
+  Copyright (C) 2026 Jayden
+  Licensed under the GNU Affero General Public License, version 3 only (AGPL-3.0-only).
+  Note: "Veynode" and the Veynode logo are trademarks of their copyright holder and
+  are not used in RDev.
+
+Third-party components included inside the adapted UI layer retain their original
+licenses:
+- Components of shadcn/ui (MIT License, Copyright (c) 2023 shadcn)
+- Components of AI Elements (Apache License 2.0, Copyright 2023 Vercel, Inc.)
+- Base UI (@base-ui/react, MIT License)
+- Lucide Icons (ISC License)
+- Motion (MIT License)
+- JetBrains Mono Variable (@fontsource-variable/jetbrains-mono, SIL OFL 1.1)
