@@ -10,6 +10,10 @@ import { WebLinksAddon as XTermWebLinksAddon } from "@xterm/addon-web-links";
 import { WebglAddon as XTermWebglAddon } from "@xterm/addon-webgl";
 import { ImageAddon as XTermImageAddon } from "@xterm/addon-image";
 import "@xterm/xterm/css/xterm.css";
+import {
+  installResttyMobileImePatch,
+  shouldPatchResttyIme,
+} from "./restty-ime-patch";
 
 export type TerminalAddon = ITerminalAddon;
 
@@ -223,6 +227,8 @@ interface ResttyRuntimeEvent {
 }
 
 interface ResttyPaneLike {
+  canvas?: HTMLCanvasElement;
+  imeInput?: HTMLTextAreaElement;
   getBackend?: () => "webgpu" | "webgl2" | "none";
   runtime?: {
     events?: {
@@ -273,6 +279,7 @@ export class Terminal {
   private xtermFit: XTermFitAddon | null = null;
   private xtermWebgl: XTermWebglAddon | null = null;
   private resttyTerm: ResttyTerminalLike | null = null;
+  private resttyImeInput: HTMLTextAreaElement | null = null;
   private resttyReady = false;
   private resttyFrameVerified = false;
   private resttyProbeTimer: ReturnType<typeof setInterval> | null = null;
@@ -580,6 +587,7 @@ export class Terminal {
       }
       this.resttyTerm = null;
     }
+    this.resttyImeInput = null;
     if (this.hostEl) {
       this.hostEl.removeAttribute("data-terminal-ready");
       this.hostEl.replaceChildren();
@@ -778,6 +786,17 @@ export class Terminal {
       const attachPane = (pane: ResttyPaneLike | null | undefined) => {
         if (!pane || attachedPane === pane || this.disposed || gen !== this.mountGen) return;
         attachedPane = pane;
+        if (pane.imeInput && pane.canvas && shouldPatchResttyIme()) {
+          this.resttyImeInput = pane.imeInput;
+          const imePatch = installResttyMobileImePatch({
+            canvas: pane.canvas,
+            imeInput: pane.imeInput,
+            sendData: (data) => {
+              for (const fn of this.dataListeners) fn(data);
+            },
+          });
+          this.backendDisposables.push(imePatch);
+        }
         const currentBackend = pane.getBackend?.();
         if (currentBackend) {
           observedBackend = currentBackend;
@@ -1005,8 +1024,17 @@ export class Terminal {
 
   focus(): void {
     if (this.disposed) return;
-    if (this.xterm) this.xterm.focus();
-    else this.resttyTerm?.focus();
+    if (this.xterm) {
+      this.xterm.focus();
+    } else if (this.resttyImeInput) {
+      try {
+        this.resttyImeInput.focus({ preventScroll: true });
+      } catch {
+        this.resttyImeInput.focus();
+      }
+    } else {
+      this.resttyTerm?.focus();
+    }
   }
 
   blur(): void {
