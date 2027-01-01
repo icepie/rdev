@@ -1686,12 +1686,14 @@ static bool win_version_newer(const std::string& latest, const std::string& curr
 }
 
 static void send_update_result(Ws* ws, const std::string& request_id, const std::string& status,
-                               const std::string& target, const std::string& message) {
+                               const std::string& target, const std::string& message,
+                               const std::string& flavor = "") {
+    std::string flavor_field = flavor.empty() ? "" : (",\"targetFlavor\":\"" + json_escape(flavor) + "\"");
     send_text(ws, "{\"type\":\"client_update_result\",\"requestId\":\"" + json_escape(request_id) +
                   "\",\"clientUpdateResult\":{\"status\":\"" + json_escape(status) +
                   "\",\"currentVersion\":\"" + std::string(TAILREMOTE_VERSION) +
-                  "\",\"targetVersion\":\"" + json_escape(target) +
-                  "\",\"message\":\"" + json_escape(message) + "\"}}");
+                  "\",\"targetVersion\":\"" + json_escape(target) + "\"" + flavor_field +
+                  ",\"message\":\"" + json_escape(message) + "\"}}");
 }
 
 static bool win_replace_self(const std::string& data) {
@@ -1741,40 +1743,156 @@ static void win_restart_self() {
     ExitProcess(0);
 }
 
+static bool win_extract_rust_zip_and_replace(const std::string& asset, const std::string& zip_data) {
+    wchar_t temp_root[MAX_PATH];
+    if (!GetTempPathW(MAX_PATH, temp_root)) return false;
+    std::wstring stage = std::wstring(temp_root) + L"rdev-switch-" + std::to_wstring(GetCurrentProcessId()) + L"-" + std::to_wstring(GetTickCount64());
+    if (!CreateDirectoryW(stage.c_str(), nullptr)) return false;
+    auto cleanup = [&]() {
+        std::wstring rm_cmd = L"cmd.exe /c rmdir /s /q \"" + stage + L"\"";
+        STARTUPINFOW si{}; si.cb = sizeof(si); PROCESS_INFORMATION pi{};
+        if (CreateProcessW(nullptr, rm_cmd.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, nullptr, &si, &pi)) {
+            WaitForSingleObject(pi.hProcess, 5000);
+            CloseHandle(pi.hThread); CloseHandle(pi.hProcess);
+        }
+    };
+    std::wstring zip_path = stage + L"\\pkg.zip";
+    {
+        HANDLE h = CreateFileW(zip_path.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+        if (h == INVALID_HANDLE_VALUE) { cleanup(); return false; }
+        size_t off = 0; bool ok = true;
+        while (off < zip_data.size()) {
+            DWORD wrote = 0;
+            DWORD want = (DWORD)std::min<size_t>(zip_data.size() - off, 1 << 20);
+            if (!WriteFile(h, zip_data.data() + off, want, &wrote, nullptr) || wrote == 0) { ok = false; break; }
+            off += wrote;
+        }
+        CloseHandle(h);
+        if (!ok) { cleanup(); return false; }
+    }
+    std::wstring tar_cmd = L"tar.exe -xf \"" + zip_path + L"\" -C \"" + stage + L"\"";
+    STARTUPINFOW si{}; si.cb = sizeof(si); PROCESS_INFORMATION pi{};
+    DWORD exit_code = 1;
+    if (CreateProcessW(nullptr, tar_cmd.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, nullptr, &si, &pi)) {
+        WaitForSingleObject(pi.hProcess, 60000);
+        GetExitCodeProcess(pi.hProcess, &exit_code);
+        CloseHandle(pi.hThread); CloseHandle(pi.hProcess);
+    }
+    if (exit_code != 0) {
+        std::wstring ps_cmd = L"powershell.exe -NoProfile -NonInteractive -Command \"Expand-Archive -LiteralPath '" + zip_path + L"' -DestinationPath '" + stage + L"' -Force\"";
+        STARTUPINFOW psi{}; psi.cb = sizeof(psi); PROCESS_INFORMATION ppi{};
+        if (CreateProcessW(nullptr, ps_cmd.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, nullptr, &psi, &ppi)) {
+            WaitForSingleObject(ppi.hProcess, 60000);
+            GetExitCodeProcess(ppi.hProcess, &exit_code);
+            CloseHandle(ppi.hThread); CloseHandle(ppi.hProcess);
+        }
+    }
+    if (exit_code != 0) { cleanup(); return false; }
+
+    std::string pkg_name = asset;
+    if (pkg_name.size() > 4 && pkg_name.substr(pkg_name.size() - 4) == ".zip") {
+        pkg_name.resize(pkg_name.size() - 4);
+    }
+    std::wstring wpkg(pkg_name.begin(), pkg_name.end());
+    std::wstring pkg_dir = stage + L"\\" + wpkg;
+    std::wstring bin_path = pkg_dir + L"\\rdev-client-rs.exe";
+
+    wchar_t exe[MAX_PATH];
+    if (!GetModuleFileNameW(nullptr, exe, MAX_PATH)) { cleanup(); return false; }
+    std::wstring exe_dir = exe;
+    size_t slash = exe_dir.find_last_of(L"\\/");
+    if (slash != std::wstring::npos) exe_dir.resize(slash);
+
+    WIN32_FIND_DATAW fd{};
+    HANDLE hf = FindFirstFileW((pkg_dir + L"\\*.dll").c_str(), &fd);
+    if (hf != INVALID_HANDLE_VALUE) {
+        do {
+            if (!(fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)) {
+                std::wstring src = pkg_dir + L"\\" + fd.cFileName;
+                std::wstring dst = exe_dir + L"\\" + fd.cFileName;
+                CopyFileW(src.c_str(), dst.c_str(), FALSE);
+            }
+        } while (FindNextFileW(hf, &fd));
+        FindClose(hf);
+    }
+
+    HANDLE hb = CreateFileW(bin_path.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (hb == INVALID_HANDLE_VALUE) { cleanup(); return false; }
+    LARGE_INTEGER sz{};
+    if (!GetFileSizeEx(hb, &sz) || sz.QuadPart <= 0 || sz.QuadPart > (256LL << 20)) {
+        CloseHandle(hb); cleanup(); return false;
+    }
+    std::string bin_bytes((size_t)sz.QuadPart, '\0');
+    size_t off = 0; bool ok = true;
+    while (off < bin_bytes.size()) {
+        DWORD got = 0;
+        DWORD want = (DWORD)std::min<size_t>(bin_bytes.size() - off, 1 << 20);
+        if (!ReadFile(hb, bin_bytes.data() + off, want, &got, nullptr) || got == 0) { ok = false; break; }
+        off += got;
+    }
+    CloseHandle(hb);
+    cleanup();
+    return ok && win_replace_self(bin_bytes);
+}
+
 static void perform_client_update(Runtime& rt, Ws* ws, const std::string& request_id,
-                                  const std::string& target, const std::string& server_url) {
+                                  const std::string& target, const std::string& raw_flavor,
+                                  const std::string& server_url) {
     std::string base = win_update_base(server_url, rt.server);
-    if (base.empty()) { send_update_result(ws, request_id, "error", target, "missing update server URL"); return; }
+    if (base.empty()) { send_update_result(ws, request_id, "error", target, "missing update server URL", raw_flavor); return; }
     SYSTEM_INFO si{};
     GetNativeSystemInfo(&si);
     std::string arch = si.wProcessorArchitecture == PROCESSOR_ARCHITECTURE_ARM64 ? "arm64" :
-                       (si.wProcessorArchitecture == PROCESSOR_ARCHITECTURE_AMD64 ? "amd64" : "x86");
-    std::string asset = "rdev-native-windows-" + arch + ".exe";
+                       (si.wProcessorArchitecture == PROCESSOR_ARCHITECTURE_AMD64 ? "amd64" : "386");
+    std::string fl = raw_flavor;
+    for (char& c : fl) c = (char)std::tolower((unsigned char)c);
+    std::string flavor;
+    if (fl.empty() || fl == "nx" || fl == "native" || fl == "tailremote") flavor = "nx";
+    else if (fl == "go" || fl == "client") flavor = "go";
+    else if (fl == "rust" || fl == "rs") flavor = "rust";
+    else { send_update_result(ws, request_id, "unsupported", target, "unsupported client flavor: " + raw_flavor, raw_flavor); return; }
+
+    bool flavor_switch = (flavor != "nx");
+    bool is_archive = false;
+    std::string asset;
+    if (flavor == "go") {
+        asset = "rdev-client-windows-" + arch + ".exe";
+    } else if (flavor == "rust") {
+        if (arch != "amd64" && arch != "arm64") {
+            send_update_result(ws, request_id, "unsupported", target, "Rust client is not published for windows/" + arch, flavor);
+            return;
+        }
+        asset = "rdev-client-rs-windows-" + arch + ".zip";
+        is_archive = true;
+    } else {
+        asset = "rdev-native-windows-" + arch + ".exe";
+    }
+
     std::string tag = target;
     if (tag.empty() || tag == "latest") {
         std::string body;
         long status = 0;
         if (!win_http_get(base + "/api/release/latest?asset=" + asset, body, status)) {
-            send_update_result(ws, request_id, "error", tag, "release lookup failed: HTTP " + std::to_string(status));
+            send_update_result(ws, request_id, "error", tag, "release lookup failed: HTTP " + std::to_string(status), flavor);
             return;
         }
         auto doc = tv::JsonDoc::parse(body);
-        if (!doc) { send_update_result(ws, request_id, "error", tag, "release lookup returned empty tag"); return; }
+        if (!doc) { send_update_result(ws, request_id, "error", tag, "release lookup returned empty tag", flavor); return; }
         tag = doc.root().str("tag");
-        if (tag.empty()) { send_update_result(ws, request_id, "error", tag, "release lookup returned empty tag"); return; }
+        if (tag.empty()) { send_update_result(ws, request_id, "error", tag, "release lookup returned empty tag", flavor); return; }
     }
-    if (!win_version_newer(tag, TAILREMOTE_VERSION)) {
-        send_update_result(ws, request_id, "up_to_date", tag, "already on latest version");
+    if (!flavor_switch && !win_version_newer(tag, TAILREMOTE_VERSION)) {
+        send_update_result(ws, request_id, "up_to_date", tag, "already on latest version", flavor);
         return;
     }
     std::string data, sig_body;
     long status = 0;
     if (!win_http_get(base + "/download-release-proxy?asset=" + asset + "&tag=" + tag, data, status) || data.empty()) {
-        send_update_result(ws, request_id, "error", tag, "download failed: HTTP " + std::to_string(status));
+        send_update_result(ws, request_id, "error", tag, "download failed: HTTP " + std::to_string(status), flavor);
         return;
     }
     if (!win_http_get(base + "/download-release-proxy?asset=" + asset + ".sig&tag=" + tag, sig_body, status) || sig_body.empty()) {
-        send_update_result(ws, request_id, "error", tag, "signature download failed");
+        send_update_result(ws, request_id, "error", tag, "signature download failed", flavor);
         return;
     }
     auto b64 = [](const std::string& in, std::string& out) {
@@ -1802,14 +1920,17 @@ static void perform_client_update(Runtime& rt, Ws* ws, const std::string& reques
         !b64(sig_body, sig) || sig.size() != 64 ||
         ed25519_verify((const unsigned char*)sig.data(), (const unsigned char*)data.data(),
                        data.size(), (const unsigned char*)pub.data()) != 1) {
-        send_update_result(ws, request_id, "error", tag, "signature verification failed");
+        send_update_result(ws, request_id, "error", tag, "signature verification failed", flavor);
         return;
     }
-    if (!win_replace_self(data)) {
-        send_update_result(ws, request_id, "error", tag, "failed to replace executable");
+    bool replaced = is_archive ? win_extract_rust_zip_and_replace(asset, data) : win_replace_self(data);
+    if (!replaced) {
+        send_update_result(ws, request_id, "error", tag, "failed to replace executable", flavor);
         return;
     }
-    send_update_result(ws, request_id, "updating", tag, "update applied, restarting client");
+    std::string ok_msg = flavor_switch ? ("switched client to " + flavor + " (" + tag + "), restarting")
+                                       : "update applied, restarting client";
+    send_update_result(ws, request_id, "updating", tag, ok_msg, flavor);
     Sleep(300);
     win_restart_self();
 }
@@ -1817,10 +1938,11 @@ static void perform_client_update(Runtime& rt, Ws* ws, const std::string& reques
 static void handle_client_update(Runtime& rt, Ws* ws, const tv::JsonVal& root) {
     std::string request_id = root.str("requestId");
     std::string target = root.str("updateTarget");
+    std::string flavor = root.str("updateFlavor");
     std::string server_url = root.str("updateServerUrl");
     std::lock_guard<std::mutex> lock(rt.mu);
-    rt.update_threads.emplace_back([&rt, ws, request_id, target, server_url]() {
-        perform_client_update(rt, ws, request_id, target, server_url);
+    rt.update_threads.emplace_back([&rt, ws, request_id, target, flavor, server_url]() {
+        perform_client_update(rt, ws, request_id, target, flavor, server_url);
     });
 }
 
@@ -2038,7 +2160,7 @@ static std::string register_json(const Runtime& rt) {
            "\"password\":\"" + json_escape(rt.password) +
            "\"," + desktop +
            "\"fileOperations\":[\"create\",\"mkdir\",\"delete\",\"rename\",\"rename_directory\"],"
-           "\"nativeIO\":true,\"nativeTelemetry\":true,\"canSelfUpdate\":true}";
+           "\"nativeIO\":true,\"nativeTelemetry\":true,\"canSelfUpdate\":true,\"canSwitchFlavor\":true}";
 }
 
 int main(int argc, char** argv) {
@@ -2076,7 +2198,19 @@ int main(int argc, char** argv) {
             std::string v; if (next(v)) { int ms = parse_duration_ms(v); if (ms > 0) { rt.reconnect_max_ms = ms; max_set = true; } }
         } else if (a == "--auto-update") { std::string v; next(v); }
         else if (a == "--update-interval") { std::string v; next(v); }
-        else if (a == "--no-gui" || a == "--gui" || a == "--no-auto-update") {}
+        else if (a == "--no-gui" || a == "--gui" || a == "--no-auto-update" ||
+                 a == "--no-desktop" || a == "--no-airhand" || a == "--no-gpu-desktop-tunnel") {}
+        else if (a == "--instance-id" || a == "--gpu-desktop-local" || a == "--airhand-local" ||
+                 a == "--airhand-quic-port" || a == "--gpu-desktop-mediafoundation" ||
+                 a == "--gpu-desktop-nvenc" || a == "--gpu-desktop-windows-capture-source") {
+            std::string v; next(v);
+        }
+        else if (a.rfind("--server=", 0) == 0) rt.server = a.substr(9);
+        else if (a.rfind("--id=", 0) == 0) rt.client_id = a.substr(5);
+        else if (a.rfind("--display-name=", 0) == 0) rt.display_name = a.substr(15);
+        else if (a.rfind("--password=", 0) == 0) rt.password = a.substr(11);
+        else if (a.rfind("--shell=", 0) == 0) shell_arg = a.substr(8);
+        else if (a.rfind("--gpu-desktop-", 0) == 0 || a.rfind("--airhand-", 0) == 0) {}
         else { std::fprintf(stderr, "Unknown option: %s\n", a.c_str()); return 1; }
     }
     if (rt.server.empty()) rt.server = env_str("RDEV_SERVER");

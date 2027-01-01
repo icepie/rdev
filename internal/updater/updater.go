@@ -61,6 +61,7 @@ type Config struct {
 // Options configures an on-demand self-update check.
 type Options struct {
 	TargetVersion string
+	TargetFlavor  string
 	ServerBaseURL string
 	ServerOnly    bool
 }
@@ -70,6 +71,7 @@ type ApplyResult struct {
 	Status         string // "updating", "up_to_date", "unsupported", "error"
 	CurrentVersion string
 	TargetVersion  string
+	TargetFlavor   string
 	Updated        bool
 	Message        string
 }
@@ -286,25 +288,31 @@ func CheckAndApplyWithOptions(ctx context.Context, cfg Config, opts Options) (Ap
 	}
 	defer applyMu.Unlock()
 
-	if cfg.App == "" {
-		cfg.App = "client"
+	spec, err := resolveTargetAsset(cfg.App, opts.TargetFlavor)
+	if err != nil {
+		return ApplyResult{
+			Status:         "unsupported",
+			CurrentVersion: "v" + current,
+			TargetFlavor:   strings.TrimSpace(opts.TargetFlavor),
+			Message:        err.Error(),
+		}, nil
 	}
-	assetName := releaseAssetName(cfg.App)
+	assetName := spec.assetName
 
 	var (
 		targetTag string
 		data      []byte
 		sigData   []byte
-		err       error
 	)
 
 	if baseURL := normalizeServerBaseURL(opts.ServerBaseURL); baseURL != "" {
-		targetTag, data, sigData, err = fetchSignedAssetFromServer(ctx, baseURL, assetName, current, opts.TargetVersion)
+		targetTag, data, sigData, err = fetchSignedAssetFromServer(ctx, baseURL, assetName, current, opts.TargetVersion, spec.flavorSwitch)
 		if err == nil && data == nil {
 			return ApplyResult{
 				Status:         "up_to_date",
 				CurrentVersion: "v" + current,
 				TargetVersion:  targetTag,
+				TargetFlavor:   spec.targetFlavor,
 				Message:        "already on latest version",
 			}, nil
 		}
@@ -312,6 +320,7 @@ func CheckAndApplyWithOptions(ctx context.Context, cfg Config, opts Options) (Ap
 			return ApplyResult{
 				Status:         "error",
 				CurrentVersion: "v" + current,
+				TargetFlavor:   spec.targetFlavor,
 				Message:        err.Error(),
 			}, fmt.Errorf("server update (%s): %w", baseURL, err)
 		}
@@ -319,24 +328,26 @@ func CheckAndApplyWithOptions(ctx context.Context, cfg Config, opts Options) (Ap
 		return ApplyResult{
 			Status:         "error",
 			CurrentVersion: "v" + current,
+			TargetFlavor:   spec.targetFlavor,
 			Message:        "server-hosted updates enabled, waiting for server URL",
 		}, errors.New("server-hosted updates enabled, waiting for server URL")
 	}
 
 	if data == nil {
 		var ghErr error
-		targetTag, data, sigData, ghErr = fetchSignedAssetFromGitHub(ctx, assetName, current)
+		targetTag, data, sigData, ghErr = fetchSignedAssetFromGitHub(ctx, assetName, current, spec.flavorSwitch)
 		if ghErr != nil {
 			if err != nil {
-				return ApplyResult{Status: "error", CurrentVersion: "v" + current, Message: ghErr.Error()}, fmt.Errorf("server proxy: %v; github: %w", err, ghErr)
+				return ApplyResult{Status: "error", CurrentVersion: "v" + current, TargetFlavor: spec.targetFlavor, Message: ghErr.Error()}, fmt.Errorf("server proxy: %v; github: %w", err, ghErr)
 			}
-			return ApplyResult{Status: "error", CurrentVersion: "v" + current, Message: ghErr.Error()}, ghErr
+			return ApplyResult{Status: "error", CurrentVersion: "v" + current, TargetFlavor: spec.targetFlavor, Message: ghErr.Error()}, ghErr
 		}
 		if data == nil {
 			return ApplyResult{
 				Status:         "up_to_date",
 				CurrentVersion: "v" + current,
 				TargetVersion:  targetTag,
+				TargetFlavor:   spec.targetFlavor,
 				Message:        "already on latest version",
 			}, nil
 		}
@@ -349,6 +360,7 @@ func CheckAndApplyWithOptions(ctx context.Context, cfg Config, opts Options) (Ap
 			Status:         "error",
 			CurrentVersion: "v" + current,
 			TargetVersion:  targetTag,
+			TargetFlavor:   spec.targetFlavor,
 			Message:        err.Error(),
 		}, fmt.Errorf("release %s asset %s rejected: %w", targetTag, assetName, err)
 	}
@@ -358,15 +370,27 @@ func CheckAndApplyWithOptions(ctx context.Context, cfg Config, opts Options) (Ap
 			Status:         "error",
 			CurrentVersion: "v" + current,
 			TargetVersion:  targetTag,
+			TargetFlavor:   spec.targetFlavor,
 			Message:        err.Error(),
 		}, fmt.Errorf("resolve executable path: %w", err)
 	}
-	if err := selfupdate.Apply(bytes.NewReader(data), selfupdate.Options{TargetPath: targetExe}); err != nil {
+	if spec.isArchive {
+		if err := applyExtractedRustArchive(assetName, data, targetExe); err != nil {
+			return ApplyResult{
+				Status:         "error",
+				CurrentVersion: "v" + current,
+				TargetVersion:  targetTag,
+				TargetFlavor:   spec.targetFlavor,
+				Message:        err.Error(),
+			}, err
+		}
+	} else if err := selfupdate.Apply(bytes.NewReader(data), selfupdate.Options{TargetPath: targetExe}); err != nil {
 		if rollbackErr := selfupdate.RollbackError(err); rollbackErr != nil {
 			return ApplyResult{
 				Status:         "error",
 				CurrentVersion: "v" + current,
 				TargetVersion:  targetTag,
+				TargetFlavor:   spec.targetFlavor,
 				Message:        err.Error(),
 			}, fmt.Errorf("apply update failed: %w; rollback failed: %v", err, rollbackErr)
 		}
@@ -374,15 +398,21 @@ func CheckAndApplyWithOptions(ctx context.Context, cfg Config, opts Options) (Ap
 			Status:         "error",
 			CurrentVersion: "v" + current,
 			TargetVersion:  targetTag,
+			TargetFlavor:   spec.targetFlavor,
 			Message:        err.Error(),
 		}, err
+	}
+	msg := "update applied, restarting client"
+	if spec.flavorSwitch {
+		msg = fmt.Sprintf("switched client to %s (%s), restarting", spec.targetFlavor, targetTag)
 	}
 	return ApplyResult{
 		Status:         "updating",
 		CurrentVersion: "v" + current,
 		TargetVersion:  targetTag,
+		TargetFlavor:   spec.targetFlavor,
 		Updated:        true,
-		Message:        "update applied, restarting client",
+		Message:        msg,
 	}, nil
 }
 
@@ -402,7 +432,7 @@ func normalizeServerBaseURL(raw string) string {
 	return scheme + "://" + u.Host
 }
 
-func fetchSignedAssetFromServer(ctx context.Context, baseURL, assetName, current, requestedTarget string) (string, []byte, []byte, error) {
+func fetchSignedAssetFromServer(ctx context.Context, baseURL, assetName, current, requestedTarget string, allowSameVersion bool) (string, []byte, []byte, error) {
 	client := &http.Client{Timeout: 3 * time.Minute}
 	tag := strings.TrimSpace(requestedTarget)
 	if tag == "" || tag == "latest" {
@@ -436,7 +466,7 @@ func fetchSignedAssetFromServer(ctx context.Context, baseURL, assetName, current
 	if latest == "" || latest == "dev" {
 		return "", nil, nil, fmt.Errorf("invalid target release tag %q", tag)
 	}
-	if !newerVersion(latest, current) {
+	if !allowSameVersion && !newerVersion(latest, current) {
 		return "v" + latest, nil, nil, nil
 	}
 	if !strings.HasPrefix(tag, "v") {
@@ -494,13 +524,13 @@ func fetchURLValidated(ctx context.Context, client *http.Client, target string, 
 	return body, nil
 }
 
-func fetchSignedAssetFromGitHub(ctx context.Context, assetName, current string) (string, []byte, []byte, error) {
+func fetchSignedAssetFromGitHub(ctx context.Context, assetName, current string, allowSameVersion bool) (string, []byte, []byte, error) {
 	release, err := latestRelease(ctx)
 	if err != nil {
 		return "", nil, nil, err
 	}
 	latest := normalizeVersion(release.TagName)
-	if latest == "" || !newerVersion(latest, current) {
+	if latest == "" || (!allowSameVersion && !newerVersion(latest, current)) {
 		return release.TagName, nil, nil, nil
 	}
 	assetURL := ""

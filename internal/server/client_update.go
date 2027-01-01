@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"rdev/internal/protocol"
+	"rdev/internal/updater"
 )
 
 const clientUpdateTimeout = 90 * time.Second
@@ -60,6 +61,7 @@ func (s *Server) HandleClientUpdate(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		Device string `json:"device"`
 		Target string `json:"target,omitempty"`
+		Flavor string `json:"flavor,omitempty"`
 	}
 	if r.Body != nil {
 		_ = json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&body)
@@ -72,6 +74,18 @@ func (s *Server) HandleClientUpdate(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "missing device parameter", http.StatusBadRequest)
 		return
 	}
+	rawFlavor := strings.TrimSpace(body.Flavor)
+	if rawFlavor == "" {
+		rawFlavor = strings.TrimSpace(r.URL.Query().Get("flavor"))
+	}
+	targetFlavor, err := updater.NormalizeFlavor(rawFlavor)
+	if err != nil {
+		writeClientUpdateJSON(w, http.StatusBadRequest, &protocol.ClientUpdateResult{
+			Status:  "error",
+			Message: err.Error(),
+		})
+		return
+	}
 
 	client, ok := s.GetClient(deviceID)
 	if !ok {
@@ -82,6 +96,8 @@ func (s *Server) HandleClientUpdate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	currentVersion := nativeClientVersion(client)
+	currentFlavor := clientFlavor(client)
+	switchingFlavor := targetFlavor != "" && targetFlavor != currentFlavor
 
 	target := strings.TrimSpace(body.Target)
 	latestTag := target
@@ -96,10 +112,31 @@ func (s *Server) HandleClientUpdate(w http.ResponseWriter, r *http.Request) {
 			Status:         "unsupported",
 			CurrentVersion: currentVersion,
 			TargetVersion:  latestTag,
+			TargetFlavor:   targetFlavor,
 			Message:        "Android APK requires manual installation",
 			DownloadURL:    "/download-release?asset=rdev-android-universal.apk&tag=latest",
 		})
 		return
+	}
+
+	if switchingFlavor {
+		supported := false
+		for _, f := range availableClientFlavors(client) {
+			if f == targetFlavor {
+				supported = true
+				break
+			}
+		}
+		if !supported {
+			writeClientUpdateJSON(w, http.StatusOK, &protocol.ClientUpdateResult{
+				Status:         "unsupported",
+				CurrentVersion: currentVersion,
+				TargetVersion:  latestTag,
+				TargetFlavor:   targetFlavor,
+				Message:        "target client flavor is not available for this platform",
+			})
+			return
+		}
 	}
 
 	if !client.CanSelfUpdate {
@@ -109,6 +146,7 @@ func (s *Server) HandleClientUpdate(w http.ResponseWriter, r *http.Request) {
 				Status:         "unsupported",
 				CurrentVersion: currentVersion,
 				TargetVersion:  latestTag,
+				TargetFlavor:   targetFlavor,
 				Message:        "development builds cannot self-update",
 			})
 			return
@@ -117,7 +155,19 @@ func (s *Server) HandleClientUpdate(w http.ResponseWriter, r *http.Request) {
 			Status:         "legacy_unsupported",
 			CurrentVersion: currentVersion,
 			TargetVersion:  latestTag,
+			TargetFlavor:   targetFlavor,
 			Message:        "client version does not support remote self-update yet",
+		})
+		return
+	}
+
+	if switchingFlavor && !client.CanSwitchFlavor {
+		writeClientUpdateJSON(w, http.StatusOK, &protocol.ClientUpdateResult{
+			Status:         "unsupported",
+			CurrentVersion: currentVersion,
+			TargetVersion:  latestTag,
+			TargetFlavor:   targetFlavor,
+			Message:        "client version does not support flavor switching yet; update the client first",
 		})
 		return
 	}
@@ -146,6 +196,7 @@ func (s *Server) HandleClientUpdate(w http.ResponseWriter, r *http.Request) {
 		Type:             protocol.MsgClientUpdate,
 		RequestID:        reqID,
 		UpdateTarget:     target,
+		UpdateFlavor:     targetFlavor,
 		UpdateServerURL:  serverBaseURL,
 		ServerUpdateOnly: s.ReleaseDir != "",
 	}); err != nil {
@@ -169,6 +220,9 @@ func (s *Server) HandleClientUpdate(w http.ResponseWriter, r *http.Request) {
 		}
 		if res.TargetVersion == "" && latestTag != "" && res.Status != "error" {
 			res.TargetVersion = latestTag
+		}
+		if res.TargetFlavor == "" && targetFlavor != "" {
+			res.TargetFlavor = targetFlavor
 		}
 		writeClientUpdateJSON(w, http.StatusOK, res)
 	case <-r.Context().Done():

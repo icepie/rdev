@@ -36,6 +36,7 @@ func (c *Client) handleClientUpdate(msg *protocol.Message) {
 	}
 	opts := updater.Options{
 		TargetVersion: msg.UpdateTarget,
+		TargetFlavor:  msg.UpdateFlavor,
 		ServerBaseURL: serverBaseURL,
 		ServerOnly:    msg.ServerUpdateOnly || regServerOnly,
 	}
@@ -45,6 +46,7 @@ func (c *Client) handleClientUpdate(msg *protocol.Message) {
 		Status:         res.Status,
 		CurrentVersion: res.CurrentVersion,
 		TargetVersion:  res.TargetVersion,
+		TargetFlavor:   res.TargetFlavor,
 		Message:        res.Message,
 	}
 	if err != nil {

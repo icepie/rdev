@@ -515,6 +515,7 @@ func (s *Server) registerStreamClient(transport DeviceTransport, msg *protocol.M
 		TerminalRTC:       msg.TerminalRTC,
 		ConfinedDownloads: msg.ConfinedDownloads,
 		CanSelfUpdate:     msg.CanSelfUpdate,
+		CanSwitchFlavor:   msg.CanSwitchFlavor,
 		Sessions:          make(map[string]*ProxySession),
 		Forwards:          make(map[string]*ProxyForward),
 	}

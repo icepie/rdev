@@ -51,6 +51,9 @@ type deviceInfo struct {
 	AirhandDesktop    bool                                `json:"airhandDesktop,omitempty"`
 	AirhandTransport  string                              `json:"airhandTransport,omitempty"`
 	CanSelfUpdate     bool                                `json:"canSelfUpdate,omitempty"`
+	CanSwitchFlavor   bool                                `json:"canSwitchFlavor,omitempty"`
+	ClientFlavor      string                              `json:"clientFlavor,omitempty"`
+	AvailableFlavors  []string                            `json:"availableFlavors,omitempty"`
 	Region            *DeviceRegion                       `json:"region,omitempty"`
 	Metrics           *protocol.MetricsSummary            `json:"metrics,omitempty"`
 }
@@ -67,6 +70,98 @@ func displayClientVersion(version string) string {
 		return "nx/" + strings.TrimPrefix(version, "tailremote/")
 	}
 	return version
+}
+
+func clientFlavor(c *ClientConn) string {
+	if c == nil {
+		return ""
+	}
+	v := strings.ToLower(strings.TrimSpace(c.Version))
+	switch {
+	case strings.HasPrefix(v, "go/"):
+		return "go"
+	case strings.HasPrefix(v, "rs/"), strings.HasPrefix(v, "rust/"):
+		return "rust"
+	case strings.HasPrefix(v, "nx/"), strings.HasPrefix(v, "tailremote/"):
+		return "nx"
+	case strings.HasPrefix(v, "android/"):
+		return "android"
+	}
+	if summary := c.telemetrySummary(); summary != nil {
+		switch strings.ToLower(strings.TrimSpace(summary.ClientFlavor)) {
+		case "go":
+			return "go"
+		case "rust", "rs":
+			return "rust"
+		case "nx", "native":
+			return "nx"
+		case "android":
+			return "android"
+		}
+	}
+	if clientOS(c) == "android" {
+		return "android"
+	}
+	return "go"
+}
+
+func normalizeClientArch(raw string) string {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "amd64", "x86_64", "x64":
+		return "amd64"
+	case "arm64", "aarch64":
+		return "arm64"
+	case "386", "x86", "i386", "i686":
+		return "386"
+	case "arm", "armv7", "armv7l":
+		return "armv7"
+	default:
+		return strings.ToLower(strings.TrimSpace(raw))
+	}
+}
+
+func availableClientFlavors(c *ClientConn) []string {
+	osName := clientOS(c)
+	if osName == "" || osName == "android" {
+		return nil
+	}
+	arch := ""
+	if summary := c.telemetrySummary(); summary != nil {
+		arch = normalizeClientArch(summary.Arch)
+	}
+	switch osName {
+	case "linux":
+		switch arch {
+		case "amd64":
+			return []string{"go", "rust", "nx"}
+		case "arm64":
+			return []string{"go", "rust"}
+		case "":
+			return []string{"go", "rust"}
+		default:
+			return []string{"go"}
+		}
+	case "darwin":
+		switch arch {
+		case "arm64":
+			return []string{"go", "rust", "nx"}
+		case "amd64", "":
+			return []string{"go", "rust"}
+		default:
+			return []string{"go"}
+		}
+	case "windows":
+		switch arch {
+		case "amd64":
+			return []string{"go", "rust", "nx"}
+		case "arm64", "":
+			return []string{"go", "rust"}
+		default:
+			return []string{"go"}
+		}
+	default:
+		return nil
+	}
 }
 
 func (s *Server) describeDevice(c *ClientConn) deviceInfo {
@@ -93,6 +188,9 @@ func (s *Server) describeDevice(c *ClientConn) deviceInfo {
 		AirhandDesktop:    s.clientAirhandAvailable(c),
 		AirhandTransport:  s.clientAirhandTransport(c.ID),
 		CanSelfUpdate:     c.CanSelfUpdate,
+		CanSwitchFlavor:   c.CanSwitchFlavor,
+		ClientFlavor:      clientFlavor(c),
+		AvailableFlavors:  availableClientFlavors(c),
 		Region:            s.resolveClientRegion(c),
 		Metrics:           c.telemetrySummary(),
 	}

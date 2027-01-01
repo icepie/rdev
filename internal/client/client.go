@@ -266,6 +266,7 @@ func (c *Client) registrationMessage() *protocol.Message {
 		FileRTC:             true,
 		ConfinedDownloads:   true,
 		CanSelfUpdate:       updater.SupportsSelfUpdate(c.version),
+		CanSwitchFlavor:     updater.SupportsSelfUpdate(c.version),
 	}
 }
 

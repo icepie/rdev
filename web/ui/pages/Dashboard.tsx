@@ -57,6 +57,10 @@ import {
   type DeviceOfflineTarget,
 } from "../components/device-offline-dialog";
 import { DeviceIdentitiesDialog } from "../components/device-identities-dialog";
+import {
+  DeviceSwitchFlavorDialog,
+  type SwitchableFlavor,
+} from "../components/device-switch-flavor-dialog";
 import { SegmentedControl } from "../components/segmented-control";
 import { useCopy } from "../lib/clipboard";
 import { getRegionName, normalizeRegionCode } from "../lib/regions";
@@ -83,6 +87,7 @@ export function DashboardPage() {
     initialMode?: DeviceOfflineMode;
   } | null>(null);
   const [identitiesOpen, setIdentitiesOpen] = useState(false);
+  const [switchFlavorTarget, setSwitchFlavorTarget] = useState<DeviceInfo | null>(null);
   const [identitiesRefreshKey, setIdentitiesRefreshKey] = useState(0);
   const [reopenIdentities, setReopenIdentities] = useState(false);
   const [viewMode, setViewMode] = useState<DeviceViewMode>(() => {
@@ -378,6 +383,32 @@ export function DashboardPage() {
     [refreshDevices, t],
   );
 
+  const handleDeviceSwitchedFlavor = useCallback(
+    (device: DeviceInfo, flavor: SwitchableFlavor, res: ClientUpdateResult) => {
+      const deviceName = device.displayName || device.id;
+      const flavorLabel =
+        flavor === "go"
+          ? t("device.switchFlavorGo")
+          : flavor === "rust"
+            ? t("device.switchFlavorRust")
+            : t("device.switchFlavorNx");
+      const version = res.targetVersion || latestReleaseTag || "latest";
+      setUpdateNotice({
+        deviceId: device.id,
+        deviceName,
+        kind: "success",
+        text: t("device.switchFlavorTriggered", {
+          device: deviceName,
+          flavor: flavorLabel,
+          version,
+        }),
+      });
+      window.setTimeout(() => refreshDevices(), 4000);
+      window.setTimeout(() => refreshDevices(), 10000);
+    },
+    [latestReleaseTag, refreshDevices, t],
+  );
+
   const listProps = {
     devices: visibleDevices,
     latestReleaseTag,
@@ -386,6 +417,7 @@ export function DashboardPage() {
     setRegionTarget,
     setRenameTarget: handleOpenRenameFromList,
     setOfflineTarget: handleOpenOfflineFromList,
+    setSwitchFlavorTarget,
     copyDeviceConnection,
     handleUpdateDevice,
   };
@@ -789,6 +821,14 @@ export function DashboardPage() {
           }
         }}
         onCompleted={handleDeviceOfflineCompleted}
+      />
+
+      <DeviceSwitchFlavorDialog
+        target={switchFlavorTarget}
+        latestReleaseTag={latestReleaseTag}
+        onClose={() => setSwitchFlavorTarget(null)}
+        onSwitched={handleDeviceSwitchedFlavor}
+        onUpdateFirst={handleUpdateDevice}
       />
 
       <DeviceIdentitiesDialog

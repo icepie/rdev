@@ -29,6 +29,7 @@ interface Actions {
   setRegionTarget: (target: RegionDialogTarget) => void;
   setRenameTarget: (target: DeviceRenameTarget) => void;
   setOfflineTarget: (target: DeviceOfflineTarget) => void;
+  setSwitchFlavorTarget: (device: DeviceInfo) => void;
   copyDeviceConnection: (device: DeviceInfo, kind: "ssh" | "client" | "desktop" | "full") => void;
   handleUpdateDevice: (device: DeviceInfo) => void;
 }
@@ -135,7 +136,7 @@ function DeviceIcons({ d }: { d: DeviceInfo }) {
 }
 
 function DeviceActions({
-  d, isUpdating, isCopied, latestReleaseTag, setRegionTarget, setRenameTarget, setOfflineTarget, handleUpdateDevice, copyDeviceConnection, grid,
+  d, isUpdating, isCopied, latestReleaseTag, setRegionTarget, setRenameTarget, setOfflineTarget, setSwitchFlavorTarget, handleUpdateDevice, copyDeviceConnection, grid,
 }: DeviceProps & { grid?: boolean }) {
   const { t } = useI18n();
   const encodedId = encodeURIComponent(d.id);
@@ -269,6 +270,12 @@ function DeviceActions({
               ? t("index.updateAvailable", { version: latestReleaseTag })
               : t("index.updateClient")}
           </DropdownMenuItem>
+          {d.os !== "android" && (d.availableFlavors?.length ?? 2) > 1 && (
+            <DropdownMenuItem disabled={isUpdating} onSelect={() => setSwitchFlavorTarget(d)}>
+              <Icon name="ArrowReloadHorizontal" />
+              {t("device.switchFlavor")}
+            </DropdownMenuItem>
+          )}
           <DropdownMenuSeparator />
           <DropdownMenuLabel className="text-2xs font-normal text-muted-foreground">
             {t("index.copyConnection")}

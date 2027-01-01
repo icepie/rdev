@@ -223,6 +223,7 @@ fn registration_message(args: &Args, instance_id: &str) -> Message {
         file_rtc: true,
         terminal_rtc: true,
         can_self_update: updater::supports_self_update(version::VERSION),
+        can_switch_flavor: updater::supports_self_update(version::VERSION),
         file_operations: ["create", "mkdir", "delete", "rename", "rename_directory"]
             .map(str::to_owned)
             .to_vec(),
@@ -915,6 +916,7 @@ async fn handle_text(
         Some(MessageType::ClientUpdate) => {
             let request_id = msg.request_id;
             let target = msg.update_target;
+            let flavor = msg.update_flavor;
             let (cached_url, cached_server_only) = updater::current_server_target();
             let server_url = if msg.update_server_url.trim().is_empty() {
                 cached_url
@@ -924,10 +926,12 @@ async fn handle_text(
             let server_only = msg.server_update_only || cached_server_only;
             let tx = out_tx.clone();
             tokio::spawn(async move {
+                let flavor_for_err = flavor.clone();
                 let outcome = tokio::task::spawn_blocking(move || {
-                    updater::check_and_apply_with_options(
+                    updater::check_and_apply_with_flavor(
                         version::VERSION,
                         &target,
+                        &flavor,
                         &server_url,
                         server_only,
                     )
@@ -945,6 +949,7 @@ async fn handle_text(
                                 status: "error".to_string(),
                                 current_version: version::client_version(),
                                 target_version: String::new(),
+                                target_flavor: flavor_for_err,
                                 updated: false,
                                 message: format!("{err:#}"),
                             },
@@ -956,6 +961,7 @@ async fn handle_text(
                             status: "error".to_string(),
                             current_version: version::client_version(),
                             target_version: String::new(),
+                            target_flavor: flavor_for_err,
                             updated: false,
                             message: format!("update task failed: {err}"),
                         },

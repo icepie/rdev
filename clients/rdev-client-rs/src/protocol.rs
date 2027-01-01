@@ -270,8 +270,12 @@ pub struct Message {
     pub inspect_result: Option<serde_json::Value>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub can_self_update: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub can_switch_flavor: bool,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub update_target: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub update_flavor: String,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub update_server_url: String,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]

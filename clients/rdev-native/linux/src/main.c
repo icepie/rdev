@@ -678,6 +678,28 @@ static int cmd_up(int argc, char **argv, bool rdev_command) {
             gui_requested = true;
         } else if (strcmp(argv[i], "--no-auto-update") == 0) {
             auto_update = false;
+        } else if (strcmp(argv[i], "--no-desktop") == 0 || strcmp(argv[i], "--no-airhand") == 0 ||
+                   strcmp(argv[i], "--no-gpu-desktop-tunnel") == 0 || strcmp(argv[i], "--gpu-desktop-wayland") == 0 ||
+                   strcmp(argv[i], "--gpu-desktop-kms") == 0 || strcmp(argv[i], "--gpu-desktop-nvfbc") == 0) {
+            /* Accepted for CLI compatibility when switching from Rust clients. */
+        } else if ((strcmp(argv[i], "--instance-id") == 0 || strcmp(argv[i], "--gpu-desktop-local") == 0 ||
+                    strcmp(argv[i], "--airhand-local") == 0 || strcmp(argv[i], "--airhand-quic-port") == 0 ||
+                    strcmp(argv[i], "--gpu-desktop-kms-device") == 0 || strcmp(argv[i], "--gpu-desktop-vaapi") == 0 ||
+                    strcmp(argv[i], "--gpu-desktop-nvenc") == 0 || strcmp(argv[i], "--gpu-desktop-vulkan-video") == 0) &&
+                   i + 1 < argc) {
+            ++i;
+        } else if (strncmp(argv[i], "--server=", 9) == 0) {
+            rdev_server = argv[i] + 9;
+        } else if (strncmp(argv[i], "--id=", 5) == 0) {
+            rdev_id = argv[i] + 5;
+        } else if (strncmp(argv[i], "--password=", 11) == 0) {
+            rdev_password = argv[i] + 11;
+        } else if (strncmp(argv[i], "--display-name=", 15) == 0) {
+            rdev_display_name = argv[i] + 15;
+        } else if (strncmp(argv[i], "--shell=", 8) == 0) {
+            rdev_shell = argv[i] + 8;
+        } else if (strncmp(argv[i], "--gpu-desktop-", 14) == 0 || strncmp(argv[i], "--airhand-", 10) == 0) {
+            /* Ignore inline Rust desktop/airhand options when switching flavors. */
         } else if (strcmp(argv[i], "--auto-update") == 0 && i + 1 < argc) {
             auto_update = parse_bool_default(argv[++i], true);
         } else if (strcmp(argv[i], "--update-interval") == 0 && i + 1 < argc) {

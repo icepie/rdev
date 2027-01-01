@@ -144,6 +144,7 @@ type Message struct {
 	ReconnectProof    string `json:"reconnectProof,omitempty"`
 	ConfinedDownloads bool   `json:"confinedDownloads,omitempty"` // device enforces DownloadRoot
 	CanSelfUpdate     bool   `json:"canSelfUpdate,omitempty"`     // device supports MsgClientUpdate remote update
+	CanSwitchFlavor   bool   `json:"canSwitchFlavor,omitempty"`   // device supports switching client flavor (go/rust/nx) via MsgClientUpdate
 
 	// Session creation
 	Subsystem string           `json:"subsystem,omitempty"` // "", "sftp"
@@ -271,6 +272,7 @@ type Message struct {
 
 	// Remote client software update
 	UpdateTarget       string              `json:"updateTarget,omitempty"`
+	UpdateFlavor       string              `json:"updateFlavor,omitempty"` // "", "go", "rust", "nx"
 	UpdateServerURL    string              `json:"updateServerUrl,omitempty"`
 	ServerUpdateOnly   bool                `json:"serverUpdateOnly,omitempty"`
 	ClientUpdateResult *ClientUpdateResult `json:"clientUpdateResult,omitempty"`

@@ -991,17 +991,19 @@ final class Client {
         return false
     }
 
-    func sendUpdateResult(_ ws: WS, _ requestID: String, _ status: String, _ target: String, _ message: String) {
-        sendText(ws, "{\"type\":\"client_update_result\",\"requestId\":\"\(jsonEscape(requestID))\",\"clientUpdateResult\":{\"status\":\"\(jsonEscape(status))\",\"currentVersion\":\"\(jsonEscape(VERSION))\",\"targetVersion\":\"\(jsonEscape(target))\",\"message\":\"\(jsonEscape(message))\"}}")
+    func sendUpdateResult(_ ws: WS, _ requestID: String, _ status: String, _ target: String, _ message: String, _ flavor: String = "") {
+        let flavorField = flavor.isEmpty ? "" : ",\"targetFlavor\":\"\(jsonEscape(flavor))\""
+        sendText(ws, "{\"type\":\"client_update_result\",\"requestId\":\"\(jsonEscape(requestID))\",\"clientUpdateResult\":{\"status\":\"\(jsonEscape(status))\",\"currentVersion\":\"\(jsonEscape(VERSION))\",\"targetVersion\":\"\(jsonEscape(target))\"\(flavorField),\"message\":\"\(jsonEscape(message))\"}}")
     }
 
     func handleClientUpdate(_ ws: WS, _ root: [String: Any]) {
         let requestID = root["requestId"] as? String ?? ""
         let target = root["updateTarget"] as? String ?? ""
+        let rawFlavor = (root["updateFlavor"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         let serverOverride = root["updateServerUrl"] as? String ?? ""
         Task.detached {
             guard let base = self.updateBaseURL(serverOverride) else {
-                self.sendUpdateResult(ws, requestID, "error", target, "missing update server URL")
+                self.sendUpdateResult(ws, requestID, "error", target, "missing update server URL", rawFlavor)
                 return
             }
             var machine = utsname()
@@ -1010,24 +1012,46 @@ final class Client {
                 $0.withMemoryRebound(to: CChar.self, capacity: 256) { String(cString: $0) }
             }
             let arch = archRaw == "arm64" ? "arm64" : (archRaw == "x86_64" ? "amd64" : archRaw)
-            let asset = "rdev-native-darwin-\(arch)"
+            let flavor: String
+            switch rawFlavor {
+            case "", "nx", "native", "tailremote": flavor = "nx"
+            case "go", "client": flavor = "go"
+            case "rust", "rs": flavor = "rust"
+            default:
+                self.sendUpdateResult(ws, requestID, "unsupported", target, "unsupported client flavor: \(rawFlavor)", rawFlavor)
+                return
+            }
+            let flavorSwitch = flavor != "nx"
+            let asset: String
+            let isArchive: Bool
+            switch flavor {
+            case "go":
+                asset = "rdev-client-darwin-\(arch)"
+                isArchive = false
+            case "rust":
+                asset = "rdev-client-rs-darwin-\(arch).tar.gz"
+                isArchive = true
+            default:
+                asset = "rdev-native-darwin-\(arch)"
+                isArchive = false
+            }
             var tag = target
             if tag.isEmpty || tag == "latest" {
                 guard let body = await self.httpGet("\(base)/api/release/latest?asset=\(asset)"),
                       let doc = try? JSONSerialization.jsonObject(with: body) as? [String: Any],
                       let t = doc["tag"] as? String, !t.isEmpty else {
-                    self.sendUpdateResult(ws, requestID, "error", tag, "release lookup failed")
+                    self.sendUpdateResult(ws, requestID, "error", tag, "release lookup failed", flavor)
                     return
                 }
                 tag = t
             }
-            guard self.versionNewer(tag, VERSION) else {
-                self.sendUpdateResult(ws, requestID, "up_to_date", tag, "already on latest version")
+            if !flavorSwitch && !self.versionNewer(tag, VERSION) {
+                self.sendUpdateResult(ws, requestID, "up_to_date", tag, "already on latest version", flavor)
                 return
             }
             guard let data = await self.httpGet("\(base)/download-release-proxy?asset=\(asset)&tag=\(tag)"),
                   let sigBody = await self.httpGet("\(base)/download-release-proxy?asset=\(asset).sig&tag=\(tag)") else {
-                self.sendUpdateResult(ws, requestID, "error", tag, "download failed")
+                self.sendUpdateResult(ws, requestID, "error", tag, "download failed", flavor)
                 return
             }
             let sigText = String(data: sigBody, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
@@ -1039,21 +1063,50 @@ final class Client {
                   let sig = Data(base64Encoded: sigText),
                   let key = try? Curve25519.Signing.PublicKey(rawRepresentation: pub),
                   key.isValidSignature(sig, for: data) else {
-                self.sendUpdateResult(ws, requestID, "error", tag, "signature verification failed")
+                self.sendUpdateResult(ws, requestID, "error", tag, "signature verification failed", flavor)
                 return
             }
-            let exe = URL(fileURLWithPath: CommandLine.arguments[0]).resolvingSymlinksInPath().path
+            let exeURL = URL(fileURLWithPath: CommandLine.arguments[0]).resolvingSymlinksInPath()
+            let exe = exeURL.path
             let tmp = exe + ".rdev-new"
             do {
-                try data.write(to: URL(fileURLWithPath: tmp), options: .atomic)
+                if isArchive {
+                    let fm = FileManager.default
+                    let stageDir = fm.temporaryDirectory.appendingPathComponent("rdev-switch-\(UUID().uuidString)")
+                    try fm.createDirectory(at: stageDir, withIntermediateDirectories: true)
+                    defer { try? fm.removeItem(at: stageDir) }
+                    let archiveURL = stageDir.appendingPathComponent(asset)
+                    try data.write(to: archiveURL, options: .atomic)
+                    let proc = Process()
+                    proc.executableURL = URL(fileURLWithPath: "/usr/bin/tar")
+                    proc.arguments = ["-xzf", archiveURL.path, "-C", stageDir.path]
+                    try proc.run()
+                    proc.waitUntilExit()
+                    guard proc.terminationStatus == 0 else { throw NSError(domain: "update", code: 2) }
+                    let pkgDirName = asset.replacingOccurrences(of: ".tar.gz", with: "")
+                    let pkgDir = stageDir.appendingPathComponent(pkgDirName)
+                    let binURL = pkgDir.appendingPathComponent("rdev-client-rs")
+                    guard fm.fileExists(atPath: binURL.path) else { throw NSError(domain: "update", code: 3) }
+                    let frameworksSrc = pkgDir.appendingPathComponent("Frameworks")
+                    if fm.fileExists(atPath: frameworksSrc.path) {
+                        let frameworksDst = exeURL.deletingLastPathComponent().appendingPathComponent("Frameworks")
+                        try? fm.removeItem(at: frameworksDst)
+                        try? fm.copyItem(at: frameworksSrc, to: frameworksDst)
+                    }
+                    let binData = try Data(contentsOf: binURL)
+                    try binData.write(to: URL(fileURLWithPath: tmp), options: .atomic)
+                } else {
+                    try data.write(to: URL(fileURLWithPath: tmp), options: .atomic)
+                }
                 _ = chmod(tmp, 0o755)
                 if rename(tmp, exe) != 0 { throw NSError(domain: "update", code: 1) }
             } catch {
                 try? FileManager.default.removeItem(atPath: tmp)
-                self.sendUpdateResult(ws, requestID, "error", tag, "failed to replace executable")
+                self.sendUpdateResult(ws, requestID, "error", tag, "failed to replace executable", flavor)
                 return
             }
-            self.sendUpdateResult(ws, requestID, "updating", tag, "update applied, restarting client")
+            let okMsg = flavorSwitch ? "switched client to \(flavor) (\(tag)), restarting" : "update applied, restarting client"
+            self.sendUpdateResult(ws, requestID, "updating", tag, okMsg, flavor)
             try? await Task.sleep(nanoseconds: 300_000_000)
             var argv: [UnsafeMutablePointer<CChar>?] = CommandLine.arguments.map { strdup($0) }
             argv.append(nil)
@@ -1289,7 +1342,7 @@ final class Client {
             let ws = WS(ctrlURL)
             logLine("connecting \(ctrlURL.absoluteString)")
             let desktopRegistration = "\"nativeDesktop\":{\"supported\":true,\"backend\":\"nx\",\"version\":\"\(VERSION)\",\"platform\":\"darwin\",\"displayServer\":\"macos\"},"
-            let register = "{\"type\":\"register\",\"clientId\":\"\(jsonEscape(clientID))\",\"displayName\":\"\(jsonEscape(displayName))\",\"instanceId\":\"\(instanceID)\",\"deviceIdentity\":\"\(identity)\",\"reconnectProof\":\"\(proof)\",\"clientVersion\":\"nx/\(VERSION)\",\"clientOS\":\"darwin\",\"password\":\"\(jsonEscape(password))\",\(desktopRegistration)\"fileOperations\":[\"create\",\"mkdir\",\"delete\",\"rename\",\"rename_directory\"],\"nativeIO\":true,\"nativeTelemetry\":true,\"canSelfUpdate\":true}"
+            let register = "{\"type\":\"register\",\"clientId\":\"\(jsonEscape(clientID))\",\"displayName\":\"\(jsonEscape(displayName))\",\"instanceId\":\"\(instanceID)\",\"deviceIdentity\":\"\(identity)\",\"reconnectProof\":\"\(proof)\",\"clientVersion\":\"nx/\(VERSION)\",\"clientOS\":\"darwin\",\"password\":\"\(jsonEscape(password))\",\(desktopRegistration)\"fileOperations\":[\"create\",\"mkdir\",\"delete\",\"rename\",\"rename_directory\"],\"nativeIO\":true,\"nativeTelemetry\":true,\"canSelfUpdate\":true,\"canSwitchFlavor\":true}"
             ws.sendText(register)
             logLine("register sent")
             var registered = false
@@ -1418,9 +1471,17 @@ while i < CommandLine.arguments.count {
     case "--reconnect-min", "--reconnect-delay": if let v = next(), let ms = Optional(parseDuration(v)), ms > 0 { minMs = ms }
     case "--reconnect-max": if let v = next(), let ms = Optional(parseDuration(v)), ms > 0 { maxMs = ms }
     case "--auto-update", "--update-interval": _ = next()
-    case "--no-gui", "--gui", "--no-auto-update": break
+    case "--no-gui", "--gui", "--no-auto-update", "--no-desktop", "--no-airhand", "--no-gpu-desktop-tunnel": break
+    case "--instance-id", "--gpu-desktop-local", "--airhand-local", "--airhand-quic-port", "--gpu-desktop-videotoolbox": _ = next()
     case "--insecure-tls": gInsecureTLS = true
-    default: fputs("Unknown option: \(a)\n", stderr); exit(1)
+    default:
+        if a.hasPrefix("--server=") { server = String(a.dropFirst("--server=".count)) }
+        else if a.hasPrefix("--id=") { clientID = String(a.dropFirst("--id=".count)) }
+        else if a.hasPrefix("--display-name=") { displayName = String(a.dropFirst("--display-name=".count)) }
+        else if a.hasPrefix("--password=") { password = String(a.dropFirst("--password=".count)) }
+        else if a.hasPrefix("--shell=") { shell = String(a.dropFirst("--shell=".count)) }
+        else if a.hasPrefix("--gpu-desktop-") || a.hasPrefix("--airhand-") { break }
+        else { fputs("Unknown option: \(a)\n", stderr); exit(1) }
     }
     i += 1
 }

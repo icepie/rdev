@@ -30,59 +30,70 @@ func main() {
 	)
 
 	for i := 1; i < len(os.Args); i++ {
-		switch os.Args[i] {
-		case "--server", "-s":
+		arg := os.Args[i]
+		val := ""
+		hasInlineVal := false
+		if strings.HasPrefix(arg, "--") {
+			if eq := strings.IndexByte(arg, '='); eq > 0 {
+				val = arg[eq+1:]
+				arg = arg[:eq]
+				hasInlineVal = true
+			}
+		}
+		nextVal := func() (string, bool) {
+			if hasInlineVal {
+				return val, true
+			}
 			if i+1 < len(os.Args) {
-				serverURL = os.Args[i+1]
 				i++
+				return os.Args[i], true
+			}
+			return "", false
+		}
+		switch arg {
+		case "--server", "-s":
+			if v, ok := nextVal(); ok {
+				serverURL = v
 			}
 		case "--id", "-i":
-			if i+1 < len(os.Args) {
-				clientID = os.Args[i+1]
-				i++
+			if v, ok := nextVal(); ok {
+				clientID = v
 			}
 		case "--display-name":
-			if i+1 < len(os.Args) {
-				displayName = os.Args[i+1]
-				i++
+			if v, ok := nextVal(); ok {
+				displayName = v
 			}
 		case "--password", "-p":
-			if i+1 < len(os.Args) {
-				password = os.Args[i+1]
-				i++
+			if v, ok := nextVal(); ok {
+				password = v
 			}
 		case "--shell", "-S":
-			if i+1 < len(os.Args) {
-				shell = os.Args[i+1]
-				i++
+			if v, ok := nextVal(); ok {
+				shell = v
 			}
 		case "--no-auto-update":
 			autoUpdate = false
 		case "--auto-update":
-			if i+1 < len(os.Args) {
-				autoUpdate = parseBoolDefault(os.Args[i+1], true)
-				i++
+			if v, ok := nextVal(); ok {
+				autoUpdate = parseBoolDefault(v, true)
 			}
 		case "--update-interval":
-			if i+1 < len(os.Args) {
-				if d, err := time.ParseDuration(os.Args[i+1]); err == nil && d > 0 {
+			if v, ok := nextVal(); ok {
+				if d, err := time.ParseDuration(v); err == nil && d > 0 {
 					updateInterval = d
 				}
-				i++
 			}
-		case "--reconnect-min":
-			if i+1 < len(os.Args) {
-				if d, err := time.ParseDuration(os.Args[i+1]); err == nil && d > 0 {
+		case "--reconnect-min", "--reconnect-delay":
+			if v, ok := nextVal(); ok {
+				if d, err := time.ParseDuration(v); err == nil && d > 0 {
 					reconnectMin = d
 				}
-				i++
 			}
 		case "--reconnect-max":
-			if i+1 < len(os.Args) {
-				if d, err := time.ParseDuration(os.Args[i+1]); err == nil && d > 0 {
+			if v, ok := nextVal(); ok {
+				if d, err := time.ParseDuration(v); err == nil && d > 0 {
 					reconnectMax = d
 				}
-				i++
 			}
 		case "--no-gui":
 			// Retained as a compatibility no-op for existing scripts and services.

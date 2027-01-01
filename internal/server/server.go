@@ -122,6 +122,7 @@ type ClientConn struct {
 	NativeDesktop           *protocol.NativeDesktopCapabilities
 	ConfinedDownloads       bool
 	CanSelfUpdate           bool
+	CanSwitchFlavor         bool
 	Telemetry               *deviceTelemetry
 	writeMu                 sync.Mutex
 	mu                      sync.Mutex
@@ -422,6 +423,7 @@ func (h *wsHandler) handleRegister(socket *gws.Conn, msg *protocol.Message) {
 		TerminalRTC:             msg.TerminalRTC,
 		ConfinedDownloads:       msg.ConfinedDownloads,
 		CanSelfUpdate:           msg.CanSelfUpdate,
+		CanSwitchFlavor:         msg.CanSwitchFlavor,
 		Sessions:                make(map[string]*ProxySession),
 		Forwards:                make(map[string]*ProxyForward),
 	}

@@ -363,6 +363,9 @@ export interface DeviceInfo {
   connectedAt: string;
   remoteAddr?: string;
   canSelfUpdate?: boolean;
+  canSwitchFlavor?: boolean;
+  clientFlavor?: string;
+  availableFlavors?: string[];
   region?: DeviceRegion | null;
   metrics?: MetricsSummary | null;
   nativeDesktop?: {
@@ -378,6 +381,7 @@ export interface ClientUpdateResult {
   status: "updating" | "up_to_date" | "unsupported" | "legacy_unsupported" | "error";
   currentVersion?: string;
   targetVersion?: string;
+  targetFlavor?: string;
   message?: string;
   downloadUrl?: string;
 }
@@ -395,11 +399,15 @@ export function triggerClientUpdate(
   deviceId: string,
   target?: string,
   signal?: AbortSignal,
+  flavor?: string,
 ): Promise<ClientUpdateResult> {
+  const payload: Record<string, string> = { device: deviceId };
+  if (target) payload.target = target;
+  if (flavor) payload.flavor = flavor;
   return apiJSON<ClientUpdateResult>("/api/clients/update", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(target ? { device: deviceId, target } : { device: deviceId }),
+    body: JSON.stringify(payload),
     signal,
   });
 }

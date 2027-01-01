@@ -50,6 +50,8 @@ pub struct ApplyResult {
     pub current_version: String,
     #[serde(skip_serializing_if = "String::is_empty")]
     pub target_version: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub target_flavor: String,
     #[serde(skip_serializing)]
     pub updated: bool,
     #[serde(skip_serializing_if = "String::is_empty")]
@@ -273,12 +275,23 @@ pub fn check_and_apply_with_options(
     server_base_url: &str,
     server_only: bool,
 ) -> Result<ApplyResult> {
+    check_and_apply_with_flavor(version, target_version, "", server_base_url, server_only)
+}
+
+pub fn check_and_apply_with_flavor(
+    version: &str,
+    target_version: &str,
+    target_flavor: &str,
+    server_base_url: &str,
+    server_only: bool,
+) -> Result<ApplyResult> {
     let current = normalize_version(version);
     if cfg!(target_os = "android") {
         return Ok(ApplyResult {
             status: "unsupported".to_string(),
             current_version: current,
             target_version: String::new(),
+            target_flavor: target_flavor.trim().to_string(),
             updated: false,
             message: "Android requires manual APK installation".to_string(),
         });
@@ -288,6 +301,7 @@ pub fn check_and_apply_with_options(
             status: "unsupported".to_string(),
             current_version: "dev".to_string(),
             target_version: String::new(),
+            target_flavor: target_flavor.trim().to_string(),
             updated: false,
             message: "development builds cannot self-update".to_string(),
         });
@@ -297,18 +311,26 @@ pub fn check_and_apply_with_options(
             status: "updating".to_string(),
             current_version: format!("v{current}"),
             target_version: String::new(),
+            target_flavor: target_flavor.trim().to_string(),
             updated: false,
             message: "update already in progress".to_string(),
         });
     };
 
-    let asset_name = release_asset_name().ok_or_else(|| {
-        anyhow!(
-            "auto-update is not supported for {}/{}",
-            env::consts::OS,
-            env::consts::ARCH
-        )
-    })?;
+    let spec = match resolve_target_asset(target_flavor) {
+        Ok(spec) => spec,
+        Err(err) => {
+            return Ok(ApplyResult {
+                status: "unsupported".to_string(),
+                current_version: format!("v{current}"),
+                target_version: String::new(),
+                target_flavor: target_flavor.trim().to_string(),
+                updated: false,
+                message: err.to_string(),
+            });
+        }
+    };
+    let asset_name = spec.asset_name;
 
     let tmp = TempDir::new().context("create updater temp dir")?;
     let archive_path = tmp.path().join(&asset_name);
@@ -323,6 +345,7 @@ pub fn check_and_apply_with_options(
             &asset_name,
             &current,
             target_version,
+            spec.flavor_switch,
             &archive_path,
             &sig_path,
         ) {
@@ -331,6 +354,7 @@ pub fn check_and_apply_with_options(
                     status: "up_to_date".to_string(),
                     current_version: format!("v{current}"),
                     target_version: tag,
+                    target_flavor: spec.target_flavor.to_string(),
                     updated: false,
                     message: "already on latest version".to_string(),
                 });
@@ -354,12 +378,19 @@ pub fn check_and_apply_with_options(
             "server-hosted updates enabled but update server URL is empty"
         ));
     } else {
-        match fetch_from_github(&asset_name, &current, &archive_path, &sig_path) {
+        match fetch_from_github(
+            &asset_name,
+            &current,
+            spec.flavor_switch,
+            &archive_path,
+            &sig_path,
+        ) {
             Ok(ServerFetch::UpToDate(tag)) => {
                 return Ok(ApplyResult {
                     status: "up_to_date".to_string(),
                     current_version: format!("v{current}"),
                     target_version: tag,
+                    target_flavor: spec.target_flavor.to_string(),
                     updated: false,
                     message: "already on latest version".to_string(),
                 });
@@ -383,22 +414,40 @@ pub fn check_and_apply_with_options(
     verify_asset_signature(&archive_bytes, &sig_b64)
         .with_context(|| format!("reject release asset {asset_name}"))?;
 
-    let bin_path = PathBuf::from(package_dir_name(&asset_name)).join(binary_name());
-    Extract::from_source(&archive_path)
-        .extract_file(tmp.path(), &bin_path)
-        .with_context(|| format!("extract {} from {asset_name}", bin_path.display()))?;
-
-    let new_exe = tmp.path().join(&bin_path);
     // Capture the original executable path before self_replace unlinks/renames it.
     let _ = capture_initial_exe();
-    self_replace::self_replace(&new_exe).context("replace current executable")?;
+    if spec.is_archive {
+        let bin_path = PathBuf::from(package_dir_name(&asset_name)).join(binary_name());
+        Extract::from_source(&archive_path)
+            .extract_file(tmp.path(), &bin_path)
+            .with_context(|| format!("extract {} from {asset_name}", bin_path.display()))?;
+        let new_exe = tmp.path().join(&bin_path);
+        self_replace::self_replace(&new_exe).context("replace current executable")?;
+    } else {
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = std::fs::set_permissions(&archive_path, std::fs::Permissions::from_mode(0o755));
+        }
+        self_replace::self_replace(&archive_path).context("replace current executable")?;
+    }
+
+    let message = if spec.flavor_switch {
+        format!(
+            "switched client to {} ({target_tag}), restarting",
+            spec.target_flavor
+        )
+    } else {
+        "update applied, restarting client".to_string()
+    };
 
     Ok(ApplyResult {
         status: "updating".to_string(),
         current_version: format!("v{current}"),
         target_version: target_tag,
+        target_flavor: spec.target_flavor.to_string(),
         updated: true,
-        message: "update applied, restarting client".to_string(),
+        message,
     })
 }
 
@@ -440,6 +489,7 @@ fn fetch_from_server(
     asset_name: &str,
     current: &str,
     requested_target: &str,
+    allow_same_version: bool,
     archive_path: &Path,
     sig_path: &Path,
 ) -> Result<ServerFetch> {
@@ -473,7 +523,7 @@ fn fetch_from_server(
     } else {
         format!("v{latest}")
     };
-    if !newer_version(&latest, current) {
+    if !allow_same_version && !newer_version(&latest, current) {
         return Ok(ServerFetch::UpToDate(formatted_tag));
     }
 
@@ -499,6 +549,7 @@ fn fetch_from_server(
 fn fetch_from_github(
     asset_name: &str,
     current: &str,
+    allow_same_version: bool,
     archive_path: &Path,
     sig_path: &Path,
 ) -> Result<ServerFetch> {
@@ -520,7 +571,7 @@ fn fetch_from_github(
 
     let latest = normalize_version(release.version());
     let formatted_tag = format!("v{latest}");
-    if latest.is_empty() || !newer_version(&latest, current) {
+    if latest.is_empty() || (!allow_same_version && !newer_version(&latest, current)) {
         return Ok(ServerFetch::UpToDate(formatted_tag));
     }
 
@@ -640,6 +691,271 @@ fn github_download_url(version: &str, asset_name: &str) -> String {
     )
 }
 
+struct TargetAssetSpec {
+    asset_name: String,
+    is_archive: bool,
+    flavor_switch: bool,
+    target_flavor: &'static str,
+}
+
+fn normalize_flavor(raw: &str) -> Result<&'static str> {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "" => Ok(""),
+        "go" | "client" => Ok("go"),
+        "rust" | "rs" => Ok("rust"),
+        "nx" | "native" | "tailremote" => Ok("nx"),
+        other => Err(anyhow!("unsupported client flavor {other:?}")),
+    }
+}
+
+fn canonical_arch() -> &'static str {
+    match env::consts::ARCH {
+        "x86_64" => "amd64",
+        "aarch64" => "arm64",
+        "arm" => "armv7",
+        "x86" => "386",
+        other => other,
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[derive(Debug, Clone, Copy, Default)]
+struct LinuxLibcInfo {
+    is_musl: bool,
+    major: u32,
+    minor: u32,
+    known: bool,
+}
+
+#[cfg(target_os = "linux")]
+fn parse_glibc_version(s: &str) -> Option<(u32, u32)> {
+    for token in s.split_whitespace().rev() {
+        let mut parts = token.split('.');
+        if let (Some(a), Some(b)) = (parts.next(), parts.next()) {
+            if let (Ok(maj), Ok(min)) = (a.parse::<u32>(), b.parse::<u32>()) {
+                if maj > 0 {
+                    return Some((maj, min));
+                }
+            }
+        }
+    }
+    None
+}
+
+#[cfg(target_os = "linux")]
+fn detect_linux_libc() -> LinuxLibcInfo {
+    if let Ok(os_release) = std::fs::read_to_string("/etc/os-release") {
+        for line in os_release.lines() {
+            let trimmed = line.trim();
+            if trimmed == "ID=arch" || trimmed == "ID=\"arch\"" {
+                return LinuxLibcInfo {
+                    is_musl: false,
+                    major: 2,
+                    minor: 41,
+                    known: true,
+                };
+            }
+            if trimmed == "ID=alpine"
+                || trimmed == "ID=\"alpine\""
+                || trimmed == "ID=openwrt"
+                || trimmed == "ID=\"openwrt\""
+            {
+                return LinuxLibcInfo {
+                    is_musl: true,
+                    major: 0,
+                    minor: 0,
+                    known: true,
+                };
+            }
+        }
+    }
+    if let Ok(out) = std::process::Command::new("getconf")
+        .arg("GNU_LIBC_VERSION")
+        .output()
+    {
+        if out.status.success() {
+            let text = String::from_utf8_lossy(&out.stdout);
+            if let Some((major, minor)) = parse_glibc_version(&text) {
+                return LinuxLibcInfo {
+                    is_musl: false,
+                    major,
+                    minor,
+                    known: true,
+                };
+            }
+        }
+    }
+    if let Ok(out) = std::process::Command::new("ldd").arg("--version").output() {
+        let combined = format!(
+            "{}\n{}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        );
+        if combined.to_ascii_lowercase().contains("musl") {
+            return LinuxLibcInfo {
+                is_musl: true,
+                major: 0,
+                minor: 0,
+                known: true,
+            };
+        }
+        if let Some(first) = combined.lines().next() {
+            if let Some((major, minor)) = parse_glibc_version(first) {
+                return LinuxLibcInfo {
+                    is_musl: false,
+                    major,
+                    minor,
+                    known: true,
+                };
+            }
+        }
+    }
+    LinuxLibcInfo::default()
+}
+
+#[cfg(target_os = "linux")]
+fn linux_rs_asset_suffix(arch: &str, libc: LinuxLibcInfo) -> &'static str {
+    if !libc.known {
+        return "-debian11";
+    }
+    if libc.major < 2 || (libc.major == 2 && libc.minor < 28) {
+        if arch == "amd64" {
+            return "-centos7";
+        }
+        return "-centos8";
+    }
+    if libc.major == 2 && libc.minor < 31 {
+        return "-centos8";
+    }
+    if libc.major == 2 && libc.minor < 36 {
+        return "-debian11";
+    }
+    if libc.major == 2 && libc.minor < 41 {
+        return "-debian12";
+    }
+    ""
+}
+
+fn go_release_asset_name(os: &str, arch: &str) -> Result<String> {
+    let goos = if os == "macos" { "darwin" } else { os };
+    let ext = if goos == "windows" { ".exe" } else { "" };
+    match (goos, arch) {
+        ("linux", "amd64" | "arm64")
+        | ("darwin", "amd64" | "arm64")
+        | ("windows", "amd64" | "arm64" | "386") => Ok(format!("rdev-client-{goos}-{arch}{ext}")),
+        _ => Err(anyhow!("Go client is not published for {goos}/{arch}")),
+    }
+}
+
+fn nx_release_asset_name(os: &str, arch: &str) -> Result<String> {
+    let goos = if os == "macos" { "darwin" } else { os };
+    match (goos, arch) {
+        ("linux", "amd64") => {
+            #[cfg(target_os = "linux")]
+            {
+                let libc = detect_linux_libc();
+                if libc.is_musl {
+                    return Err(anyhow!(
+                        "NX client requires glibc >= 2.31 and is unsupported on musl Linux"
+                    ));
+                }
+                if libc.known && (libc.major < 2 || (libc.major == 2 && libc.minor < 31)) {
+                    return Err(anyhow!(
+                        "NX client requires glibc >= 2.31 (detected {}.{})",
+                        libc.major,
+                        libc.minor
+                    ));
+                }
+            }
+            Ok("rdev-native-linux-amd64".to_string())
+        }
+        ("darwin", "arm64") => Ok("rdev-native-darwin-arm64".to_string()),
+        ("windows", "amd64") => Ok("rdev-native-windows-amd64.exe".to_string()),
+        _ => Err(anyhow!("NX client is not published for {goos}/{arch}")),
+    }
+}
+
+fn check_nx_prerequisites(os: &str) -> Result<()> {
+    if os == "linux" {
+        return Ok(());
+    }
+    let has_env_key = env::var("NX_LOCAL_KEY")
+        .ok()
+        .filter(|v| !v.trim().is_empty())
+        .is_some()
+        || env::var("TAILREMOTE_LOCAL_KEY")
+            .ok()
+            .filter(|v| !v.trim().is_empty())
+            .is_some();
+    if has_env_key {
+        return Ok(());
+    }
+    if os == "macos" {
+        if let Ok(home) = env::var("HOME") {
+            let key_path = PathBuf::from(home)
+                .join("Library")
+                .join("Application Support")
+                .join("TailRemote")
+                .join("local.key");
+            if let Ok(content) = std::fs::read_to_string(key_path) {
+                if !content.trim().is_empty() {
+                    return Ok(());
+                }
+            }
+        }
+        return Err(anyhow!(
+            "switching to NX on macOS requires TailRemote/local.key or NX_LOCAL_KEY to be configured first"
+        ));
+    }
+    if os == "windows" {
+        return Err(anyhow!(
+            "switching to NX on Windows requires NX_LOCAL_KEY (and rdev-client-nx-host.exe) to be configured first"
+        ));
+    }
+    Ok(())
+}
+
+fn resolve_target_asset(requested_flavor: &str) -> Result<TargetAssetSpec> {
+    let flavor = normalize_flavor(requested_flavor)?;
+    match flavor {
+        "" | "rust" => {
+            let asset_name = release_asset_name().ok_or_else(|| {
+                anyhow!(
+                    "auto-update is not supported for {}/{}",
+                    env::consts::OS,
+                    env::consts::ARCH
+                )
+            })?;
+            Ok(TargetAssetSpec {
+                asset_name,
+                is_archive: true,
+                flavor_switch: false,
+                target_flavor: "rust",
+            })
+        }
+        "go" => {
+            let asset_name = go_release_asset_name(env::consts::OS, canonical_arch())?;
+            Ok(TargetAssetSpec {
+                asset_name,
+                is_archive: false,
+                flavor_switch: true,
+                target_flavor: "go",
+            })
+        }
+        "nx" => {
+            let asset_name = nx_release_asset_name(env::consts::OS, canonical_arch())?;
+            check_nx_prerequisites(env::consts::OS)?;
+            Ok(TargetAssetSpec {
+                asset_name,
+                is_archive: false,
+                flavor_switch: true,
+                target_flavor: "nx",
+            })
+        }
+        other => Err(anyhow!("unsupported client flavor {other:?}")),
+    }
+}
+
 fn release_asset_name() -> Option<String> {
     let arch = match env::consts::ARCH {
         "x86_64" => "amd64",
@@ -656,7 +972,14 @@ fn release_asset_name() -> Option<String> {
             }
             Some(format!("rdev-client-rs-windows-{arch}.zip"))
         }
-        "linux" | "macos" | "android" => Some(format!(
+        "linux" => {
+            #[cfg(target_os = "linux")]
+            let suffix = linux_rs_asset_suffix(arch, detect_linux_libc());
+            #[cfg(not(target_os = "linux"))]
+            let suffix = "";
+            Some(format!("rdev-client-rs-linux-{arch}{suffix}.tar.gz"))
+        }
+        "macos" | "android" => Some(format!(
             "rdev-client-rs-{}-{arch}.tar.gz",
             if env::consts::OS == "macos" {
                 "darwin"
@@ -951,5 +1274,77 @@ mod tests {
         let err = check_and_apply_with_options("0.2.100", "", "", true)
             .expect_err("empty server url with server_only must fail");
         assert!(err.to_string().contains("server-hosted updates enabled"));
+    }
+
+    #[test]
+    fn normalizes_flavors_and_resolves_cross_flavor_assets() {
+        assert_eq!(normalize_flavor("").unwrap(), "");
+        assert_eq!(normalize_flavor("go").unwrap(), "go");
+        assert_eq!(normalize_flavor("RS").unwrap(), "rust");
+        assert_eq!(normalize_flavor("native").unwrap(), "nx");
+        assert!(normalize_flavor("invalid").is_err());
+
+        assert_eq!(
+            go_release_asset_name("linux", "amd64").unwrap(),
+            "rdev-client-linux-amd64"
+        );
+        assert_eq!(
+            go_release_asset_name("macos", "arm64").unwrap(),
+            "rdev-client-darwin-arm64"
+        );
+        assert_eq!(
+            go_release_asset_name("windows", "amd64").unwrap(),
+            "rdev-client-windows-amd64.exe"
+        );
+        assert_eq!(
+            nx_release_asset_name("macos", "arm64").unwrap(),
+            "rdev-native-darwin-arm64"
+        );
+        assert_eq!(
+            nx_release_asset_name("windows", "amd64").unwrap(),
+            "rdev-native-windows-amd64.exe"
+        );
+        assert!(nx_release_asset_name("macos", "amd64").is_err());
+        assert!(nx_release_asset_name("linux", "arm64").is_err());
+
+        #[cfg(target_os = "linux")]
+        {
+            assert_eq!(
+                linux_rs_asset_suffix(
+                    "amd64",
+                    LinuxLibcInfo {
+                        is_musl: false,
+                        major: 2,
+                        minor: 17,
+                        known: true
+                    }
+                ),
+                "-centos7"
+            );
+            assert_eq!(
+                linux_rs_asset_suffix(
+                    "amd64",
+                    LinuxLibcInfo {
+                        is_musl: false,
+                        major: 2,
+                        minor: 36,
+                        known: true
+                    }
+                ),
+                "-debian12"
+            );
+            assert_eq!(
+                linux_rs_asset_suffix(
+                    "amd64",
+                    LinuxLibcInfo {
+                        is_musl: false,
+                        major: 2,
+                        minor: 41,
+                        known: true
+                    }
+                ),
+                ""
+            );
+        }
     }
 }

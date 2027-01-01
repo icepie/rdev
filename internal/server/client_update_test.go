@@ -126,3 +126,93 @@ func TestNativeClientVersionConvertsLegacyPrefixWithoutCapabilities(t *testing.T
 		t.Fatalf("converted version = %q", got)
 	}
 }
+
+func TestHandleClientUpdateFlavorSwitching(t *testing.T) {
+	srv := NewServer()
+	srv.releaseLatestTag = "v0.2.204"
+	srv.releaseLatestAt = time.Now()
+
+	oldModern := &ClientConn{
+		ID:              "go-old",
+		OS:              "linux",
+		Version:         "go/v0.2.203",
+		CanSelfUpdate:   true,
+		CanSwitchFlavor: false,
+		ConnectedAt:     time.Now(),
+		Sessions:        make(map[string]*ProxySession),
+		Forwards:        make(map[string]*ProxyForward),
+	}
+
+	var receivedUpdate *protocol.Message
+	switchable := &ClientConn{
+		ID:              "go-new",
+		OS:              "linux",
+		Version:         "go/v0.2.204",
+		CanSelfUpdate:   true,
+		CanSwitchFlavor: true,
+		ConnectedAt:     time.Now(),
+		Sessions:        make(map[string]*ProxySession),
+		Forwards:        make(map[string]*ProxyForward),
+		Telemetry: &deviceTelemetry{
+			profile: &protocol.HostProfile{Arch: "arm64", ClientFlavor: "go"},
+		},
+	}
+	switchable.Transport = &stubUpdateTransport{
+		onText: func(msg *protocol.Message) {
+			if msg.Type == protocol.MsgClientUpdate {
+				receivedUpdate = msg
+				go srv.handleClientUpdateResult(switchable, &protocol.Message{
+					Type:      protocol.MsgClientUpdateResult,
+					RequestID: msg.RequestID,
+					ClientUpdateResult: &protocol.ClientUpdateResult{
+						Status:         "updating",
+						CurrentVersion: "v0.2.204",
+						TargetVersion:  "v0.2.204",
+						TargetFlavor:   msg.UpdateFlavor,
+						Message:        "switched client to rust (v0.2.204), restarting",
+					},
+				})
+			}
+		},
+	}
+
+	srv.mu.Lock()
+	srv.clients[oldModern.ID] = oldModern
+	srv.clients[switchable.ID] = switchable
+	srv.mu.Unlock()
+
+	post := func(payload map[string]string) (int, protocol.ClientUpdateResult) {
+		body, _ := json.Marshal(payload)
+		req := httptest.NewRequest(http.MethodPost, "https://rdev.example.com/api/clients/update", bytes.NewReader(body))
+		req.Header.Set("Origin", "https://rdev.example.com")
+		rec := httptest.NewRecorder()
+		srv.HandleClientUpdate(rec, req)
+		var out protocol.ClientUpdateResult
+		_ = json.Unmarshal(rec.Body.Bytes(), &out)
+		return rec.Code, out
+	}
+
+	// 1. Invalid flavor -> 400
+	if code, res := post(map[string]string{"device": "go-new", "flavor": "ruby"}); code != http.StatusBadRequest || res.Status != "error" {
+		t.Fatalf("invalid flavor = (%d, %+v)", code, res)
+	}
+
+	// 2. Old client without CanSwitchFlavor -> unsupported
+	if code, res := post(map[string]string{"device": "go-old", "flavor": "rs"}); code != http.StatusOK || res.Status != "unsupported" {
+		t.Fatalf("old client switch = (%d, %+v)", code, res)
+	}
+
+	// 3. Unsupported platform flavor (linux/arm64 -> nx) -> unsupported
+	if code, res := post(map[string]string{"device": "go-new", "flavor": "nx"}); code != http.StatusOK || res.Status != "unsupported" {
+		t.Fatalf("linux/arm64 nx switch = (%d, %+v)", code, res)
+	}
+
+	// 4. Valid switch (go -> rs alias normalized to rust) -> forwards UpdateFlavor="rust"
+	code, res := post(map[string]string{"device": "go-new", "flavor": "rs"})
+	if code != http.StatusOK || res.Status != "updating" || res.TargetFlavor != "rust" {
+		t.Fatalf("valid switch = (%d, %+v)", code, res)
+	}
+	if receivedUpdate == nil || receivedUpdate.UpdateFlavor != "rust" {
+		t.Fatalf("expected UpdateFlavor=rust, got %+v", receivedUpdate)
+	}
+}

@@ -47,7 +47,7 @@ pub struct Args {
     )]
     pub password: String,
 
-    #[arg(long = "shell", env = "RDEV_SHELL")]
+    #[arg(short = 'S', long = "shell", env = "RDEV_SHELL")]
     pub shell: Option<String>,
 
     #[arg(long = "instance-id", env = "RDEV_INSTANCE_ID")]
@@ -57,8 +57,30 @@ pub struct Args {
     #[arg(skip)]
     pub reconnect_proof: String,
 
-    #[arg(long = "reconnect-delay", env = "RDEV_RECONNECT_DELAY", default_value = "2s", value_parser = parse_duration)]
+    #[arg(
+        long = "reconnect-delay",
+        alias = "reconnect-min",
+        env = "RDEV_RECONNECT_DELAY",
+        default_value = "2s",
+        value_parser = parse_duration
+    )]
     pub reconnect_delay: std::time::Duration,
+
+    /// Retained for CLI compatibility when switching from Go or NX clients.
+    #[arg(long = "reconnect-max", env = "RDEV_RECONNECT_MAX", hide = true)]
+    pub reconnect_max: Option<String>,
+
+    /// Retained for CLI compatibility when switching from NX clients.
+    #[arg(long = "local-addr", hide = true)]
+    pub local_addr: Option<String>,
+
+    /// Retained for CLI compatibility when switching from NX clients.
+    #[arg(long = "local-key", hide = true)]
+    pub local_key: Option<String>,
+
+    /// Retained for CLI compatibility when switching from NX clients.
+    #[arg(long = "insecure-tls", hide = true)]
+    pub insecure_tls: bool,
 
     #[arg(long = "no-auto-update", env = "RDEV_NO_AUTO_UPDATE")]
     pub no_auto_update: bool,

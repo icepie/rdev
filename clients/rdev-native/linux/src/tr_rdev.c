@@ -9,6 +9,7 @@
 #include <dlfcn.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <gnu/libc-version.h>
 #include <limits.h>
 #include <net/if.h>
 #include <netdb.h>
@@ -2911,29 +2912,100 @@ static void rd_restart_self(void) {
 }
 
 static void rd_send_update_result(rd_ws_t *ws, const char *request_id, const char *status,
-                                  const char *target, const char *message) {
+                                  const char *target, const char *message, const char *flavor) {
     char *er = rd_json_escape(request_id ? request_id : "");
     char *es = rd_json_escape(status ? status : "error");
     char *et = rd_json_escape(target ? target : "");
     char *em = rd_json_escape(message ? message : "");
+    char *ef = rd_json_escape(flavor ? flavor : "");
     char *msg = NULL;
-    if (er && es && et && em && asprintf(&msg,
-            "{\"type\":\"client_update_result\",\"requestId\":\"%s\","
-            "\"clientUpdateResult\":{\"status\":\"%s\",\"currentVersion\":\"%s\","
-            "\"targetVersion\":\"%s\",\"message\":\"%s\"}}",
-            er, es, TAILREMOTE_VERSION, et, em) >= 0) {
-        rd_send_text_json(ws, msg);
+    int n = -1;
+    if (er && es && et && em && ef) {
+        if (ef[0]) {
+            n = asprintf(&msg,
+                    "{\"type\":\"client_update_result\",\"requestId\":\"%s\","
+                    "\"clientUpdateResult\":{\"status\":\"%s\",\"currentVersion\":\"%s\","
+                    "\"targetVersion\":\"%s\",\"targetFlavor\":\"%s\",\"message\":\"%s\"}}",
+                    er, es, TAILREMOTE_VERSION, et, ef, em);
+        } else {
+            n = asprintf(&msg,
+                    "{\"type\":\"client_update_result\",\"requestId\":\"%s\","
+                    "\"clientUpdateResult\":{\"status\":\"%s\",\"currentVersion\":\"%s\","
+                    "\"targetVersion\":\"%s\",\"message\":\"%s\"}}",
+                    er, es, TAILREMOTE_VERSION, et, em);
+        }
     }
-    free(msg); free(er); free(es); free(et); free(em);
+    if (n >= 0 && msg) rd_send_text_json(ws, msg);
+    free(msg); free(er); free(es); free(et); free(em); free(ef);
+}
+
+static const char *rd_linux_rs_suffix(const char *arch) {
+    const char *ver = gnu_get_libc_version();
+    int maj = 0, min = 0;
+    if (!ver || sscanf(ver, "%d.%d", &maj, &min) != 2) return "-debian11";
+    if (maj < 2 || (maj == 2 && min < 28)) return strcmp(arch, "amd64") == 0 ? "-centos7" : "-centos8";
+    if (maj == 2 && min < 31) return "-centos8";
+    if (maj == 2 && min < 36) return "-debian11";
+    if (maj == 2 && min < 41) return "-debian12";
+    return "";
+}
+
+static bool rd_extract_rust_tar_and_replace(const char *asset, const unsigned char *data, size_t len) {
+    char tmpl[] = "/tmp/rdev-switch-XXXXXX";
+    char *dir = mkdtemp(tmpl);
+    if (!dir) return false;
+    char archive_path[PATH_MAX];
+    snprintf(archive_path, sizeof(archive_path), "%s/pkg.tar.gz", dir);
+    int fd = open(archive_path, O_CREAT | O_WRONLY | O_TRUNC, 0600);
+    if (fd < 0) return false;
+    size_t off = 0;
+    while (off < len) {
+        ssize_t w = write(fd, data + off, len - off);
+        if (w <= 0) { close(fd); unlink(archive_path); rmdir(dir); return false; }
+        off += (size_t)w;
+    }
+    close(fd);
+    pid_t pid = fork();
+    if (pid == 0) {
+        execlp("tar", "tar", "-xzf", archive_path, "-C", dir, (char *)NULL);
+        _exit(127);
+    }
+    int status = 0;
+    if (pid < 0 || waitpid(pid, &status, 0) < 0 || !WIFEXITED(status) || WEXITSTATUS(status) != 0) {
+        unlink(archive_path);
+        return false;
+    }
+    char pkg_name[128];
+    snprintf(pkg_name, sizeof(pkg_name), "%s", asset);
+    char *dot = strstr(pkg_name, ".tar.gz");
+    if (dot) *dot = '\0';
+    char bin_path[PATH_MAX];
+    snprintf(bin_path, sizeof(bin_path), "%s/%s/rdev-client-rs", dir, pkg_name);
+    FILE *fp = fopen(bin_path, "rb");
+    if (!fp) return false;
+    if (fseek(fp, 0, SEEK_END) != 0) { fclose(fp); return false; }
+    long sz = ftell(fp);
+    if (sz <= 0 || sz > 256L * 1024L * 1024L) { fclose(fp); return false; }
+    rewind(fp);
+    unsigned char *bin = (unsigned char *)malloc((size_t)sz);
+    if (!bin) { fclose(fp); return false; }
+    bool ok = fread(bin, 1, (size_t)sz, fp) == (size_t)sz;
+    fclose(fp);
+    if (ok) ok = rd_replace_self(bin, (size_t)sz);
+    free(bin);
+    unlink(bin_path);
+    unlink(archive_path);
+    return ok;
 }
 
 static void rd_handle_client_update(tr_rdev_t *rdev, rd_ws_t *ws, const char *json) {
-    char request_id[160] = {0}, target[160] = {0}, server_url[1024] = {0};
+    char request_id[160] = {0}, target[160] = {0}, raw_flavor[64] = {0}, server_url[1024] = {0};
     (void)rd_json_string(json, "requestId", request_id, sizeof(request_id));
     (void)rd_json_string(json, "updateTarget", target, sizeof(target));
+    (void)rd_json_string(json, "updateFlavor", raw_flavor, sizeof(raw_flavor));
     (void)rd_json_string(json, "updateServerUrl", server_url, sizeof(server_url));
     char *base = rd_update_base_url(rdev, server_url);
-    if (!base) { rd_send_update_result(ws, request_id, "error", target, "missing update server URL"); return; }
+    if (!base) { rd_send_update_result(ws, request_id, "error", target, "missing update server URL", raw_flavor); return; }
 #if defined(__x86_64__)
     const char *arch = "amd64";
 #elif defined(__aarch64__)
@@ -2941,8 +3013,30 @@ static void rd_handle_client_update(tr_rdev_t *rdev, rd_ws_t *ws, const char *js
 #else
     const char *arch = "unknown";
 #endif
+    const char *flavor = "nx";
+    if (!raw_flavor[0] || strcasecmp(raw_flavor, "nx") == 0 ||
+        strcasecmp(raw_flavor, "native") == 0 || strcasecmp(raw_flavor, "tailremote") == 0) {
+        flavor = "nx";
+    } else if (strcasecmp(raw_flavor, "go") == 0 || strcasecmp(raw_flavor, "client") == 0) {
+        flavor = "go";
+    } else if (strcasecmp(raw_flavor, "rust") == 0 || strcasecmp(raw_flavor, "rs") == 0) {
+        flavor = "rust";
+    } else {
+        rd_send_update_result(ws, request_id, "unsupported", target, "unsupported client flavor", raw_flavor);
+        free(base);
+        return;
+    }
+    bool flavor_switch = strcmp(flavor, "nx") != 0;
+    bool is_archive = false;
     char asset[128];
-    snprintf(asset, sizeof(asset), "rdev-native-linux-%s", arch);
+    if (strcmp(flavor, "go") == 0) {
+        snprintf(asset, sizeof(asset), "rdev-client-linux-%s", arch);
+    } else if (strcmp(flavor, "rust") == 0) {
+        snprintf(asset, sizeof(asset), "rdev-client-rs-linux-%s%s.tar.gz", arch, rd_linux_rs_suffix(arch));
+        is_archive = true;
+    } else {
+        snprintf(asset, sizeof(asset), "rdev-native-linux-%s", arch);
+    }
     char tag[160];
     snprintf(tag, sizeof(tag), "%s", target);
     if (!tag[0] || strcmp(tag, "latest") == 0) {
@@ -2953,19 +3047,19 @@ static void rd_handle_client_update(tr_rdev_t *rdev, rd_ws_t *ws, const char *js
         if (!rd_http_get(url, &body, &status)) {
             char msg[256];
             snprintf(msg, sizeof(msg), "release lookup failed: HTTP %ld", status);
-            rd_send_update_result(ws, request_id, "error", tag, msg);
+            rd_send_update_result(ws, request_id, "error", tag, msg, flavor);
             free(base);
             return;
         }
         if (!rd_json_string(body.data, "tag", tag, sizeof(tag))) {
-            rd_send_update_result(ws, request_id, "error", "", "release lookup returned empty tag");
+            rd_send_update_result(ws, request_id, "error", "", "release lookup returned empty tag", flavor);
             free(body.data); free(base);
             return;
         }
         free(body.data);
     }
-    if (!rd_version_newer(tag, TAILREMOTE_VERSION)) {
-        rd_send_update_result(ws, request_id, "up_to_date", tag, "already on latest version");
+    if (!flavor_switch && !rd_version_newer(tag, TAILREMOTE_VERSION)) {
+        rd_send_update_result(ws, request_id, "up_to_date", tag, "already on latest version", flavor);
         free(base);
         return;
     }
@@ -2976,22 +3070,31 @@ static void rd_handle_client_update(tr_rdev_t *rdev, rd_ws_t *ws, const char *js
     long status = 0;
     if (!rd_http_get(asset_url, &data, &status) || data.len == 0) {
         char msg[256]; snprintf(msg, sizeof(msg), "download failed: HTTP %ld", status);
-        rd_send_update_result(ws, request_id, "error", tag, msg);
+        rd_send_update_result(ws, request_id, "error", tag, msg, flavor);
         free(base); return;
     }
     if (!rd_http_get(sig_url, &sig, &status) || sig.len == 0) {
-        rd_send_update_result(ws, request_id, "error", tag, "signature download failed");
+        rd_send_update_result(ws, request_id, "error", tag, "signature download failed", flavor);
         free(data.data); free(base); return;
     }
     if (!rd_verify_update_signature((const unsigned char *)data.data, data.len, sig.data)) {
-        rd_send_update_result(ws, request_id, "error", tag, "signature verification failed");
+        rd_send_update_result(ws, request_id, "error", tag, "signature verification failed", flavor);
         free(data.data); free(sig.data); free(base); return;
     }
-    if (!rd_replace_self((const unsigned char *)data.data, data.len)) {
-        rd_send_update_result(ws, request_id, "error", tag, "failed to replace executable");
+    bool replaced = is_archive
+        ? rd_extract_rust_tar_and_replace(asset, (const unsigned char *)data.data, data.len)
+        : rd_replace_self((const unsigned char *)data.data, data.len);
+    if (!replaced) {
+        rd_send_update_result(ws, request_id, "error", tag, "failed to replace executable", flavor);
         free(data.data); free(sig.data); free(base); return;
     }
-    rd_send_update_result(ws, request_id, "updating", tag, "update applied, restarting client");
+    char ok_msg[256];
+    if (flavor_switch) {
+        snprintf(ok_msg, sizeof(ok_msg), "switched client to %s (%s), restarting", flavor, tag);
+    } else {
+        snprintf(ok_msg, sizeof(ok_msg), "update applied, restarting client");
+    }
+    rd_send_update_result(ws, request_id, "updating", tag, ok_msg, flavor);
     free(data.data); free(sig.data); free(base);
     usleep(300000);
     rd_restart_self();
@@ -3132,7 +3235,7 @@ static char *rd_register_json(const tr_rdev_t *rdev) {
                      "\"nativeDesktop\":{\"supported\":true,\"backend\":\"nx\","
                      "\"version\":\"%s\",\"platform\":\"linux\",\"displayServer\":\"%s\"},"
                      "\"fileOperations\":[\"create\",\"mkdir\",\"delete\",\"rename\",\"rename_directory\"],"
-                     "\"nativeIO\":true,\"nativeTelemetry\":true,\"canSelfUpdate\":true}",
+                     "\"nativeIO\":true,\"nativeTelemetry\":true,\"canSelfUpdate\":true,\"canSwitchFlavor\":true}",
                      cid, name, rdev->instance_id, rdev->identity, rdev->proof,
                      TAILREMOTE_VERSION, pwd, TAILREMOTE_VERSION, display_server);
     if (n < 0) json = NULL;
