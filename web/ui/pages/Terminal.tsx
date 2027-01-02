@@ -1,7 +1,6 @@
-import { createTerminalRTC, type TerminalRTC } from "../lib/terminal-webrtc";
+import { createTerminalRTC } from "../lib/terminal-webrtc";
 import { terminalMayTakeFocus } from "../lib/terminal-focus";
 import { createTerminalLayout } from "../lib/terminal-layout";
-import { useDevicePassword } from "../hooks/use-device-password";
 import {
   useCallback,
   useEffect,
@@ -29,14 +28,6 @@ import {
   detectTouchKeyboardDefault,
   type MobileTerminalModifiers,
 } from "../components/terminal-mobile-bar";
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuLabel,
-  DropdownMenuSeparator,
-  DropdownMenuTrigger,
-} from "../components/dropdown-menu";
 import { useI18n } from "../lib/i18n";
 import { useDevices } from "../lib/devices";
 import {
@@ -44,16 +35,13 @@ import {
   rememberDevicePassword,
   forgetDevicePassword,
 } from "../lib/api";
-import { useServerCapabilities } from "../lib/server-capabilities";
 import {
   createKittyImageWriter,
   hasTerminalImageSequence,
-  type KittyImageWriter,
 } from "../lib/terminal-images";
 import { readXtermTheme, readTerminalFontFamily } from "../lib/xterm-theme";
 import { cn } from "../lib/utils";
 import { Button } from "../components/button";
-import { Input } from "../components/input";
 import {
   Select,
   SelectContent,
@@ -63,7 +51,7 @@ import {
 } from "../components/select";
 import { Icon } from "../components/icon";
 import { OsIcon } from "../components/os-icon";
-import { SplitPageShell, MobileSidebarTrigger } from "../components/split-layout";
+import { SplitPageShell } from "../components/split-layout";
 import {
   clampSplitPairFraction,
   countPanes,
@@ -81,107 +69,23 @@ import {
 import { useIsCompactViewport } from "../components/hooks/use-compact-viewport";
 import { SplitContainer } from "../components/agent/split-panes";
 import { DeviceDropTarget } from "../components/device-rail";
-import { COARSE_POINTER_HEADER_ICON_BUTTON_CLASS } from "../components/coarse-pointer-sizing";
+import {
+  MAX_TERMINAL_PANES,
+  SPLIT_LAYOUT_KEY,
+  closeTerminalRTC,
+  doResize,
+  prepareTerminalInput,
+  refreshTerminalLayout,
+  sendTerminalData,
+  type PaneTabs,
+  type TabMeta,
+  type TabStatus,
+  type TermTab,
+} from "./terminal/helpers";
+import { LeafHost, TabAuthOverlay } from "./terminal/TabAuthOverlay";
+import { TerminalPaneHeader } from "./terminal/TerminalPaneHeader";
 
-/* ── Tab model ── */
-
-type TabStatus = "disconnected" | "connecting" | "authing" | "connected";
-
-interface TermTab {
-  id: number;
-  deviceId: string;
-  rtc: TerminalRTC | null;
-  ws: WebSocket | null;
-  term: XTerm;
-  layout: ReturnType<typeof createTerminalLayout>;
-  imageWriter: KittyImageWriter;
-  decoder: TextDecoder;
-  status: TabStatus;
-  needAuth: boolean;
-  authOpen: boolean;
-  authRound: number;
-  pendingPassword: string;
-  opened: boolean;
-  pane: HTMLElement | null;
-  handlersBound: boolean;
-}
-
-interface TabMeta {
-  id: number;
-  deviceId: string;
-  status: TabStatus;
-  authOpen: boolean;
-  authError: string;
-  /** Bumped on every `auth` op so the overlay remounts (and re-auto-submits a
-   * remembered password), matching the legacy page rebuilding its DOM box. */
-  authRound: number;
-}
-
-const SPLIT_LAYOUT_KEY = "rdev.terminal.splitLayout";
-const MAX_TERMINAL_PANES = 8;
-
-const RENDERER_OPTIONS: { mode: TerminalRendererMode; key: string }[] = [
-  { mode: "auto", key: "terminal.rendererAuto" },
-  { mode: "restty", key: "terminal.rendererRestty" },
-  { mode: "xterm-webgl", key: "terminal.rendererWebgl" },
-  { mode: "xterm-dom", key: "terminal.rendererDom" },
-];
-
-function engineBadgeKey(engine: ActiveTerminalEngine): string {
-  switch (engine) {
-    case "restty":
-      return "terminal.rendererBadgeRestty";
-    case "xterm-webgl":
-      return "terminal.rendererBadgeWebgl";
-    default:
-      return "terminal.rendererBadgeDom";
-  }
-}
-
-/* One pane's tab strip: ordered tab ids plus which one is shown. */
-interface PaneTabs {
-  tabs: number[];
-  active: number | null;
-}
-
-
-function closeTerminalRTC(tab: TermTab) {
-  tab.rtc?.close();
-  tab.rtc = null;
-}
-const terminalInputEncoder = new TextEncoder();
-
-/* ── Layout helpers (ported from terminal.html) ── */
-
-function refreshTerminalLayout(tab: TermTab, invalidateAtlas = false) {
-  if (tab.opened) tab.layout.request(invalidateAtlas);
-}
-
-function doResize(tab: TermTab | undefined) {
-  if (!tab) return;
-  const pane = tab.pane;
-  if (pane && (pane.clientWidth === 0 || pane.clientHeight === 0)) return;
-  refreshTerminalLayout(tab);
-}
-
-function prepareTerminalInput(tab: TermTab, resize: () => void) {
-  const textarea = tab.pane?.querySelector("textarea");
-  if (!textarea) return;
-  textarea.setAttribute("inputmode", "text");
-  textarea.setAttribute("enterkeyhint", "enter");
-  textarea.setAttribute("autocapitalize", "off");
-  textarea.setAttribute("autocomplete", "off");
-  textarea.setAttribute("autocorrect", "off");
-  textarea.setAttribute("spellcheck", "false");
-  textarea.addEventListener("compositionend", () => setTimeout(resize, 30));
-  textarea.addEventListener("focus", () => setTimeout(resize, 80));
-}
-
-function sendTerminalData(tab: TermTab | undefined, data: string) {
-  if (!tab || tab.status !== "connected" || tab.needAuth) return;
-  if (tab.rtc) tab.rtc.send(terminalInputEncoder.encode(data));
-  else if (tab.ws?.readyState === WebSocket.OPEN) tab.ws.send(terminalInputEncoder.encode(data));
-}
+export { TabAuthOverlay };
 
 /* ── Page ── */
 
@@ -1024,161 +928,30 @@ export function TerminalPage() {
                 }}
               >
                 {/* Pane tab strip */}
-                <div
-                  className={cn(
-                    "flex h-12 shrink-0 items-center gap-1 border-b bg-background px-2 text-xs select-none",
-                    paneId === focusedPane
-                      ? "border-b-timeline-accent"
-                      : "border-b-border-seam",
-                  )}
-                >
-                  <MobileSidebarTrigger />
-                  <div className="scrollbar-none flex min-w-0 flex-1 items-center gap-1 overflow-x-auto">
-                    {paneMetas.map((m) => (
-                      <div
-                        key={m.id}
-                        className={cn(
-                          "flex h-8 min-w-0 max-w-56 shrink-0 items-center gap-1 rounded-md pr-1 max-md:pointer-coarse:h-9",
-                          m.id === pane?.active
-                            ? "bg-state-active text-foreground"
-                            : "text-muted-foreground hover:bg-state-hover",
-                        )}
-                      >
-                        <button
-                          type="button"
-                          aria-pressed={m.id === pane?.active}
-                          title={m.deviceId}
-                          onClick={() => activateTab(paneId, m.id)}
-                          className="flex h-full min-w-0 cursor-pointer items-center gap-1.5 rounded-sm px-1.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
-                        >
-                        <span
-                          className={cn(
-                            "size-1.5 shrink-0 rounded-full",
-                            m.status === "connected"
-                              ? "bg-success"
-                              : m.status === "authing"
-                                ? "bg-attention"
-                                : "bg-destructive",
-                          )}
-                        />
-                        <span className="max-w-[160px] truncate">{m.deviceId}</span>
-                        </button>
-                        <button
-                          type="button"
-                          aria-label={`${t("common.close")}: ${m.deviceId}`}
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            closeTab(m.id);
-                          }}
-                          className="cursor-pointer rounded-sm p-1 leading-none text-muted-foreground hover:bg-destructive/10 hover:text-destructive-text focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring max-md:pointer-coarse:flex max-md:pointer-coarse:size-9 max-md:pointer-coarse:shrink-0 max-md:pointer-coarse:items-center max-md:pointer-coarse:justify-center"
-                        >
-                          <Icon name="X" className="size-3" />
-                        </button>
-                      </div>
-                    ))}
-                    {/* New tab in THIS pane, on its active tab's device. */}
-                    <button
-                      type="button"
-                      aria-label={t("terminal.newTab")}
-                      disabled={!devices.length}
-                      onClick={() => {
-                        const deviceId =
-                          activeMeta?.deviceId ?? devices[0]?.id;
-                        if (!deviceId) return;
-                        createTab(deviceId, paneId);
-                        setSplitLayout((l) => setFocus(l, paneId));
-                      }}
-                      className={cn(COARSE_POINTER_HEADER_ICON_BUTTON_CLASS, "flex shrink-0 cursor-pointer items-center justify-center text-muted-foreground transition-colors hover:bg-state-hover hover:text-foreground disabled:opacity-40")}
-                    >
-                      <Icon name="Plus" className="size-3.5" />
-                    </button>
-                  </div>
-                  {/* Renderer switcher + Pane split / close (agent-page style). */}
-                  <div className="flex shrink-0 items-center gap-0.5">
-                    {paneId === focusedPane && (
-                      <>
-                        <button
-                          type="button"
-                          aria-pressed={showKeyboardBar}
-                          aria-label={t("terminal.keyboardBar")}
-                          title={t("terminal.keyboardBar")}
-                          onClick={toggleKeyboardBar}
-                          className={cn(
-                            COARSE_POINTER_HEADER_ICON_BUTTON_CLASS,
-                            "mr-0.5 flex cursor-pointer items-center justify-center rounded-md border transition-colors",
-                            showKeyboardBar
-                              ? "border-primary/50 bg-primary/10 text-primary"
-                              : "border-transparent text-muted-foreground hover:bg-state-hover hover:text-foreground",
-                          )}
-                        >
-                          <Icon name="Keyboard" className="size-3.5" />
-                        </button>
-                        <DropdownMenu>
-                        <DropdownMenuTrigger asChild>
-                          <button
-                            type="button"
-                            aria-label={t("terminal.renderer")}
-                            title={t("terminal.renderer")}
-                            className="mr-0.5 flex h-7 shrink-0 cursor-pointer items-center gap-1 rounded-md border border-border-seam bg-card px-2 text-[11px] font-medium text-muted-foreground transition-colors hover:bg-state-hover hover:text-foreground pointer-coarse:h-8"
-                          >
-                            <Icon name="SlidersHorizontal" className="size-3 shrink-0" />
-                            <span>{t(engineBadgeKey(activeEngine))}</span>
-                          </button>
-                        </DropdownMenuTrigger>
-                        <DropdownMenuContent align="end" className="w-56">
-                          <DropdownMenuLabel className="text-xs">
-                            {t("terminal.renderer")}
-                          </DropdownMenuLabel>
-                          <DropdownMenuSeparator />
-                          {RENDERER_OPTIONS.map((opt) => (
-                            <DropdownMenuItem
-                              key={opt.mode}
-                              onSelect={() => handleSelectRenderer(opt.mode)}
-                              className="flex items-center justify-between gap-2 text-xs"
-                            >
-                              <span>{t(opt.key)}</span>
-                              {rendererMode === opt.mode && (
-                                <Icon name="Check" className="size-3.5 text-primary" />
-                              )}
-                            </DropdownMenuItem>
-                          ))}
-                        </DropdownMenuContent>
-                      </DropdownMenu>
-                      </>
-                    )}
-                    <button
-                      type="button"
-                      aria-label={t("split.right")}
-                      title={t("split.right")}
-                      disabled={paneCount >= MAX_TERMINAL_PANES}
-                      onClick={() => splitCurrentPane(paneId, "right")}
-                      className={cn(COARSE_POINTER_HEADER_ICON_BUTTON_CLASS, "flex cursor-pointer items-center justify-center text-muted-foreground transition-colors hover:bg-state-hover hover:text-foreground disabled:opacity-40")}
-                    >
-                      <Icon name="PanelRight" className="size-3.5" />
-                    </button>
-                    <button
-                      type="button"
-                      aria-label={t("split.down")}
-                      title={t("split.down")}
-                      disabled={paneCount >= MAX_TERMINAL_PANES}
-                      onClick={() => splitCurrentPane(paneId, "bottom")}
-                      className={cn(COARSE_POINTER_HEADER_ICON_BUTTON_CLASS, "flex cursor-pointer items-center justify-center text-muted-foreground transition-colors hover:bg-state-hover hover:text-foreground disabled:opacity-40")}
-                    >
-                      <Icon name="PanelBottom" className="size-3.5" />
-                    </button>
-                    {paneCount > 1 && (
-                      <button
-                        type="button"
-                        aria-label={t("split.close")}
-                        title={t("split.close")}
-                        onClick={() => closePane(paneId)}
-                        className={cn(COARSE_POINTER_HEADER_ICON_BUTTON_CLASS, "flex cursor-pointer items-center justify-center text-muted-foreground transition-colors hover:bg-state-hover hover:text-foreground")}
-                      >
-                        <Icon name="X" className="size-3.5" />
-                      </button>
-                    )}
-                  </div>
-                </div>
+                <TerminalPaneHeader
+                  paneId={paneId}
+                  focused={paneId === focusedPane}
+                  paneCount={paneCount}
+                  paneMetas={paneMetas}
+                  activeTabId={pane?.active ?? null}
+                  hasDevices={devices.length > 0}
+                  showKeyboardBar={showKeyboardBar}
+                  rendererMode={rendererMode}
+                  activeEngine={activeEngine}
+                  onActivateTab={(tabId) => activateTab(paneId, tabId)}
+                  onCloseTab={closeTab}
+                  onNewTab={() => {
+                    const deviceId = activeMeta?.deviceId ?? devices[0]?.id;
+                    if (!deviceId) return;
+                    createTab(deviceId, paneId);
+                    setSplitLayout((l) => setFocus(l, paneId));
+                  }}
+                  onToggleKeyboardBar={toggleKeyboardBar}
+                  onSelectRenderer={handleSelectRenderer}
+                  onSplit={(dir) => splitCurrentPane(paneId, dir)}
+                  onClosePane={() => closePane(paneId)}
+                  t={t}
+                />
                 <div className="relative min-h-0 flex-1">
                   <LeafHost
                     leafId={paneId}
@@ -1248,92 +1021,5 @@ export function TerminalPage() {
       />
     </div>
     </SplitPageShell>
-  );
-}
-
-/* Leaf drop-target for a tab's pane DOM node; reports resizes so the shown
- * terminal refits after divider drags. */
-function LeafHost({
-  leafId,
-  hostsRef,
-  onResize,
-}: {
-  leafId: string;
-  hostsRef: { current: Map<string, HTMLDivElement> };
-  onResize: (leafId: string) => void;
-}) {
-  const ref = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    const el = ref.current;
-    if (!el) return;
-    hostsRef.current.set(leafId, el);
-    const observer = new ResizeObserver(() => onResize(leafId));
-    observer.observe(el);
-    return () => {
-      observer.disconnect();
-      hostsRef.current.delete(leafId);
-    };
-  }, [leafId, hostsRef, onResize]);
-  return <div ref={ref} className="absolute inset-0" />;
-}
-
-/* ── Per-tab device password overlay (in-pane, mirrors the legacy auth box
- * and the Agent page's PasswordDialog behavior). Also mounted by the agent
- * right-panel terminal tabs. ── */
-
-export function TabAuthOverlay({
-  deviceId,
-  error,
-  onSubmit,
-  t,
-}: {
-  deviceId: string;
-  error: string;
-  onSubmit: (pw: string) => boolean | void;
-  t: (k: string, v?: Record<string, string | number>) => string;
-}) {
-  const { devicePasswordInputsHidden } = useServerCapabilities();
-  const { value, setValue, busy, submit } = useDevicePassword({
-    device: deviceId, error, onSubmit, clearOnError: true,
-  });
-  const inputRef = useRef<HTMLInputElement>(null);
-  useEffect(() => { inputRef.current?.focus(); }, [deviceId, error]);
-
-  return (
-    <div className="absolute inset-0 z-10 flex overflow-y-auto bg-background/90 p-3">
-      <div className="page-empty-card">
-        <h3 className="mb-1.5 flex items-center justify-center gap-1.5 text-base text-timeline-accent">
-          <Icon name="Lock" className="size-4" />
-          {t("terminal.authTitle")}
-        </h3>
-        <p className="mb-4 break-words text-[0.85rem] text-muted-foreground">
-          {t("terminal.authDesc", { id: deviceId })}
-        </p>
-        <form
-          onSubmit={(e) => {
-            e.preventDefault();
-            submit();
-          }}
-        >
-          {!devicePasswordInputsHidden && <Input
-            ref={inputRef}
-            type="password"
-            aria-label={t("common.password")}
-            autoFocus
-            value={value}
-            placeholder={t("terminal.passwordPlaceholder")}
-            autoComplete="current-password"
-            onChange={(e) => setValue(e.target.value)}
-            className="mb-3"
-          />}
-          <Button type="submit" className="w-full" disabled={busy || (!devicePasswordInputsHidden && !value)}>
-            {busy ? t("common.connecting") : t("common.connect")}
-          </Button>
-          <div role="alert" className="mt-2 min-h-[1.2em] text-xs text-destructive-text">
-            {error}
-          </div>
-        </form>
-      </div>
-    </div>
   );
 }
