@@ -35,7 +35,6 @@ func main() {
 		adminToken           = ""
 		maxSessions          = 0
 		maxForwards          = 0
-		batchConcurrency     = 0
 		proxyAddr            = ""
 		browserEnabled       = parseBoolDefault(os.Getenv("RDEV_BROWSER_ENABLED"), false)
 		webRTCEnabled        = parseBoolDefault(os.Getenv("RDEV_WEBRTC"), false)
@@ -108,11 +107,6 @@ func main() {
 		case "--max-forwards":
 			if i+1 < len(os.Args) {
 				fmt.Sscanf(os.Args[i+1], "%d", &maxForwards)
-				i++
-			}
-		case "--batch-concurrency":
-			if i+1 < len(os.Args) {
-				fmt.Sscanf(os.Args[i+1], "%d", &batchConcurrency)
 				i++
 			}
 		case "--browser":
@@ -201,10 +195,9 @@ Options:
   --geoip-db  Custom GeoIP MMDB path (MaxMind/IPinfo/DB-IP; default: <data>/geoip.mmdb or built-in DB; env RDEV_GEOIP_DB)
   --release-dir  Serve client release assets from <dir>/<tag>/<asset> locally,
              disabling all GitHub/mirror downloads (latest = highest tag dir)
-  --admin-token, -t  Token for Web UI APIs, terminal, batch, upload (default: random, printed at startup; env RDEV_ADMIN_TOKEN)
+  --admin-token, -t  Token for Web UI APIs, terminal, upload (default: random, printed at startup; env RDEV_ADMIN_TOKEN)
   --max-sessions     Max concurrent sessions per device (default 256)
   --max-forwards     Max concurrent TCP forwards per device (default 1024)
-  --batch-concurrency Max concurrent batch operations (default GOMAXPROCS*8)
   --browser         Enable server Chrome browser UI and CDP endpoints (default off; env RDEV_BROWSER_ENABLED)
   --webrtc          Enable browser-device desktop, file and terminal WebRTC (default off; env RDEV_WEBRTC)
   --webrtc-ice-servers JSON ICE servers array (default public STUN; [] for host-only; env RDEV_WEBRTC_ICE_SERVERS)
@@ -227,7 +220,7 @@ Features:
   - SSH shell/exec/sftp/scp access to connected devices
   - Public key (authorized_keys) and password authentication
   - Local port forwarding (-L) and remote port forwarding (-R)
-  - Web terminal, batch commands, file distribution
+  - Web terminal, file management
   - Optional HTTP/SOCKS5 proxy port routing traffic through selected devices
   - Web LLM agent with shell/file tools running on devices (requires --agent-api-key)
 
@@ -395,9 +388,6 @@ Examples:
 	if maxForwards > 0 {
 		srv.MaxForwards = maxForwards
 	}
-	if batchConcurrency > 0 {
-		srv.BatchConcurrency = batchConcurrency
-	}
 	if proxyAddr != "" {
 		srv.ProxyAddr = proxyAddr
 	}
@@ -449,7 +439,6 @@ Examples:
 	mux.HandleFunc("/airhand-tunnel", srv.HandleAirhandTunnel)
 	mux.HandleFunc("/airhand-desktop/", srv.HandleAirhandDesktopWS)
 	mux.HandleFunc("/session", srv.HandleSessionAttachWS)
-	mux.HandleFunc("/batch", splitPageAndWebSocket(srv.StaticPageHandler("app.html"), srv.HandleBatchWS))
 	mux.HandleFunc("/api/media/", srv.HandleMedia)
 	mux.HandleFunc("/files", splitPageAndWebSocket(srv.StaticPageHandler("app.html"), srv.HandleFilesWS))
 	mux.HandleFunc("/agent", splitPageAndWebSocket(srv.StaticPageHandler("app.html"), srv.HandleAgentWS))
@@ -466,9 +455,6 @@ Examples:
 	mux.HandleFunc("/api/telemetry/inspect", srv.HandleDeviceInspect)
 	mux.HandleFunc("/api/sessions", srv.HandleSessionsAPI)
 	mux.HandleFunc("/api/devices", srv.HandleTerminalAPI)
-	// Security: batch device listing requires the admin token like every
-	// other API endpoint (batch actions additionally check device passwords).
-	mux.HandleFunc("/api/batch/devices", srv.RequireAuth(srv.HandleBatchDevicesAPI))
 	mux.HandleFunc("/api/config", srv.HandleConfigAPI)
 	mux.HandleFunc("/api/release/latest", srv.HandleReleaseLatestAPI)
 	mux.HandleFunc("/api/client-downloads", srv.HandleClientDownloadsAPI)
@@ -613,7 +599,7 @@ func printGeneratedTokenBanner(token string) {
 	fmt.Fprintln(os.Stderr)
 	fmt.Fprintln(os.Stderr, "  ┌──────────────────────────────────────────────────────────────────────┐")
 	fmt.Fprintln(os.Stderr, "  │  WARNING: No admin token configured — a random one was generated.    │")
-	fmt.Fprintln(os.Stderr, "  │  It protects the Web UI, terminal, batch and upload APIs.            │")
+	fmt.Fprintln(os.Stderr, "  │  It protects the Web UI, terminal, and upload APIs.                  │")
 	fmt.Fprintln(os.Stderr, "  └──────────────────────────────────────────────────────────────────────┘")
 	fmt.Fprintf(os.Stderr, "    Admin token: %s\n", token)
 	fmt.Fprintln(os.Stderr, "    (regenerated on every restart; set a persistent token with")

@@ -13,7 +13,7 @@ vi.mock("../ui/lib/devices", () => ({
   useDevices: () => ({ devices, loading: false, error: "", refresh: refreshDevices }),
 }));
 vi.mock("../ui/lib/api", () => ({
-  apiJSON: async (path) => (path === "/api/batch/devices" ? devices : { sshPort: "2222", tcpPort: "8081", kcpPort: "8082" }),
+  apiJSON: async () => ({ sshPort: "2222", tcpPort: "8081", kcpPort: "8082" }),
   apiFetch: vi.fn(async () => new Response("[]")),
   authURL: (path) => path,
   fetchLatestRelease: async () => ({ tag: "v0.2.159", fresh: true }),
@@ -43,7 +43,6 @@ vi.mock("../ui/pages/tasks/api", () => ({
 }));
 
 import { DashboardPage } from "../ui/pages/Dashboard";
-import { BatchPage } from "../ui/pages/Batch";
 import { BrowserPanel } from "../ui/components/browser-panel";
 import { TaskDetailPage } from "../ui/pages/Tasks";
 import { TaskForm } from "../ui/pages/TaskForm";
@@ -151,17 +150,6 @@ it("renders design-system Select and Switch controls in TaskForm without visible
   expect(host.querySelectorAll('[role="switch"]')).toHaveLength(2);
   expect(host.closest("main")).toBeNull();
   expect(host.querySelectorAll("main")).toHaveLength(0);
-});
-
-it("renders page heading and selected counter on BatchPage", async () => {
-  await act(async () => root.render(createElement(MemoryRouter, null, createElement(BatchPage))));
-  const heading = host.querySelector("h1.page-title");
-  expect(heading?.textContent).toContain("nav.batch");
-  expect(heading?.querySelector("button")).toBeNull();
-  expect(host.textContent).toContain("0/2");
-  const selectAll = [...host.querySelectorAll("button")].find((b) => b.textContent === "batch.selectAll");
-  await act(async () => selectAll.click());
-  expect(host.textContent).toContain("2/2");
 });
 
 it("hides server-only and flavor controls on Android tab and keeps Dashboard search clearable", async () => {

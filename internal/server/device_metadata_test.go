@@ -46,7 +46,6 @@ func TestDeviceDisplayNameListsPreserveIDs(t *testing.T) {
 	}{
 		{"clients", s.HandleAPI},
 		{"terminal", s.HandleTerminalAPI},
-		{"batch", s.HandleBatchDevicesAPI},
 	} {
 		t.Run(handler.name, func(t *testing.T) {
 			response := httptest.NewRecorder()

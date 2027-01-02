@@ -15,7 +15,6 @@ const AgentPage = lazy(() => import("./pages/Agent").then((m) => ({ default: m.A
 const TerminalPage = lazy(() => import("./pages/Terminal").then((m) => ({ default: m.TerminalPage })));
 const SessionsPage = lazy(() => import("./pages/Sessions").then((m) => ({ default: m.SessionsPage })));
 const FilesPage = lazy(() => import("./pages/Files").then((m) => ({ default: m.FilesPage })));
-const BatchPage = lazy(() => import("./pages/Batch").then((m) => ({ default: m.BatchPage })));
 const DesktopPage = lazy(() => import("./pages/Desktop").then((m) => ({ default: m.DesktopPage })));
 const TasksPage = lazy(() => import("./pages/Tasks").then((m) => ({ default: m.TasksPage })));
 const NewTaskPage = lazy(() => import("./pages/Tasks").then((m) => ({ default: m.NewTaskPage })));
@@ -36,7 +35,7 @@ function TitleSync() {
   useEffect(() => {
     const titles: Record<string, string> = {
       "/monitor": "title.monitor", "/browser": "nav.browser", "/terminal": "title.terminal", "/remote-desktop": "title.desktop",
-      "/batch": "title.batch", "/sessions": "title.sessions", "/files": "title.files", "/tasks": "tasks.title",
+      "/sessions": "title.sessions", "/files": "title.files", "/tasks": "tasks.title",
     };
     document.title = pathname === "/agent" || pathname.startsWith("/agent/") ? `RDev - ${t("nav.agent")}` : t(titles[pathname] ?? (pathname.startsWith("/tasks/") ? "tasks.title" : "title.index"));
 
@@ -68,7 +67,6 @@ createRoot(document.getElementById("root")!).render(
                     <Route path="/tasks/runs/:id" element={<TaskRunPage />} />
                     <Route path="/tasks/:id/edit" element={<EditTaskPage />} />
                     <Route path="/tasks/:id" element={<TaskDetailPage />} />
-                    <Route path="/batch" element={<BatchPage />} />
                     <Route path="/remote-desktop" element={<DesktopPage />} />
                     <Route path="*" element={<Navigate to="/" replace />} />
                   </Route>

@@ -291,7 +291,6 @@ type Server struct {
 	ProxyAddr        string // optional HTTP/SOCKS5 proxy listen address
 	MaxSessions      int    // maximum concurrent sessions per device
 	MaxForwards      int    // maximum concurrent forwards per device
-	BatchConcurrency int    // maximum concurrent batch operations
 	ReleaseVersion   string // server release version, injected by main
 
 	// LLM agent (browser /agent endpoint). Agent is the multi-provider model
@@ -347,7 +346,6 @@ func NewServer() *Server {
 		MaxSessions:          256,
 		WebRTCICEServers:     []protocol.IceServer{{URLs: []string{"stun:stun.l.google.com:19302"}}},
 		MaxForwards:          1024,
-		BatchConcurrency:     runtime.GOMAXPROCS(0) * 8,
 		authLimiter:          ratelimit.NewAuthLimiter(),
 		adminLimiter:         ratelimit.NewAuthLimiter(),
 		enrollLimiter:        ratelimit.NewEnrollLimiter(),

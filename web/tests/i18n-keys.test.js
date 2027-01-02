@@ -24,7 +24,6 @@ const dynamicKeyPrefixes = [
 const knownUnused = new Set([
   "browser.dragResize",
   "nav.sessions",
-  "index.navBatch",
   "index.navSessions",
   "index.androidDownloadDirect",
   "index.vncUnavailable",

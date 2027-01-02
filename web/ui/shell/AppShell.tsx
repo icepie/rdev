@@ -34,7 +34,6 @@ const NAV_ITEMS = [
   { to: "/monitor", key: "nav.monitor", icon: "BarChart" },
   { to: "/terminal", key: "nav.terminal", icon: "Terminal" },
   { to: "/remote-desktop", key: "nav.desktop", icon: "Monitor" },
-  { to: "/batch", key: "nav.batch", icon: "Workflow" },
   { to: "/tasks", key: "nav.tasks", icon: "TimeSchedule" },
   { to: "/files", key: "nav.files", icon: "Files" },
   { to: "/browser", key: "nav.browser", icon: "Globe" },
